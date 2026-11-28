@@ -8,6 +8,7 @@ const src = fs.readFileSync(path.join(root, 'Modules/Tools/KeyFeeder.lua'), 'utf
 const toc = fs.readFileSync(path.join(root, 'Modules/Tools/Tools.xml'), 'utf8');
 const core = fs.readFileSync(path.join(root, 'Core.lua'), 'utf8');
 const cfg = fs.readFileSync(path.join(root, 'Config/SimpleConfig.lua'), 'utf8');
+const defs = fs.readFileSync(path.join(root, 'Utils/ModuleDefs.lua'), 'utf8');
 
 let bad = 0;
 function check(label, ok) {
@@ -29,9 +30,10 @@ check('每帧驱动按需挂摘 + Profile 壳进 /mui perf',
 check('屏幕中央、自建框、不碰暴雪对象',
       /"CENTER", _G\.UIParent, "CENTER"/.test(src) && /Widget:CreateFrame/.test(src));
 check('挂进 Tools.xml', /<Script file="KeyFeeder.lua"\/>/.test(toc));
-check('默认模块表 + 配置面板有开关',
-      /KeyFeeder\s*=\s*true/.test(core) && /KeyFeeder\s*=\s*"按键反馈"/.test(cfg)
-      && /"KeyFeeder"/.test(cfg));
+check('默认模块表 + 配置面板有开关（单一来源 ModuleDefs）',
+      /key\s*=\s*"KeyFeeder"[\s\S]{0,80}label\s*=\s*"按键反馈"[\s\S]{0,80}default\s*=\s*true/.test(defs)
+      && /ipairs\(ns\.MODULES/.test(cfg)
+      && /for _, def in ipairs\(ns\.MODULES/.test(core));
 
 console.log('\n' + (bad === 0 ? '全部通过' : bad + ' 项未通过'));
 process.exit(bad === 0 ? 0 : 1);

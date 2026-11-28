@@ -4,6 +4,8 @@
          Widget 自绘控件库用到 Math + Media；Layout / Mover / Skin 用到 Widget，
          所以这三件（以及 Skin 的皮肤原语）必须排在 Widget 之后。
          Compat 只在运行期被 /mui 调用（加载期一个接口都不碰），放最后。 -->
+    <!-- 模块清单是纯数据，必须先于 Core.lua（它在加载期投影出 DEFAULTS.modules）。 -->
+    <Script file="ModuleDefs.lua"/>
     <Script file="Math.lua"/>
     <Script file="Secrets.lua"/>
     <Script file="Media.lua"/>

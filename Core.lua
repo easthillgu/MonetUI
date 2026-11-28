@@ -44,30 +44,9 @@ local DEFAULTS = {
     init = {
         chatAligned = false,
     },
-    modules = {
-        UnitFrames   = true,
-        GroupFrames  = true,
-        Cooldown     = true,
-        BuffFrame    = true,
-        Minimap      = true,
-        Bags         = true,
-        QuestTracker = true,
-        ActionBars   = true,
-        Nameplates   = true,
-        Skins        = true,
-        InfoBar      = true,
-        Tooltip      = true,
-        Chat         = true,
-        KeyFeeder    = true,
-        -- 2026-11-28 补齐：这五个一直靠 IsModuleEnabled 的 "nil ≠ false 就当开" 隐式默认，
-        -- 玩家一关就落盘 `false`、重开又写出 `true`（true 不等于默认 nil ⇒ 不会被 StripDefaults 清掉）。
-        -- 显式默认后落盘只剩 false，也让 tools/module-config-parity.js 有据可查。
-        Cursor       = true,
-        Durability   = true,
-        Toast        = true,
-        Tweaks       = true,
-        WhatsNew     = true,
-    },
+    -- 模块默认开关由 Utils/ModuleDefs.lua 在加载期投影进来（唯一来源）；
+    -- 不要再在这里手写第二份名单，漏一项就会回到 "nil 当开" 的隐式默认。
+    modules = {},
     chat = { positions = {} },
     -- 小地图插件收纳（Modules/Minimap/Buttons.lua）：我们往 `AddonCompartmentFrame` 里
     -- **替插件补登记**的那些名字。`AddButtonToCompartment` 会把 `showInCompartment` 写进
@@ -411,6 +390,11 @@ local DEFAULTS = {
         threshold = 30,
     },
 }
+-- 投影模块默认开关：Utils/ModuleDefs.lua 先于本文件加载，是 key/label/group/default 的唯一来源。
+-- 只写默认值，不在这里二次推导分组或中文名（那是配置面板的事）。
+for _, def in ipairs(ns.MODULES or {}) do
+    DEFAULTS.modules[def.key] = def.default
+end
 ns.DEFAULTS = DEFAULTS
 
 local modules = {}
@@ -911,7 +895,10 @@ end
 function ns:IsModuleEnabled(name)
     local value = self:DB().modules[name]
     if value == nil then
-        value = DEFAULTS.modules[name] ~= false
+        -- 缺省值直接读唯一来源（DEFAULTS.modules 也是它投影的）。
+        -- 未知名字保留旧语义（当开），不因为清单写漏就把模块悄悄关掉。
+        local def = ns.MODULE_BY_KEY and ns.MODULE_BY_KEY[name]
+        value = (def and def.default) ~= false
     end
     return value and true or false
 end

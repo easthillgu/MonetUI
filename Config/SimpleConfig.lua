@@ -114,33 +114,25 @@ local function HLine(parent, opts)
     return Tint(tex, opts.key or "edge", opts.alpha or 0.45)
 end
 
-local MODULE_GROUPS = {
-    { caption = "外观与交互", names = { "Chat", "Skins", "Tooltip", "Cursor" } },
-    { caption = "战斗与动作", names = { "UnitFrames", "ActionBars", "Nameplates", "Cooldown", "BuffFrame" } },
-    { caption = "地图与信息", names = { "Minimap", "InfoBar", "Bags", "QuestTracker" } },
-    { caption = "提醒与系统", names = { "Toast", "Durability", "Tweaks", "WhatsNew", "KeyFeeder" } },
-}
-
-local MODULE_LABEL = {
-    UnitFrames   = "单位框架",
-    Cooldown     = "冷却计时",
-    BuffFrame    = "增益光环",
-    Minimap      = "小地图",
-    Bags         = "分类背包",
-    QuestTracker = "任务追踪",
-    ActionBars   = "动作条",
-    Nameplates   = "姓名板",
-    Skins        = "界面美化",
-    InfoBar      = "信息栏",
-    Tooltip      = "鼠标提示",
-    Chat         = "聊天条",
-    Cursor       = "光标效果",
-    Toast        = "通知横幅",
-    Durability   = "耐久警告",
-    Tweaks       = "控制台优化",
-    WhatsNew     = "更新提示",
-    KeyFeeder    = "按键反馈",
-}
+-- 模块管理页的分组与中文名从 Utils/ModuleDefs.lua 生成（Core 的默认开关也是那张表投影的）。
+-- 只收 group+label 齐全的条目：没有这两样的是专属开关模块（BossFrames/GroupFrames）或
+-- 开发版探针（DevTools/Report/DevProbe），它们不进通用开关页。顺序 = ModuleDefs 里的顺序。
+local MODULE_GROUPS, MODULE_LABEL = {}, {}
+do
+    local byCaption = {}
+    for _, def in ipairs(ns.MODULES or {}) do
+        if def.group and def.label then
+            local group = byCaption[def.group]
+            if not group then
+                group = { caption = def.group, names = {} }
+                byCaption[def.group] = group
+                MODULE_GROUPS[#MODULE_GROUPS + 1] = group
+            end
+            group.names[#group.names + 1] = def.key
+            MODULE_LABEL[def.key] = def.label
+        end
+    end
+end
 
 --- 获取区域显示名；名称用于文本拼接，读取前先检查机密值。
 --- 客户端名称不可用时回退到配色引擎的区域名。

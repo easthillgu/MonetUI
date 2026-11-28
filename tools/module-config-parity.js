@@ -1,12 +1,11 @@
-// 模块三张表的一致性闸门：`ns:Register`（真正注册的模块）↔ `DEFAULTS.modules`（默认开关）
-// ↔ 配置面板的 `MODULE_GROUPS` / `MODULE_LABEL`。
+// 模块清单唯一来源闸门：Utils/ModuleDefs.lua ↔ 真正注册的 ns:Register
+// ↔ Core.lua 的 DEFAULTS.modules 投影 ↔ 配置面板的分组 / 中文名生成。
 //
-// 为什么要有它：`ns:SetModuleEnabled(name, value)` 在 `modules[name]` 为空时**直接 return**，
-// 所以面板上列了一个没注册的名字 = 玩家点了开关、存档里写了值、界面一动不动，而且一条报错都没有。
-// 反过来注册了却没进面板 = 玩家没入口关掉它（默认值那条 `IsModuleEnabled` 会把 nil 当 true，
-// 这类模块实际上是"永远开着且不可关"）。
-//
-// 三张表都是手写的不同文件，加一个模块要改三处 —— 少改一处以前只能靠人眼发现，现在是红。
+// 为什么要有它：过去模块名写在四张手写的表里（ns:Register / DEFAULTS.modules /
+// MODULE_GROUPS / MODULE_LABEL），少改一处就静默失效 ——
+//   面板列了没注册的模块 ⇒ ns:SetModuleEnabled 直接 return，开关点了没反应；
+//   注册了没进面板 ⇒ 玩家没有关掉它的入口，而 IsModuleEnabled 的 nil 当开。
+// 现在只写一张表，闸门专门证明其余三处确实是**从它生成**的，而不是新抄了一份。
 //
 // Run: node tools/module-config-parity.js
 const fs = require('fs');
@@ -18,161 +17,143 @@ function read(rel) {
   return fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r?\n/g, '\n');
 }
 
-/** 从 `{` 的位置开始做花括号配平（跳过字符串与行注释），返回最外层 `}` 的下标。 */
-function matchBrace(text, openIndex) {
-  let depth = 0, quote = null;
-  for (let i = openIndex; i < text.length; i++) {
-    const c = text[i];
-    if (quote) {
-      if (c === '\\') { i++; continue; }
-      if (c === quote) quote = null;
-      continue;
-    }
-    if (c === '"' || c === "'") { quote = c; continue; }
-    if (c === '-' && text[i + 1] === '-') {
-      const nl = text.indexOf('\n', i);
-      if (nl === -1) return text.length - 1;
-      i = nl;
-      continue;
-    }
-    if (c === '{') depth++;
-    else if (c === '}') {
-      depth--;
-      if (depth === 0) return i;
-    }
-  }
-  return text.length - 1;
+// ---- 1) 唯一来源：Utils/ModuleDefs.lua ----
+const defSrc = read('Utils/ModuleDefs.lua');
+const defs = [];
+for (const line of defSrc.split('\n')) {
+  const m = line.match(/^\s*\{\s*key\s*=\s*"([A-Za-z_]\w*)"([^}]*)\},?\s*$/);
+  if (!m) continue;
+  const rest = m[2];
+  const grab = (re) => { const x = rest.match(re); return x ? x[1] : null; };
+  const def = {
+    key: m[1],
+    label: grab(/\blabel\s*=\s*"([^"]*)"/),
+    group: grab(/\bgroup\s*=\s*"([^"]*)"/),
+    hasDefault: /\bdefault\s*=\s*(?:true|false)\b/.test(rest),
+    default: /\bdefault\s*=\s*true\b/.test(rest),
+    dev: /\bdev\s*=\s*true\b/.test(rest),
+    line: defs.length + 1,
+  };
+  defs.push(def);
 }
+const defMap = new Map();
+for (const d of defs) if (!defMap.has(d.key)) defMap.set(d.key, d);
 
-/** `local NAME = { ... }` 的整块文本；找不到返回 null。 */
-function tableBlock(text, symbol) {
-  const at = text.search(new RegExp('local ' + symbol + '\\s*=\\s*\\{'));
-  if (at === -1) return null;
-  const open = text.indexOf('{', at);
-  return text.slice(open, matchBrace(text, open) + 1);
-}
-
-const SHIPPED = [
-  'Core.lua', 'Config/SimpleConfig.lua',
-];
-
-// ---- 1) 注册的模块（`ns:Register("Name", M)`，Modules 下每个文件一处） ----
-const registered = new Map(); // name -> "file:line"
+// ---- 2) 注册的模块（ns:Register("Name", M)，Modules 下每个文件一处） ----
+const registered = new Map();
 (function scan(dir) {
   for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
     const rel = path.posix.join(dir, e.name);
     if (e.isDirectory()) { scan(rel); continue; }
     if (!/\.lua$/.test(e.name)) continue;
-    const lines = read(rel).split('\n');
-    lines.forEach((line, i) => {
+    read(rel).split('\n').forEach((line, i) => {
       const m = line.match(/ns:Register\(\s*["']([A-Za-z_]\w*)["']/);
       if (m && !registered.has(m[1])) registered.set(m[1], `${rel}:${i + 1}`);
     });
   }
 })('Modules');
 
-// ---- 2) DEFAULTS.modules 的键 ----
+// ---- 3) 三处消费者确实“从唯一来源生成”，而不是另抄一份 ----
 const core = read('Core.lua');
-const defaultsAt = core.search(/local DEFAULTS\s*=\s*\{/);
-const defaultsOpen = core.indexOf('{', defaultsAt);
-const defaultsBlock = core.slice(defaultsOpen, matchBrace(core, defaultsOpen) + 1);
-const modulesAt = defaultsBlock.search(/\n\s*modules\s*=\s*\{/);
-if (defaultsAt === -1 || modulesAt === -1) {
-  console.error('module-config-parity: 读不出 Core.lua 的 DEFAULTS.modules'); process.exit(1);
-}
-const modulesOpen = defaultsBlock.indexOf('{', modulesAt);
-const defaultsModules = new Map();
-{
-  const block = defaultsBlock.slice(modulesOpen, matchBrace(defaultsBlock, modulesOpen) + 1);
-  block.split('\n').forEach((line, i) => {
-    const m = line.match(/^\s*([A-Za-z_]\w*)\s*=\s*(true|false)/);
-    if (m) defaultsModules.set(m[1], m[2] === 'true' ? true : false);
-  });
-}
-
-// ---- 3) 配置面板：MODULE_GROUPS 的 names 与 MODULE_LABEL 的键 ----
 const cfg = read('Config/SimpleConfig.lua');
-const groupsBlock = tableBlock(cfg, 'MODULE_GROUPS');
-const labelsBlock = tableBlock(cfg, 'MODULE_LABEL');
-if (!groupsBlock || !labelsBlock) {
-  console.error('module-config-parity: 读不出 Config/SimpleConfig.lua 的 MODULE_GROUPS / MODULE_LABEL');
-  process.exit(1);
-}
-const panelGroups = [];   // [{caption, names:[...], line}]
-for (const line of groupsBlock.split('\n')) {
-  const m = line.match(/caption\s*=\s*"([^"]*)"\s*,\s*names\s*=\s*\{([^}]*)\}/);
-  if (!m) continue;
-  const names = [...m[2].matchAll(/"([A-Za-z_]\w*)"/g)].map(x => x[1]);
-  panelGroups.push({ caption: m[1], names });
-}
-const panelNames = new Map();  // name -> caption
-for (const g of panelGroups) for (const n of g.names) panelNames.set(n, g.caption);
-const labels = new Set([...labelsBlock.matchAll(/(?:^|\n)\s*([A-Za-z_]\w*)\s*=\s*"/g)].map(m => m[1]));
+const coreProjection = /for\s+_,\s*def\s+in\s+ipairs\(ns\.MODULES\b/.test(core)
+  && /DEFAULTS\.modules\[def\.key\]\s*=\s*def\.default/.test(core);
+const coreIsModuleEnabled = /function ns:IsModuleEnabled/.test(core)
+  && /ns\.MODULE_BY_KEY/.test(core);
+const cfgGenerated = /for\s+_,\s*def\s+in\s+ipairs\(ns\.MODULES\b/.test(cfg);
+const cfgHardcoded = /local\s+MODULE_GROUPS\s*=\s*\{|local\s+MODULE_LABEL\s*=\s*\{/.test(cfg);
 
-// ---- 有意不进面板的模块：写清理由，别让"漏改"混进来 ----
-const NOT_IN_PANEL = new Map(Object.entries({
-  DevTools:  '仅开发版（strip-dev 发版时摘掉）：perf / skins closes 这类探针命令，玩家不需要开关',
-  Report:    '仅开发版：/mui report 诊断包，没有玩家可关的行为',
-  DevProbe:  '仅开发版：/mui dev 元素探测面板',
-}));
-
-// ---- 面板里有开关、但走的是模块自己的设置键（不是 ns:SetModuleEnabled 的通用开关） ----
-// 这三条也要能被证伪：闸门会去配置面板源码里找 `ns:DB().<section>`，找不到就算硬问题 ——
-// 免得哪天设置搬家了、这张表还替它背书。
+// 面板上有专属开关、不进通用模块页的两项：字符串必须仍能在面板源码里找到（可被证伪）。
 const OWN_TOGGLE = new Map([
-  ['BossFrames',  { section: 'bossFrames',
-    why: '面板「小队与团队 → 启用首领框架」写 db.bossFrames.enabled，BossFrames:Apply 自己判它' }],
-  ['GroupFrames', { section: 'groupFrames',
-    why: '面板「小队与团队」的小队/团队复选框写 db.groupFrames.party|raid.enabled；/mui GroupFrames on|off 也是这个模块' }],
+  ['BossFrames',  'bossFrames'],
+  ['GroupFrames', 'groupFrames'],
 ]);
 
 // ---- 4) 判定 ----
 const hard = [];
 const warn = [];
 const info = [];
+const panelGroups = [];
+const seenPanelGroups = new Map();
+const panelDefs = [];
 
-for (const name of panelNames.keys()) {
-  if (!registered.has(name)) {
-    hard.push(`面板列了未注册的模块 "${name}"（${panelNames.get(name)} 页）—— ns:SetModuleEnabled 会静默 return，开关点了没反应`);
+if (!defs.length) hard.push('读不出 Utils/ModuleDefs.lua 的模块定义（每行 { key = ... }）');
+if (!coreProjection) hard.push('Core.lua 没有从 ns.MODULES 投影 DEFAULTS.modules —— 默认值又抄了一份');
+if (!coreIsModuleEnabled) hard.push('ns:IsModuleEnabled 没有读 ns.MODULE_BY_KEY —— 缺省语义没接到唯一来源');
+if (!cfgGenerated) hard.push('SimpleConfig.lua 没有从 ns.MODULES 生成分组 / 中文名');
+if (cfgHardcoded) hard.push('SimpleConfig.lua 里又有手写的 local MODULE_GROUPS / MODULE_LABEL —— 两份名单会漂移');
+
+for (const d of defs) {
+  if (d.key === undefined) continue;
+  const seen = defs.filter(x => x.key === d.key);
+  if (seen.length > 1) hard.push(`ModuleDefs 里 "${d.key}" 出现 ${seen.length} 次（键重复）`);
+  if (!d.hasDefault) hard.push(`"${d.key}" 没写显式 default（会退回 nil 当开的旧语义）`);
+  if ((d.group && !d.label) || (!d.group && d.label)) {
+    hard.push(`"${d.key}" 的 group / label 只写了一半（面板会漏行或显示 nil）`);
   }
-  if (!labels.has(name)) warn.push(`模块 "${name}" 没有 MODULE_LABEL，面板会直接显示英文名`);
-}
-for (const name of registered.keys()) {
-  if (panelNames.has(name)) continue;
-  if (NOT_IN_PANEL.has(name)) continue;
-  const own = OWN_TOGGLE.get(name);
-  if (own) {
-    // 专属开关也要能被证伪：配置面板必须真的还在读写这个 section。
-    if (!cfg.includes(own.section)) {
-      hard.push(`模块 "${name}" 被登记为"面板上有专属开关"，但 SimpleConfig.lua 里找不到 "${own.section}" —— 这条登记已经过期`);
-    } else {
-      info.push(`模块 "${name}"：面板专属开关（${own.why}）`);
-    }
-    continue;
+  if (d.group && d.label) {
+    panelDefs.push(d.key);
+    if (!registered.has(d.key)) hard.push(`面板列了未注册的模块 "${d.key}" —— ns:SetModuleEnabled 会静默 return`);
+    let g = seenPanelGroups.get(d.group);
+    if (!g) { g = { caption: d.group, names: [] }; seenPanelGroups.set(d.group, g); panelGroups.push(g); }
+    g.names.push(d.key);
+  } else if (d.dev) {
+    info.push(`"${d.key}"：仅开发版，不进面板`);
+  } else if (OWN_TOGGLE.has(d.key)) {
+    const section = OWN_TOGGLE.get(d.key);
+    if (!cfg.includes(section)) hard.push(`"${d.key}" 被登记为面板专属开关，但 SimpleConfig.lua 里找不到 "${section}" —— 登记已过期`);
+    else info.push(`"${d.key}"：面板专属开关（db.${section}）`);
+  } else {
+    warn.push(`"${d.key}" 既不进面板、也不是 dev / 专属开关 —— 玩家没有入口关掉它，写清理由`);
   }
-  hard.push(`模块 "${name}"（${registered.get(name)}）注册了但不在配置面板 —— 玩家没有关掉它的入口，而 IsModuleEnabled 会把缺失的默认值当 true`);
-}
-for (const name of labels) {
-  if (!panelNames.has(name)) warn.push(`MODULE_LABEL 里的 "${name}" 不在任何分组（死标签）`);
-}
-for (const [name, def] of defaultsModules) {
-  if (!registered.has(name)) warn.push(`DEFAULTS.modules 里的 "${name}" 从来没注册过（死默认值，${def ? 'true' : 'false'}）`);
-}
-for (const name of registered.keys()) {
-  if (defaultsModules.has(name)) continue;
-  if (NOT_IN_PANEL.has(name) || OWN_TOGGLE.has(name)) continue;
-  info.push(`模块 "${name}" 没写进 DEFAULTS.modules（IsModuleEnabled 会按 nil≠false 当作默认开）`);
 }
 
-// ---- 5) 报告 ----
+for (const name of registered.keys()) {
+  if (!defMap.has(name)) hard.push(`模块 "${name}"（${registered.get(name)}）注册了但 ModuleDefs 里没有 —— 它永远按 nil 默认开，且面板无入口`);
+}
+
+// dev 模块在 release 包里被 strip-dev 摘掉注册，仓库（dev）里必须仍在表里。
+for (const name of ['DevTools', 'Report', 'DevProbe']) {
+  if (defMap.has(name)) continue;
+  warn.push(`开发版模块 "${name}" 不在 ModuleDefs 里（strip-dev 的放行表需要它）`);
+}
+
+// ---- 5) 迁移回归夹具：P3.1 之前的手写三张表长这样 ----
+// 这是**测试夹具**，不是运行时来源（运行时只认 ModuleDefs）；下次有意调整面板顺序 /
+// 中文名时同步改这里，除此之外它保证"收成单一来源"这一步行为零变化。
+const EXPECTED_PANEL = [
+  { caption: '外观与交互', names: ['Chat', 'Skins', 'Tooltip', 'Cursor'] },
+  { caption: '战斗与动作', names: ['UnitFrames', 'ActionBars', 'Nameplates', 'Cooldown', 'BuffFrame'] },
+  { caption: '地图与信息', names: ['Minimap', 'InfoBar', 'Bags', 'QuestTracker'] },
+  { caption: '提醒与系统', names: ['Toast', 'Durability', 'Tweaks', 'WhatsNew', 'KeyFeeder'] },
+];
+const EXPECTED_LABEL = {
+  UnitFrames: '单位框架', Cooldown: '冷却计时', BuffFrame: '增益光环', Minimap: '小地图',
+  Bags: '分类背包', QuestTracker: '任务追踪', ActionBars: '动作条', Nameplates: '姓名板',
+  Skins: '界面美化', InfoBar: '信息栏', Tooltip: '鼠标提示', Chat: '聊天条', Cursor: '光标效果',
+  Toast: '通知横幅', Durability: '耐久警告', Tweaks: '控制台优化', WhatsNew: '更新提示',
+  KeyFeeder: '按键反馈',
+};
+const expectedGroupJson = JSON.stringify(EXPECTED_PANEL);
+const actualGroupJson = JSON.stringify(panelGroups.map(g => ({ caption: g.caption, names: g.names })));
+if (expectedGroupJson !== actualGroupJson) {
+  hard.push('面板分组 / 顺序与迁移前不一致（夹具见本文件 §5）');
+}
+for (const [key, label] of Object.entries(EXPECTED_LABEL)) {
+  const def = defMap.get(key);
+  if (!def || def.label !== label) hard.push(`"${key}" 的中文名与迁移前不一致（夹具：${label}）`);
+}
+// 迁移前 DEFAULTS.modules 19 项显式 true + 其余 5 项靠 "nil ≠ false" 隐式当开 ⇒
+// 投影后必须是 23 项全 true，老存档 / 新装的 IsModuleEnabled 读数才逐位不变。
+if (defs.length !== 23 || defs.some(d => !d.default)) {
+  hard.push(`默认开关投影与迁移前不一致（预期 23 项全 true，实得 ${defs.length} 项 / true ${defs.filter(d => d.default).length}）`);
+}
+
+// ---- 6) 报告 ----
 const line = (tag, text) => console.log(`  ${tag} ${text}`);
-console.log(`module-config-parity: 注册 ${registered.size} · 面板 ${panelNames.size} · MODULE_LABEL ${labels.size} · DEFAULTS.modules ${defaultsModules.size}`);
+console.log(`module-config-parity: 定义 ${defs.length} · 注册 ${registered.size} · 面板 ${panelDefs.length} · Core 投影 ${coreProjection ? 'ok' : '✗'} · 面板生成 ${cfgGenerated ? 'ok' : '✗'}`);
 for (const g of panelGroups) {
   console.log(`  [${g.caption}] ${g.names.map(n => n + (registered.has(n) ? '' : ' ✗')).join(', ')}`);
-}
-if (NOT_IN_PANEL.size) {
-  console.log(`  不进面板（有意，${NOT_IN_PANEL.size} 项）:`);
-  for (const [name, why] of NOT_IN_PANEL) console.log(`    - ${name}: ${why}`);
 }
 for (const w of warn) line('WARN', w);
 for (const i of info) line('INFO', i);
