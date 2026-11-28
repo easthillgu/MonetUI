@@ -692,11 +692,10 @@ function SimpleConfig:Build()
         { value = "neutral",   text = "中性灰" },
     }
     MakeDropdown(content, row(T.dropH), "边框颜色", BORDER_ITEMS,
-        function() return Color:GetBorderKey() end,
-        function(value)
-            ns:DB().theme.borderKey = value
-            ns.RefreshTheme("config")
-        end)
+        Bind("theme.borderKey", {
+            get = function() return Color:GetBorderKey() end,
+            apply = function() ns.RefreshTheme("config") end,
+        }))
 
     Group(content, row, "界面布局")
 
@@ -723,8 +722,10 @@ function SimpleConfig:Build()
     Group(content, row, "独立聊天条")
 
     MakeCheckbox(content, "启用聊天条", row(T.rowH),
-        function() return ns:DB().modules.Chat ~= false end,
-        function(value) ns:SetModuleEnabled("Chat", value) end)
+        Bind("modules.Chat", {
+            get = function() return ns:IsModuleEnabled("Chat") end,
+            set = function(value) ns:SetModuleEnabled("Chat", value) end,
+        }))
 
     Hint(content, row, "点击频道只切换目标；Tab / Shift+Tab 正向或反向切换，Enter 发送，Escape 清空并退出输入。")
     Hint(content, row, "密语可输入「名字 内容」，也可用 /w 名字 内容；自定义频道会列出已加入的频道。")
@@ -750,14 +751,15 @@ function SimpleConfig:Build()
         }
         -- 旧字体值统一规范化为当前支持的选项。
         MakeDropdown(content, row(T.dropH), "统一字体", FONT_ITEMS,
-            function() return skins:GetFontKey() or "off" end,
-            function(value)
-                ns:DB().skins.font = value
-                if skins.active then
-                    skins:ApplyFont()
-                    ns:Print("切换字体：重启界面可完全恢复原生字体。")
-                end
-            end)
+            Bind("skins.font", {
+                get = function() return skins:GetFontKey() or "off" end,
+                apply = function()
+                    if skins.active then
+                        skins:ApplyFont()
+                        ns:Print("切换字体：重启界面可完全恢复原生字体。")
+                    end
+                end,
+            }))
 
         Hint(content, row, "替换暴雪共享字体与 MonetUI 文字，不改字号；关闭后需重载才能完全恢复。")
 
@@ -1219,44 +1221,21 @@ function SimpleConfig:Build()
     content = sec.body
     row = LayoutCursor(0)
 
-    local function CooldownSaved()
-        local db = ns:DB()
-        if type(db.cooldown) ~= "table" then db.cooldown = {} end
-        return db.cooldown
-    end
-
     --- 立即刷新全部冷却倒计时的颜色、大小与单位。
     local function CooldownRefresh()
         local cooldowns = ns:GetModule("Cooldown")
         if cooldowns and cooldowns.ApplyDisplay then cooldowns:ApplyDisplay() end
     end
 
-    local function CooldownSetting(key)
-        return function()
-            local saved = ns:DB().cooldown
-            local value = saved and saved[key]
-            if value == nil then value = (ns.DEFAULTS.cooldown or {})[key] end
-            return value
-        end
-    end
-
     Group(content, row, "时间格式")
 
     MakeCheckbox(content, "单位自动缩放（秒 → 分钟 → 小时 → 天）", row(T.rowH),
-        CooldownSetting("scale"),
-        function(value)
-            CooldownSaved().scale = value
-            CooldownRefresh()
-        end)
+        Bind("cooldown.scale", { apply = CooldownRefresh }))
 
     Group(content, row, "紧迫提醒")
 
     MakeCheckbox(content, "剩余时间紧张时变红 + 放大字体", row(T.rowH),
-        CooldownSetting("alert"),
-        function(value)
-            CooldownSaved().alert = value
-            CooldownRefresh()
-        end)
+        Bind("cooldown.alert", { apply = CooldownRefresh }))
 
     local ALERT_ITEMS = {
         { value = 3,  text = "3 秒" },
@@ -1265,11 +1244,7 @@ function SimpleConfig:Build()
         { value = 10, text = "10 秒" },
     }
     MakeDropdown(content, row(T.dropH), "紧张阈值（秒）", ALERT_ITEMS,
-        CooldownSetting("alertSeconds"),
-        function(value)
-            CooldownSaved().alertSeconds = value
-            CooldownRefresh()
-        end)
+        Bind("cooldown.alertSeconds", { apply = CooldownRefresh }))
 
     -- 低于该秒数时显示一位小数。
     local TENTH_ITEMS = {
@@ -1280,11 +1255,7 @@ function SimpleConfig:Build()
         { value = 20, text = "20 秒" },
     }
     MakeDropdown(content, row(T.dropH), "小数秒阈值（低于则显示 0.1s）", TENTH_ITEMS,
-        CooldownSetting("tenthsTH"),
-        function(value)
-            CooldownSaved().tenthsTH = value
-            CooldownRefresh()
-        end)
+        Bind("cooldown.tenthsTH", { apply = CooldownRefresh }))
 
     -- 达到该秒数后改用 mm:ss 格式。
     local MMSS_ITEMS = {
@@ -1294,11 +1265,7 @@ function SimpleConfig:Build()
         { value = 120, text = "120 秒" },
     }
     MakeDropdown(content, row(T.dropH), "m:ss 阈值（达到则显示 1:05）", MMSS_ITEMS,
-        CooldownSetting("mmssTH"),
-        function(value)
-            CooldownSaved().mmssTH = value
-            CooldownRefresh()
-        end)
+        Bind("cooldown.mmssTH", { apply = CooldownRefresh }))
 
     sec.bodyHeight = -row.y + T.hintPad
 

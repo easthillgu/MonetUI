@@ -45,6 +45,7 @@ function Widgets.Bind(path, opts)
 
     local function get()
         if not valid then return nil end
+        if opts.get then return opts.get() end   -- 模块自有读取器（Color:GetBorderKey / skins:GetFontKey 等）
         local db = ns:DB()
         if scalarName then
             local stored = db[scalarName]
@@ -58,12 +59,17 @@ function Widgets.Bind(path, opts)
 
     local function set(value)
         if not valid then return end
-        local db = ns:DB()
-        if scalarName then
-            db[scalarName] = value
+        if opts.set then
+            -- 模块自有写入器（SetModuleEnabled / skins:SetPanelEnabled 等）自己落盘。
+            opts.set(value)
         else
-            db[sectionName] = db[sectionName] or {}
-            db[sectionName][key] = value
+            local db = ns:DB()
+            if scalarName then
+                db[scalarName] = value
+            else
+                db[sectionName] = db[sectionName] or {}
+                db[sectionName][key] = value
+            end
         end
         if opts.apply then opts.apply(value) end
     end

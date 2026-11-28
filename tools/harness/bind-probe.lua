@@ -8,6 +8,8 @@ local root = arg and arg[1] or "."
 local db = { actionBars = {} }
 local DEFAULTS = {
     numberFormat = "auto",
+    theme = { borderKey = "edge" },
+    mover = { locked = true },
     actionBars = {
         ownBars = true, hideBlizzard = true, hideBagBar = true,
         buttonSize = 28, spacing = 2, barCount = 3,
@@ -69,7 +71,25 @@ setFmt("cn")
 ok(db.numberFormat == "cn" and getFmt() == "cn", "顶层标量写 db[key] 并能读回")
 ok(type(db.numberFormat) == "string", "顶层标量没有误包成表")
 
--- 6) 坏路径：get nil、set 不写存档
+-- 6) get 覆盖（模块自有读取器）：仍校验路径，但读走覆盖函数
+local getBorder, setBorder = Bind("theme.borderKey", {
+    get = function() return "engine" end,
+    apply = function() applied = applied + 1 end,
+})
+ok(getBorder() == "engine", "get 覆盖优先于 DB 读取")
+setBorder("neutral")
+ok(db.theme.borderKey == "neutral" and applied == 2, "get 覆盖不影响 set/apply")
+
+-- 7) set 覆盖（模块自有写入器）：DB 不被直接写，apply 仍执行
+local customSet = 0
+local _, setLocked = Bind("mover.locked", {
+    set = function() customSet = customSet + 1 end,
+    apply = function() applied = applied + 1 end,
+})
+setLocked(false)
+ok(customSet == 1 and applied == 3 and (db.mover == nil or db.mover.locked == nil), "set 覆盖时不直接写 DB，apply 照常")
+
+-- 8) 坏路径：get nil、set 不写存档
 local badGet, badSet = Bind("actionBars.noSuchKey")
 ok(badGet() == nil, "坏路径 get 返回 nil")
 badSet(true)
