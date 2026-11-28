@@ -569,16 +569,10 @@ function SimpleConfig:Build()
     Group(content, row, "主题配色")
 
     MakeCheckbox(content, "使用 MonetColor 动态主题", row(T.rowH),
-        function()
-            local db = ns:DB()
-            return db.theme.useMonetColor
-        end,
-        function(value)
-            local db = ns:DB()
-            db.theme.useMonetColor = value
+        Bind("theme.useMonetColor", { apply = function()
             ns.RefreshTheme("config")
             if refreshStatus then refreshStatus() end
-        end)
+        end }))
 
     local statusText = Widget:Font(content, 12, "pixel", "neutral", "LEFT")
     statusText:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX + 22, row(T.subH))
