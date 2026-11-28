@@ -355,6 +355,16 @@ local function RefreshActionBars()
     if actionBars and actionBars.Apply then actionBars:Apply() end
 end
 
+--- 按钮尺寸 / 间距 / 条数改过之后必须连排布一起重做：Apply 在 built=true 之后
+--- 只刷内容，自绘按钮的 SetSize/SetPoint 只有 RefreshLayout 会重排。旧版只有姿态条
+--- 跟手，就是因为 Apply 每次都会顺带 EnsureStanceAdoption 重摆收养按钮。
+--- RefreshLayout 自己有 Locked 门，战斗中排队到脱战，不碰受保护按钮。
+local function RefreshActionBarsLayout()
+    RefreshActionBars()
+    local actionBars = ns:GetModule("ActionBars")
+    if actionBars and actionBars.RefreshLayout then actionBars:RefreshLayout() end
+end
+
 --- 通过 Apply 刷新小队与团队框架；受限时由模块自动延后。
 local function RefreshGroups()
     local groups = ns:GetModule("GroupFrames")
@@ -1123,13 +1133,13 @@ function SimpleConfig:Build()
     end
 
     MakeDropdown(content, row(T.dropH), "按钮尺寸", SIZE_ITEMS,
-        Bind("actionBars.buttonSize", { apply = RefreshActionBars }))
+        Bind("actionBars.buttonSize", { apply = RefreshActionBarsLayout }))
 
     MakeDropdown(content, row(T.dropH), "按钮间距", SPACING_ITEMS,
-        Bind("actionBars.spacing", { apply = RefreshActionBars }))
+        Bind("actionBars.spacing", { apply = RefreshActionBarsLayout }))
 
     MakeDropdown(content, row(T.dropH), "显示动作条数量", COUNT_ITEMS,
-        Bind("actionBars.barCount", { apply = RefreshActionBars }))
+        Bind("actionBars.barCount", { apply = RefreshActionBarsLayout }))
 
     MakeCheckbox(content, "显示快捷键", row(T.rowH),
         Bind("actionBars.showHotkey", { apply = RefreshActionBars }))
