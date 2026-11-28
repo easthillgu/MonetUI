@@ -740,6 +740,10 @@ function SimpleConfig:Build()
     sec.bodyHeight = -row.y + T.hintPad
 
     local skins = ns:GetModule("Skins")
+    -- 聊天页签/输入行的即时刷新；七个 Bind 共用同一个入口（P3.4 的 checkbox refresher 也会登记它）。
+    local function RefreshChatTabHover()
+        if ns.Skins and ns.Skins.RefreshChatTabHover then ns.Skins:RefreshChatTabHover() end
+    end
     if skins then
         sec = BeginPage("skins", "界面美化")
         content = sec.body
@@ -766,13 +770,7 @@ function SimpleConfig:Build()
 
         -- 聊天页签的悬停显示无需重载。
         MakeCheckbox(content, "聊天页签悬停才显示", row(T.rowH),
-            function() return ns:DB().skins.hoverChatTabs ~= false end,
-            function(value)
-                ns:DB().skins.hoverChatTabs = value and true or false
-                if ns.Skins and ns.Skins.RefreshChatTabHover then
-                    ns.Skins:RefreshChatTabHover()
-                end
-            end)
+            Bind("skins.hoverChatTabs", { apply = RefreshChatTabHover }))
 
         -- 输入框渐隐行为受 ChatEditFade 插件聊天输入框渐隐函数启发。
         -- 状态切换在下一拍生效，无需重载。
@@ -781,33 +779,14 @@ function SimpleConfig:Build()
             { value = "hide", text = "全隐（仅聚焦才出现）" },
             { value = "show", text = "常显" },
         },
-            function()
-                local m = ns:DB().skins.chatEditBoxMode
-                if m == "hide" or m == "show" then return m end
-                return "fade"
-            end,
-            function(value)
-                ns:DB().skins.chatEditBoxMode = value
-                if ns.Skins and ns.Skins.RefreshChatTabHover then
-                    ns.Skins:RefreshChatTabHover()
-                end
-            end)
+            Bind("skins.chatEditBoxMode", { apply = RefreshChatTabHover }))
 
         -- 仅在渐隐或常显模式下显示位置设置。
         MakeDropdown(content, row(T.dropH), "输入框位置（常显 / 渐隐时）", {
             { value = "top",    text = "框内顶部（推荐）" },
             { value = "bottom", text = "框底（原生位置）" },
         },
-            function()
-                local p = ns:DB().skins.chatEditBoxPos
-                return (p == "bottom") and "bottom" or "top"
-            end,
-            function(value)
-                ns:DB().skins.chatEditBoxPos = value
-                if ns.Skins and ns.Skins.RefreshChatTabHover then
-                    ns.Skins:RefreshChatTabHover()
-                end
-            end)
+            Bind("skins.chatEditBoxPos", { apply = RefreshChatTabHover }))
 
         -- 聊天页签三态色与淡入时长由主题驱动实时刷新。
         local function HexToRGB(hex)
@@ -827,37 +806,19 @@ function SimpleConfig:Build()
             { value = "ffd479", text = "金" },
             { value = "c08bff", text = "紫" },
         }
-        local function TabColorGetter(key)
-            return function() return ns:DB().skins[key] end
-        end
-        local function TabColorSetter(key)
-            return function(value)
-                ns:DB().skins[key] = value
-                if ns.Skins and ns.Skins.RefreshChatTabHover then
-                    ns.Skins:RefreshChatTabHover()
-                end
-            end
-        end
-
         MakeDropdown(content, row(T.dropH), "页签淡入时长", {
             { value = 0.1,  text = "0.1 秒" },
             { value = 0.18, text = "0.18 秒（默认）" },
             { value = 0.3,  text = "0.3 秒" },
             { value = 0.5,  text = "0.5 秒" },
-        }, function() local f = ns:DB().skins.tabFade; return tonumber(f) or 0.18 end,
-           function(value)
-               ns:DB().skins.tabFade = value
-               if ns.Skins and ns.Skins.RefreshChatTabHover then
-                   ns.Skins:RefreshChatTabHover()
-               end
-           end)
+        }, Bind("skins.tabFade", { apply = RefreshChatTabHover }))
 
         MakeDropdown(content, row(T.dropH), "页签色·未选中", TAB_COLOR_ITEMS,
-            TabColorGetter("tabColorNormal"), TabColorSetter("tabColorNormal"), TabColorSwatch)
+            Bind("skins.tabColorNormal", { apply = RefreshChatTabHover }), TabColorSwatch)
         MakeDropdown(content, row(T.dropH), "页签色·选中", TAB_COLOR_ITEMS,
-            TabColorGetter("tabColorSelected"), TabColorSetter("tabColorSelected"), TabColorSwatch)
+            Bind("skins.tabColorSelected", { apply = RefreshChatTabHover }), TabColorSwatch)
         MakeDropdown(content, row(T.dropH), "页签色·未读", TAB_COLOR_ITEMS,
-            TabColorGetter("tabColorFlash"), TabColorSetter("tabColorFlash"), TabColorSwatch)
+            Bind("skins.tabColorFlash", { apply = RefreshChatTabHover }), TabColorSwatch)
 
         -- 按注册顺序分组显示窗口美化开关。
         local groups, seen = {}, {}
