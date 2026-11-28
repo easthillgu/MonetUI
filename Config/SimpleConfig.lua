@@ -1332,54 +1332,30 @@ function SimpleConfig:Build()
         MakeDropdown(content, row(T.dropH), "贴边", {
             { value = true,  text = "顶边" },
             { value = false, text = "底边" },
-        },
-            function() return infobar:Settings().anchorTop end,
-            function(value)
-                infobar:Settings().anchorTop = value
-                ApplyBar()
-            end)
+        }, Bind("infobar.anchorTop", { apply = ApplyBar }))
 
         MakeDropdown(content, row(T.dropH), "高度", {
             { value = 12, text = "12 px" },
             { value = 14, text = "14 px" },
             { value = 16, text = "16 px" },
             { value = 18, text = "18 px" },
-        },
-            function() return infobar:Settings().height end,
-            function(value)
-                infobar:Settings().height = value
-                ApplyBar()
-            end)
+        }, Bind("infobar.height", { apply = ApplyBar }))
 
         MakeCheckbox(content, "悬停淡入（系统信息格常显）", row(T.rowH),
-            function() return infobar:Settings().mouseover end,
-            function(value)
-                infobar:Settings().mouseover = value and true or false
-                ApplyBar()
-            end)
+            Bind("infobar.mouseover", { apply = ApplyBar }))
 
         MakeCheckbox(content, "战斗时边缘呼吸闪烁", row(T.rowH),
-            function() return infobar:Settings().combatPulse end,
-            function(value)
-                infobar:Settings().combatPulse = value and true or false
+            Bind("infobar.combatPulse", { apply = function()
                 if infobar.RefreshPulse then infobar.RefreshPulse() end
-            end)
+            end }))
 
         Group(content, row, "经验与声望")
 
         MakeCheckbox(content, "底部经验线（悬停三角看数值）", row(T.rowH),
-            function() return infobar:GetSetting("xp") end,
-            function(value)
-                infobar:Settings().xp = value and true or false
-                ApplyBar()
-            end)
+            Bind("infobar.xp", { apply = ApplyBar }))
 
         MakeCheckbox(content, "满级后这条线改显示声望", row(T.rowH),
-            function() return infobar:GetSetting("xpFaction") end,
-            function(value)
-                infobar:Settings().xpFaction = value and true or false
-                ApplyBar()
-            end)
+            Bind("infobar.xpFaction", { apply = ApplyBar }))
 
         -- 货币格仅提供模式、上限和零值设置；动态监控清单在货币格右键面板中。
         Group(content, row, "货币显示")
@@ -1469,41 +1445,26 @@ function SimpleConfig:Build()
             { value = "minimap", text = "小地图右上角" },
             { value = "off",     text = "暴雪默认位置" },
         }
+        local function RefreshTooltip() tooltip:Apply() end
+
         MakeDropdown(content, row(T.dropH), "提示框位置", TIP_ANCHOR,
-            function() return tooltip:ResolveMode(tooltip) end,
-            function(value)
-                tooltip:Settings().anchor = value
-                tooltip:Apply()
-            end)
+            Bind("tooltip.anchor", {
+                get = function() return tooltip:ResolveMode(tooltip) end,
+                apply = RefreshTooltip,
+            }))
 
         MakeCheckbox(content, "单位提示补一行「目标」（它正在打谁）", row(T.rowH),
-            function() return tooltip:GetSetting("enrich") end,
-            function(value)
-                tooltip:Settings().enrich = value and true or false
-                tooltip:Apply()
-            end)
+            Bind("tooltip.enrich", { apply = RefreshTooltip }))
 
         MakeCheckbox(content, "按住 Alt 显示 ID（NPC / 物品 / 法术）", row(T.rowH),
-            function() return tooltip:GetSetting("idsByAlt") end,
-            function(value)
-                tooltip:Settings().idsByAlt = value and true or false
-                tooltip:Apply()
-            end)
+            Bind("tooltip.idsByAlt", { apply = RefreshTooltip }))
 
         -- 只统一通用正文颜色，保留品质、职业与状态色。
         MakeCheckbox(content, "提示框正文统一成主题文字色（保留品质 / 职业色）", row(T.rowH),
-            function() return tooltip:GetSetting("neutralText") end,
-            function(value)
-                tooltip:Settings().neutralText = value and true or false
-                tooltip:Apply()
-            end)
+            Bind("tooltip.neutralText", { apply = RefreshTooltip }))
 
         MakeCheckbox(content, "战斗中隐藏主鼠标提示（默认开，含信息栏）", row(T.rowH),
-            function() return tooltip:GetSetting("hideInCombat") end,
-            function(value)
-                tooltip:Settings().hideInCombat = value and true or false
-                tooltip:Apply()
-            end)
+            Bind("tooltip.hideInCombat", { apply = RefreshTooltip }))
 
         Hint(content, row, "跟随鼠标会在屏幕边缘翻转；固定到小地图时，小地图模块关闭会退回跟随鼠标。边框与底色见「界面美化 → 系统 → 鼠标提示边框」。")
 
@@ -1514,19 +1475,13 @@ function SimpleConfig:Build()
         NotifyPage()
         Group(content, row, "光标效果")
 
+        local function RefreshCursor() cursor:Apply() end
+
         MakeCheckbox(content, "光标拖尾（快速移动时拖出一条主题色笔迹）", row(T.rowH),
-            function() return cursor:GetSetting("trail") end,
-            function(value)
-                cursor:Settings().trail = value and true or false
-                cursor:Apply()
-            end)
+            Bind("cursor.trail", { apply = RefreshCursor }))
 
         MakeCheckbox(content, "光标速度星芒（快速甩动时出现十字光）", row(T.rowH),
-            function() return cursor:GetSetting("glow") end,
-            function(value)
-                cursor:Settings().glow = value and true or false
-                cursor:Apply()
-            end)
+            Bind("cursor.glow", { apply = RefreshCursor }))
     end
 
     local toast = ns:GetModule("Toast")
@@ -1535,32 +1490,19 @@ function SimpleConfig:Build()
         Group(content, row, "通知横幅")
 
         MakeCheckbox(content, "收到新邮件时弹一条提示（小地图邮件图标已隐藏）", row(T.rowH),
-            function() return toast:GetSetting("mail") end,
-            function(value)
-                toast:Settings().mail = value and true or false
-            end)
+            Bind("toast.mail"))
 
         MakeCheckbox(content, "背包满时弹一条提示（腾出空间后可再次提示）", row(T.rowH),
-            function() return toast:GetSetting("bagFull") end,
-            function(value)
-                toast:Settings().bagFull = value and true or false
-            end)
+            Bind("toast.bagFull"))
 
         MakeCheckbox(content, "进入 / 离开战斗时提醒", row(T.rowH),
-            function() return toast:GetSetting("combatAlert") ~= false end,
-            function(value)
-                toast:Settings().combatAlert = value and true or false
-            end)
+            Bind("toast.combatAlert"))
 
         MakeDropdown(content, row(T.dropH), "停留时长", {
             { value = 3, text = "3 秒" },
             { value = 5, text = "5 秒" },
             { value = 8, text = "8 秒" },
-        },
-            function() return toast:GetSetting("duration") or 5 end,
-            function(value)
-                toast:Settings().duration = value
-            end)
+        }, Bind("toast.duration"))
 
         Hint(content, row, "顶部居中显示，一次一条，其余排队；底边细线表示剩余时间，点击可提前关闭。")
     end
@@ -1570,23 +1512,16 @@ function SimpleConfig:Build()
         NotifyPage()
         Group(content, row, "耐久警告")
 
+        local function RefreshDurability() durability:Apply() end
+
         MakeCheckbox(content, "装备耐久过低时弹一条提示（修好 / 换装后才会再提醒）", row(T.rowH),
-            function() return durability:GetSetting("warn") end,
-            function(value)
-                durability:Settings().warn = value and true or false
-                durability:Apply()
-            end)
+            Bind("durability.warn", { apply = RefreshDurability }))
 
         MakeDropdown(content, row(T.dropH), "提醒阈值", {
             { value = 20, text = "低于 20%" },
             { value = 30, text = "低于 30%" },
             { value = 50, text = "低于 50%" },
-        },
-            function() return durability:GetSetting("threshold") or 30 end,
-            function(value)
-                durability:Settings().threshold = value
-                durability:Apply()
-            end)
+        }, Bind("durability.threshold", { apply = RefreshDurability }))
 
         Hint(content, row, "检查身上 10 个装备部位，取耐久最低的一件。")
     end
