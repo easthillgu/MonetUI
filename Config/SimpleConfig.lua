@@ -377,27 +377,6 @@ local function RefreshNameplates()
     if nameplates and nameplates.Apply then nameplates:Apply() end
 end
 
---- 通过模块读写姓名板设置，保留默认值回退。
-local function NameplateSetting(key)
-    local nameplates = ns:GetModule("Nameplates")
-    if nameplates and nameplates.Setting then return nameplates.Setting(key) end
-    return (ns.DEFAULTS.nameplates or {})[key]
-end
-
-local function NameplateSetter(key)
-    return function(value)
-        local db = ns:DB()
-        db.nameplates = db.nameplates or {}
-        db.nameplates[key] = value
-        RefreshNameplates()
-    end
-end
-
---- 为姓名板复选框生成读写函数。
-local function NameplateCheckbox(key)
-    return function() return NameplateSetting(key) ~= false end, NameplateSetter(key)
-end
-
 --- 生成一组单位共用的设置读写函数。
 local function UnitSetting(units, key, default)
     local function get()
@@ -1133,28 +1112,47 @@ function SimpleConfig:Build()
     Group(content, row, "显示单位")
 
     -- 姓名板显示开关由客户端 CVar 驱动。
-    MakeCheckbox(content, "显示敌方姓名板", row(T.rowH), NameplateCheckbox("showEnemy"))
-    MakeCheckbox(content, "显示友方玩家姓名板", row(T.rowH), NameplateCheckbox("showFriendly"))
-    MakeCheckbox(content, "显示友方 NPC 姓名板", row(T.rowH), NameplateCheckbox("showNPC"))
-    MakeCheckbox(content, "显示低等级（minus）敌人", row(T.rowH), NameplateCheckbox("showMinor"))
-    MakeCheckbox(content, "显示图腾", row(T.rowH), NameplateCheckbox("showTotems"))
-    MakeCheckbox(content, "显示自己的姓名板", row(T.rowH), NameplateCheckbox("showSelf"))
-    MakeCheckbox(content, "过滤小动物", row(T.rowH), NameplateCheckbox("hideCritters"))
-    MakeCheckbox(content, "过滤死亡单位", row(T.rowH), NameplateCheckbox("hideDead"))
+    MakeCheckbox(content, "显示敌方姓名板", row(T.rowH),
+        Bind("nameplates.showEnemy", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "显示友方玩家姓名板", row(T.rowH),
+        Bind("nameplates.showFriendly", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "显示友方 NPC 姓名板", row(T.rowH),
+        Bind("nameplates.showNPC", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "显示低等级（minus）敌人", row(T.rowH),
+        Bind("nameplates.showMinor", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "显示图腾", row(T.rowH),
+        Bind("nameplates.showTotems", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "显示自己的姓名板", row(T.rowH),
+        Bind("nameplates.showSelf", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "过滤小动物", row(T.rowH),
+        Bind("nameplates.hideCritters", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "过滤死亡单位", row(T.rowH),
+        Bind("nameplates.hideDead", { apply = RefreshNameplates }))
 
     Group(content, row, "姓名板内容")
 
-    MakeCheckbox(content, "显示名称", row(T.rowH), NameplateCheckbox("showName"))
-    MakeCheckbox(content, "显示等级 / 精英标记", row(T.rowH), NameplateCheckbox("showLevel"))
-    MakeCheckbox(content, "显示血量百分比", row(T.rowH), NameplateCheckbox("showPercent"))
-    MakeCheckbox(content, "显示暴雪团队标记", row(T.rowH), NameplateCheckbox("showRaidIcon"))
-    MakeCheckbox(content, "显示施法条", row(T.rowH), NameplateCheckbox("showCast"))
-    MakeCheckbox(content, "显示减益光环（仅自己施放）", row(T.rowH), NameplateCheckbox("showAuras"))
-    MakeCheckbox(content, "职业 / 阵营着色", row(T.rowH), NameplateCheckbox("classColor"))
-    MakeCheckbox(content, "仇恨描边", row(T.rowH), NameplateCheckbox("showThreat"))
-    MakeCheckbox(content, "当前目标：金色描边 + 放大 1.1 倍", row(T.rowH), NameplateCheckbox("highlightTarget"))
-    MakeCheckbox(content, "数值平滑过渡", row(T.rowH), NameplateCheckbox("smooth"))
-    MakeCheckbox(content, "同步暴雪点击区域", row(T.rowH), NameplateCheckbox("forcePlateSize"))
+    MakeCheckbox(content, "显示名称", row(T.rowH),
+        Bind("nameplates.showName", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "显示等级 / 精英标记", row(T.rowH),
+        Bind("nameplates.showLevel", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "显示血量百分比", row(T.rowH),
+        Bind("nameplates.showPercent", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "显示暴雪团队标记", row(T.rowH),
+        Bind("nameplates.showRaidIcon", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "显示施法条", row(T.rowH),
+        Bind("nameplates.showCast", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "显示减益光环（仅自己施放）", row(T.rowH),
+        Bind("nameplates.showAuras", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "职业 / 阵营着色", row(T.rowH),
+        Bind("nameplates.classColor", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "仇恨描边", row(T.rowH),
+        Bind("nameplates.showThreat", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "当前目标：金色描边 + 放大 1.1 倍", row(T.rowH),
+        Bind("nameplates.highlightTarget", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "数值平滑过渡", row(T.rowH),
+        Bind("nameplates.smooth", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "同步暴雪点击区域", row(T.rowH),
+        Bind("nameplates.forcePlateSize", { apply = RefreshNameplates }))
 
     Group(content, row, "尺寸与距离")
 
@@ -1180,16 +1178,16 @@ function SimpleConfig:Build()
     end
 
     MakeDropdown(content, row(T.dropH), "姓名板宽度", NP_WIDTH,
-        function() return NameplateSetting("width") end, NameplateSetter("width"))
+        Bind("nameplates.width", { apply = RefreshNameplates }))
     MakeDropdown(content, row(T.dropH), "姓名板高度", NP_HEIGHT,
-        function() return NameplateSetting("height") end, NameplateSetter("height"))
+        Bind("nameplates.height", { apply = RefreshNameplates }))
     -- 姓名与等级字号固定在像素网格上，不提供无效尺寸选项。
     MakeDropdown(content, row(T.dropH), "施法条高度", NP_CAST,
-        function() return NameplateSetting("castHeight") end, NameplateSetter("castHeight"))
+        Bind("nameplates.castHeight", { apply = RefreshNameplates }))
     MakeDropdown(content, row(T.dropH), "名称截断长度", NP_LENGTH,
-        function() return NameplateSetting("nameLength") end, NameplateSetter("nameLength"))
+        Bind("nameplates.nameLength", { apply = RefreshNameplates }))
     MakeDropdown(content, row(T.dropH), "最大显示距离", NP_DISTANCE,
-        function() return NameplateSetting("viewDistance") end, NameplateSetter("viewDistance"))
+        Bind("nameplates.viewDistance", { apply = RefreshNameplates }))
 
     sec.bodyHeight = -row.y + T.hintPad
 
