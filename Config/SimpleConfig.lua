@@ -1249,32 +1249,27 @@ function SimpleConfig:Build()
         content = sec.body
         row = LayoutCursor(0)
 
-        local function MapSetting(key)
-            return function() return minimap:GetSettings()[key] end
-        end
-        local function MapSetter(key)
-            return function(value)
-                minimap:GetSettings()[key] = value
-                if minimap.Apply then minimap:Apply() end
-            end
+        -- Minimap:GetSettings() 就是 db.minimap，Bind 的默认读写等价；改动后走模块 Apply。
+        local function RefreshMinimap()
+            if minimap.Apply then minimap:Apply() end
         end
 
         Group(content, row, "地图交互")
 
         MakeCheckbox(content, "悬停小地图时显示区域名", row(T.rowH),
-            MapSetting("zoneText"), MapSetter("zoneText"))
+            Bind("minimap.zoneText", { apply = RefreshMinimap }))
 
         MakeCheckbox(content, "战区时区域名染成危险色", row(T.rowH),
-            MapSetting("zonePvPColor"), MapSetter("zonePvPColor"))
+            Bind("minimap.zonePvPColor", { apply = RefreshMinimap }))
 
         MakeCheckbox(content, "滚轮缩放（方形地图四角也够得到）", row(T.rowH),
-            MapSetting("scrollZoom"), MapSetter("scrollZoom"))
+            Bind("minimap.scrollZoom", { apply = RefreshMinimap }))
 
         MakeCheckbox(content, "右键小地图打开微型菜单", row(T.rowH),
-            MapSetting("microMenu"), MapSetter("microMenu"))
+            Bind("minimap.microMenu", { apply = RefreshMinimap }))
 
         MakeCheckbox(content, "完整微型菜单（含日历与原生按钮）", row(T.rowH),
-            MapSetting("microMenuSecure"), MapSetter("microMenuSecure"))
+            Bind("minimap.microMenuSecure", { apply = RefreshMinimap }))
 
         Hint(content, row, "关闭完整菜单后仅保留背包、地图、设置，日历入口也会消失；无需重载。")
 
@@ -1283,13 +1278,13 @@ function SimpleConfig:Build()
         Group(content, row, "地图内的按钮")
 
         MakeCheckbox(content, "追踪（左下）", row(T.rowH),
-            MapSetting("mapTracking"), MapSetter("mapTracking"))
+            Bind("minimap.mapTracking", { apply = RefreshMinimap }))
 
         MakeCheckbox(content, "难度徽章（左上）", row(T.rowH),
-            MapSetting("mapDifficulty"), MapSetter("mapDifficulty"))
+            Bind("minimap.mapDifficulty", { apply = RefreshMinimap }))
 
         MakeCheckbox(content, "插件收纳（右上）", row(T.rowH),
-            MapSetting("mapCompartment"), MapSetter("mapCompartment"))
+            Bind("minimap.mapCompartment", { apply = RefreshMinimap }))
 
         Hint(content, row, "追踪与插件收纳沿用暴雪按钮；难度为 MonetUI 自建徽章，仅在有难度信息时显示。")
         Hint(content, row, "左键标记 · 中键追踪菜单 · 右键微型菜单 · 滚轮缩放")
@@ -1301,7 +1296,7 @@ function SimpleConfig:Build()
             { value = 33, text = "33（默认）" },
             { value = 50, text = "50" },
             { value = 66, text = "66" },
-        }, MapSetting("gap"), MapSetter("gap"))
+        }, Bind("minimap.gap", { apply = RefreshMinimap }))
 
         -- 勾选隐藏暴雪集群按钮，取消勾选恢复原样。
         Group(content, row, "暴雪集群按钮（勾选＝藏起来）")
@@ -1309,7 +1304,10 @@ function SimpleConfig:Build()
         for _, entry in ipairs(minimap:ButtonList()) do
             -- 追踪与插件收纳由地图内按钮分组管理。
             if not entry.skipKey then
-                MakeCheckbox(content, entry.label, row(T.rowH), MapSetting(entry.key), MapSetter(entry.key))
+                -- entry.key 是运行期 enumeration 出来的暴雪按钮键（hide* 那一族）；
+                -- 路径不在 DEFAULTS 时 Bind 会一次性 warn 并让控件变成只读的空值。
+                MakeCheckbox(content, entry.label, row(T.rowH),
+                    Bind("minimap." .. entry.key, { apply = RefreshMinimap }))
             end
         end
 

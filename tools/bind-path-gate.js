@@ -91,6 +91,10 @@ if (!/ns\.ConfigWidgets\.Bind/.test(cfg)) hard.push('SimpleConfig.lua 没有接�
 const used = new Set();
 for (const m of cfg.matchAll(/Bind\(\s*"([^"]+)"/g)) {
   const p = m[1];
+  // 运行期拼出来的路径（minimap:ButtonList() 枚举的 hide* 键）静态无从校验；
+  // Bind 自己在构建期校验，未知键会一次性 warn 且控件只读。
+  const after = cfg.slice(m.index + m[0].length, m.index + m[0].length + 5);
+  if (/^\s*\.\./.test(after)) { console.log('  SKIP dynamic Bind path: ' + p); continue; }
   used.add(p);
   const parts = p.split('.');
   if (parts.length < 1 || parts.length > 3
