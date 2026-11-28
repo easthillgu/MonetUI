@@ -981,9 +981,10 @@ function SimpleConfig:Build()
         { value = 84, text = "84 px" },
         { value = 96, text = "96 px" },
     }
-    -- 面板历史兜底 72 ≠ DEFAULTS 的 48（团队框贴小地图左侧后收窄过）；保留面板口径。
+    -- 面板兜底统一读 DEFAULTS（48）。旧面板写死的 72 是作者自己调过的值，不是设计口径；
+    -- 留着会让新号显示 72、模块却按 48 建框。玩家存过的值仍优先于默认值。
     MakeDropdown(content, row(T.dropH), "团队框宽度", RAID_WIDTHS,
-        Bind("groupFrames.raid.width", { fallback = 72, apply = RefreshGroups }))
+        Bind("groupFrames.raid.width", { apply = RefreshGroups }))
 
     local HEALTH_TEXT_MODES = {
         { value = "none", text = "不显示" },

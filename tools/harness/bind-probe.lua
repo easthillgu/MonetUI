@@ -101,11 +101,11 @@ setParty(false)
 ok(db.groupFrames.party.enabled == false and getParty() == false, "三级路径写嵌套表并读回")
 ok(db["groupFrames.party.enabled"] == nil, "三级路径没有生成扁平键")
 
--- 9) fallback：面板历史兜底与 DEFAULTS 不同时按 fallback 读，但仍校验路径
+-- 9) fallback 能力本身（当前面板不再用它，保留给确实需要不同兜底的控件）
 local getRaidWidth, setRaidWidth = Bind("groupFrames.raid.width", { fallback = 72 })
-ok(getRaidWidth() == 72, "raid.width 读面板兜底 72 而非 DEFAULTS 48")
+ok(getRaidWidth() == 72, "fallback 覆盖 DEFAULTS 默认值")
 setRaidWidth(60)
-ok(getRaidWidth() == 60, "raid.width 显式值盖过 fallback")
+ok(getRaidWidth() == 60, "显式值盖过 fallback")
 
 -- 10) 坏路径：get nil、set 不写存档
 local badGet, badSet = Bind("actionBars.noSuchKey")
