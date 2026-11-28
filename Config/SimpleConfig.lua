@@ -579,7 +579,9 @@ function SimpleConfig:Build()
         LayoutCursor = LayoutCursor, EndPage = EndPage,
         BeginPage = function(key, caption)
             local page = BeginPage(key, caption)
-            -- EndPage 读的是 Build 的 sec/row upvalue，这里同步一次，页面文件再用返回值建自己的局部。
+            -- EndPage 读的是 Build 的 sec/row upvalue；原来靠调用点 `sec = BeginPage(...)` 赋值，
+            -- 拆文件后页面写自己的局部 sec，所以必须在这里把 Build 的 upvalue 同步上。
+            sec = page
             row = LayoutCursor(0)
             return page, page.body, row
         end,

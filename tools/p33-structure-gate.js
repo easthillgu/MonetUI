@@ -42,6 +42,12 @@ const endCalls = all.split('\n').filter(l => /\bEndPage\(/.test(l) && !/function
 if (endCalls !== EXPECT.length) hard.push(`EndPage 调用 ${endCalls} 处，期望 ${EXPECT.length}`);
 if ((all.match(/EndPage\(notifyPage\)/g) || []).length !== 1) hard.push('notifyPage 的高度没有走 EndPage(notifyPage)');
 if (!/local pageDefs = \{\}/.test(all)) hard.push('模块级 pageDefs 注册表缺失');
+// 拆文件后 EndPage 仍读 Build 的 sec/row upvalue：ctx.BeginPage 必须同步两者，
+// 否则实机报 "attempt to perform indexed assignment on a nil value"（Theme.lua:EndPage）。
+const ctxBlock = (all.match(/BeginPage = function\(key, caption\)[\s\S]*?\n        end,/) || [''])[0];
+if (!/sec = page/.test(ctxBlock) || !/row = LayoutCursor\(0\)/.test(ctxBlock)) {
+  hard.push('ctx.BeginPage 没有同步 Build 的 sec/row upvalue，EndPage 会写 nil');
+}
 if (/\n    pageDefs = \{\}/.test(all)) hard.push('Build 里还有 pageDefs = {}，会清掉加载期注册的页面');
 if (!/for _, def in ipairs\(pageDefs\) do def\.build\(\) end/.test(all)) hard.push('没有按注册顺序执行页面 builder');
 const bodyLines = all.split('\n').filter(l => /\.bodyHeight\s*=\s*-row\.y/.test(l));
