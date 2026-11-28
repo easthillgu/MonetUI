@@ -48,6 +48,15 @@ for (const m of block.matchAll(/\n    ([A-Za-z_]\w*)\s*=\s*\{/g)) {
   sections.set(m[1], keys);
 }
 
+// DEFAULTS.modules 在 Core.lua 里是空表，运行时从 Utils/ModuleDefs.lua 投影 ——
+// 静态闸门要跟着去那里取键，否则 Bind("modules.Chat") 会被误判成死路径。
+{
+  const defs = read('Utils/ModuleDefs.lua');
+  const keys = new Set();
+  for (const m of defs.matchAll(/^\s*\{\s*key\s*=\s*"([A-Za-z_]\w*)"/gm)) keys.add(m[1]);
+  sections.set('modules', keys);
+}
+
 const cfg = read('Config/SimpleConfig.lua');
 const widgets = read('Config/Widgets.lua');
 const xml = read('Config/Config.xml');
