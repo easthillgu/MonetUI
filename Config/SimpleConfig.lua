@@ -9,6 +9,7 @@ local Marked = function(o, k) return ns:Marked(o, k) end
 -- 模块私有守卫使用独立弱表。
 local FFD, GetFFD = ns:NewFrameData()
 local Widget = ns.Widget
+local Bind   = ns.ConfigWidgets.Bind
 local Color = ns.Color
 local Media = ns.Media
 local Secrets = ns.Secrets   -- Utils/Secrets.lua 在 Config 组之前加载（Utils.xml）
@@ -1182,25 +1183,13 @@ function SimpleConfig:Build()
     Group(content, row, "动作条与布局")
 
     MakeCheckbox(content, "启用 MonetUI 动作条", row(T.rowH),
-        function() return ns:DB().actionBars.ownBars end,
-        function(value)
-            ns:DB().actionBars.ownBars = value
-            RefreshActionBars()
-        end)
+        Bind("actionBars.ownBars", { apply = RefreshActionBars }))
 
     MakeCheckbox(content, "隐藏暴雪默认动作条", row(T.rowH),
-        function() return ns:DB().actionBars.hideBlizzard end,
-        function(value)
-            ns:DB().actionBars.hideBlizzard = value
-            RefreshActionBars()
-        end)
+        Bind("actionBars.hideBlizzard", { apply = RefreshActionBars }))
 
     MakeCheckbox(content, "隐藏暴雪默认背包条", row(T.rowH),
-        function() return ns:DB().actionBars.hideBagBar end,
-        function(value)
-            ns:DB().actionBars.hideBagBar = value
-            RefreshActionBars()
-        end)
+        Bind("actionBars.hideBagBar", { apply = RefreshActionBars }))
 
     Hint(content, row, "关闭 MonetUI 动作条时，请同时关闭“隐藏暴雪默认动作条”；战斗等受限期间，创建或收养会延后到限制解除。")
 
@@ -1220,62 +1209,30 @@ function SimpleConfig:Build()
     end
 
     MakeDropdown(content, row(T.dropH), "按钮尺寸", SIZE_ITEMS,
-        function() return ns:DB().actionBars.buttonSize end,
-        function(value)
-            ns:DB().actionBars.buttonSize = value
-            RefreshActionBars()
-        end)
+        Bind("actionBars.buttonSize", { apply = RefreshActionBars }))
 
     MakeDropdown(content, row(T.dropH), "按钮间距", SPACING_ITEMS,
-        function() return ns:DB().actionBars.spacing end,
-        function(value)
-            ns:DB().actionBars.spacing = value
-            RefreshActionBars()
-        end)
+        Bind("actionBars.spacing", { apply = RefreshActionBars }))
 
     MakeDropdown(content, row(T.dropH), "显示动作条数量", COUNT_ITEMS,
-        function() return ns:DB().actionBars.barCount end,
-        function(value)
-            ns:DB().actionBars.barCount = value
-            RefreshActionBars()
-        end)
+        Bind("actionBars.barCount", { apply = RefreshActionBars }))
 
     MakeCheckbox(content, "显示快捷键", row(T.rowH),
-        function() return ns:DB().actionBars.showHotkey end,
-        function(value)
-            ns:DB().actionBars.showHotkey = value
-            RefreshActionBars()
-        end)
+        Bind("actionBars.showHotkey", { apply = RefreshActionBars }))
 
     MakeCheckbox(content, "显示堆叠数量", row(T.rowH),
-        function() return ns:DB().actionBars.showCount end,
-        function(value)
-            ns:DB().actionBars.showCount = value
-            RefreshActionBars()
-        end)
+        Bind("actionBars.showCount", { apply = RefreshActionBars }))
 
     MakeCheckbox(content, "显示宏名", row(T.rowH),
-        function() return ns:DB().actionBars.showMacro end,
-        function(value)
-            ns:DB().actionBars.showMacro = value
-            RefreshActionBars()
-        end)
+        Bind("actionBars.showMacro", { apply = RefreshActionBars }))
 
     Group(content, row, "宠物与姿态")
 
     MakeCheckbox(content, "宠物动作条悬停高亮（平时 30%）", row(T.rowH),
-        function() return ns:DB().actionBars.petHover ~= false end,
-        function(value)
-            ns:DB().actionBars.petHover = value
-            RefreshActionBars()
-        end)
+        Bind("actionBars.petHover", { apply = RefreshActionBars }))
 
     MakeCheckbox(content, "姿态条悬停高亮（平时 30%）", row(T.rowH),
-        function() return ns:DB().actionBars.stanceHover ~= false end,
-        function(value)
-            ns:DB().actionBars.stanceHover = value
-            RefreshActionBars()
-        end)
+        Bind("actionBars.stanceHover", { apply = RefreshActionBars }))
 
     sec.bodyHeight = -row.y + T.hintPad
 

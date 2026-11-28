@@ -1,0 +1,83 @@
+// 配置绑定路径闸门：Config/SimpleConfig.lua 里每个 Bind("section.key") 必须在
+// Core.lua 的 DEFAULTS 里真有这条叶子，否则构建期只在屏幕上 warn 一次、面板却显示假值。
+//
+// Run: node tools/bind-path-gate.js
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r?\n/g, '\n');
+
+/** 从 `{` 起做花括号配平（跳过字符串和 -- 行注释），返回配对 `}` 的下标。 */
+function matchBrace(text, openIndex) {
+  let depth = 0, quote = null;
+  for (let i = openIndex; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === '\\') { i++; continue; }
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") { quote = c; continue; }
+    if (c === '-' && text[i + 1] === '-') {
+      const nl = text.indexOf('\n', i);
+      if (nl === -1) return text.length - 1;
+      i = nl; continue;
+    }
+    if (c === '{') depth++;
+    else if (c === '}') { depth--; if (depth === 0) return i; }
+  }
+  return text.length - 1;
+}
+
+const core = read('Core.lua');
+const at = core.search(/local DEFAULTS\s*=\s*\{/);
+if (at === -1) { console.error('bind-path-gate: 读不出 Core.lua 的 DEFAULTS'); process.exit(1); }
+const open = core.indexOf('{', at);
+const block = core.slice(open, matchBrace(core, open) + 1);
+
+// 顶层分区 + 分区里的直接叶子键（8 空格缩进）。
+const sections = new Map();
+for (const m of block.matchAll(/\n    ([A-Za-z_]\w*)\s*=\s*\{/g)) {
+  const relOpen = m.index + m[0].lastIndexOf('{');
+  const sub = block.slice(relOpen, matchBrace(block, relOpen) + 1);
+  const keys = new Set();
+  for (const km of sub.matchAll(/^\s{8}([A-Za-z_]\w*)\s*=/gm)) keys.add(km[1]);
+  sections.set(m[1], keys);
+}
+
+const cfg = read('Config/SimpleConfig.lua');
+const widgets = read('Config/Widgets.lua');
+const xml = read('Config/Config.xml');
+const hard = [];
+
+if (!/ns\.ConfigWidgets\s*=/.test(widgets)
+    || !/ns\.DEFAULTS/.test(widgets)
+    || !/warned\[/.test(widgets)) {
+  hard.push('Config/Widgets.lua 没有构建期 DEFAULTS 校验 / 一次性告警实现');
+}
+const wAt = xml.indexOf('<Script file="Widgets.lua"'), sAt = xml.indexOf('<Script file="SimpleConfig.lua"');
+if (wAt === -1 || sAt === -1 || wAt > sAt) {
+  hard.push('Config.xml 必须先在 SimpleConfig.lua 之前加载 Widgets.lua');
+}
+if (!/ns\.ConfigWidgets\.Bind/.test(cfg)) hard.push('SimpleConfig.lua 没有接上 ConfigWidgets.Bind');
+
+const used = new Set();
+for (const m of cfg.matchAll(/Bind\(\s*"([^"]+)"/g)) {
+  const p = m[1];
+  used.add(p);
+  const parts = p.split('.');
+  if (parts.length !== 2 || !/^[A-Za-z_]\w*$/.test(parts[0]) || !/^[A-Za-z_]\w*$/.test(parts[1])) {
+    hard.push(`Bind("${p}") 不是 section.key 形式`);
+    continue;
+  }
+  const keys = sections.get(parts[0]);
+  if (!keys) { hard.push(`Bind("${p}") 的分区不在 DEFAULTS 里`); continue; }
+  if (!keys.has(parts[1])) hard.push(`Bind("${p}") 的键不在 DEFAULTS.${parts[0]} 里`);
+}
+
+console.log(`bind-path-gate: DEFAULTS 分区 ${sections.size} · Bind 路径 ${used.size}`);
+console.log('  ' + [...used].join(', '));
+for (const h of hard) console.log('  HARD ' + h);
+if (hard.length) { console.log(`\nresult: ${hard.length} 处硬问题（退出码 1）`); process.exit(1); }
+console.log('\nresult: no hard finding.');
