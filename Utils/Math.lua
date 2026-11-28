@@ -110,6 +110,17 @@ function Math:RGBToHex(r, g, b)
     return string.format("%02x%02x%02x", r, g, b)
 end
 
+--- "#rrggbb" / "rrggbb" -> 0..1 的 r,g,b；非法返回 nil（调用点走兜底）。
+--- Skin 的聊天页签色与配置面板的色板都走这一个漏斗（曾经两边各抄了一份）。
+function Math:HexToRGB(hex)
+    if type(hex) ~= "string" then return nil end
+    local h = hex:gsub("#", "")
+    if #h ~= 6 then return nil end
+    local r, g, b = h:match("(..)(..)(..)")
+    if not r then return nil end
+    return tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255
+end
+
 --- 1234 -> "1.2K", 1500000 -> "1.5M", 42 -> "42".
 -- style = "cn" switches to the Chinese 万 / 亿 scale: 12345 -> "1.2万", 1.5e8 -> "1.5亿".
 function Math:ShortNumber(value, decimals, style)

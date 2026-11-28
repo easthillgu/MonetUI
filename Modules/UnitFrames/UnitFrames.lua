@@ -73,9 +73,9 @@ local TEXT_GAP   = Widget.TEXT_GAP   -- gap between the frame's top edge and the
 local NAME_SIZE  = 10
 local SMALL_SIZE = 10
 -- 团队标记：暴雪自带的 4×4 图标表，索引原样交给 SetSpriteSheetCell（允许机密值）。
+-- 格子数 4 由 `Compat:SetRaidTargetIcon` 自己持有，别在这里再抄一份。
 local RAID_ICON_SIZE   = 14
 local RAID_ICON_SHEET  = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
-local RAID_SHEET_CELLS = 4
 
 -- 暴雪单位框的压制/归还已拆到 Modules/UnitFrames/Blizzard.lua（P5）：
 -- 对外仍是 M:SuppressBlizzard(enable) / M:HideBlizzardCastBars(enable)，调用点不变。
@@ -675,18 +675,7 @@ local function PositionFrame(frame)
     ns.Mover:Apply(frame.unit)
 end
 
---- A FontString anchored above the bar: side "LEFT", "RIGHT" or "CENTER".
-local function TextAbove(frame, side, size, key, colorKey, justify)
-    local text = Widget:Font(frame, size, key, colorKey, justify or side)
-    if side == "CENTER" then
-        text:SetPoint("BOTTOM", frame, "TOP", 0, TEXT_GAP)
-    elseif side == "RIGHT" then
-        text:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", 0, TEXT_GAP)
-    else
-        text:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 0, TEXT_GAP)
-    end
-    return text
-end
+-- （2026-11-28 清理：这里的 TextAbove 从未被调用，单位框文本都在各 Build 里就地摆位置。）
 
 -- The border doubles as a live signal; the colour runs
 -- through Widget:SetBorderState so a theme refresh re-applies the state.
@@ -1028,32 +1017,13 @@ function M:UpdateUnit(unit, kind, powerType)
     end
 end
 
---- 团队标记：索引原样交给客户端，Lua 不比较、不做表键。机密数字的 type() 仍是
---- "number"，所以类型门不会把它判掉；范围检查只给普通数字（机密值与字面量比大小会抛）。
+--- 团队标记：设置门在这里，贴图逻辑（索引原样交给客户端、机密值不做比较）在
+--- `Utils/Compat.lua:SetRaidTargetIcon`，姓名板用的是同一份。
 local function UpdateRaidIcon(frame)
     local tex = frame.raidIcon
     if not tex then return end
     if Shared("showRaidIcon") == false then tex:Hide(); return end
-
-    local ok, index = pcall(GetRaidTargetIndex, frame.unit)
-    if not ok or type(index) ~= "number" then tex:Hide(); return end
-    if not Secrets.IsSecret(index) and (index < 1 or index > RAID_SHEET_CELLS * RAID_SHEET_CELLS) then
-        tex:Hide()
-        return
-    end
-
-    if type(tex.SetSpriteSheetCell) == "function" then
-        if pcall(tex.SetSpriteSheetCell, tex, index, RAID_SHEET_CELLS, RAID_SHEET_CELLS) then
-            tex:Show()
-            return
-        end
-    elseif type(SetRaidTargetIconTexture) == "function" then
-        if pcall(SetRaidTargetIconTexture, tex, index) then
-            tex:Show()
-            return
-        end
-    end
-    tex:Hide()
+    ns.Compat:SetRaidTargetIcon(tex, frame.unit)
 end
 
 --- Show / hide a frame for the unit and refresh all of its parts.

@@ -1801,13 +1801,9 @@ function Skin:Button(button, opts)
 end
 
 --- §8.90 把 "#rrggbb" 解成 0..1 的 r,g,b；非法返回 nil（调用点走兜底）。
+--- 解析实现在 `Math:HexToRGB`（配置面板的色板共用同一个漏斗）。
 local function HexToRGB(hex)
-    if type(hex) ~= "string" then return nil end
-    local h = hex:gsub("#", "")
-    if #h ~= 6 then return nil end
-    local r, g, b = h:match("(..)(..)(..)")
-    if not r then return nil end
-    return tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255
+    return ns.Math:HexToRGB(hex)
 end
 
 --- §8.90 读聊天页签三态配置色（Normal / Selected / Flash）。DB 没配或非法时走兜底：

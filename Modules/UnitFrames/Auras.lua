@@ -99,25 +99,17 @@ end
 
 local auraAddonReady = false
 
---- AuraContainer 是 LoD 插件，没加载时 CreateFrame 拿不到那个模板。
+--- AuraContainer 是 LoD 插件，没加载时 CreateFrame 拿不到那个模板（加载逻辑见 Utils/Compat.lua）。
 local function EnsureAuraContainerAddOn()
     if auraAddonReady then return true end
-    local C = _G.C_AddOns
-    if not C or type(C.LoadAddOn) ~= "function" then return false end
-    local ok, loaded = pcall(C.IsAddOnLoaded, "Blizzard_AuraContainer")
-    if not ok then return false end
-    if not loaded and not pcall(C.LoadAddOn, "Blizzard_AuraContainer") then return false end
-    auraAddonReady = true
-    return true
+    auraAddonReady = ns.Compat:EnsureAddOnLoaded("Blizzard_AuraContainer")
+    return auraAddonReady
 end
 
 -- 两代 API：Flow* 是新名字，AuraLayout* 是旧名字。这个 fork 上哪一代在，实机才知道，
--- 所以每个 setter 都「新名优先、旧名兜底、都没有就跳过」，绝不裸调。
-local function FlowCall(container, newName, oldName, ...)
-    local f = container[newName]
-    if type(f) ~= "function" and oldName then f = container[oldName] end
-    if type(f) ~= "function" then return false end
-    return pcall(f, container, ...)
+-- 所以每个 setter 都「新名优先、旧名兜底、都没有就跳过」，绝不裸调（实现在 Utils/Compat.lua）。
+local FlowCall = function(container, newName, oldName, ...)
+    return ns.Compat:CallOneOf(container, newName, oldName, ...)
 end
 
 -- 引擎按钮只在我们手里一次：之后光环变机密（战斗中），Post-creation 访问会被拒。

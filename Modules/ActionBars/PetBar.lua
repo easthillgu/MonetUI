@@ -455,11 +455,7 @@ local function PetActionState(index)
     return isActive, allowed, enabled
 end
 
---- 这个槽位开没开自动施法。
-local function PetAutoCastEnabled(index)
-    local _, _, enabled = PetActionState(index)
-    return Secrets.Bool(enabled, false)
-end
+-- （2026-11-28 清理：PetAutoCastEnabled 从未被调用，自动施法状态改由引擎自己的按钮/像素环表达。）
 
 --- 「可自动施法」角标：照 Andromeda 的参数（12×12，右下角 +2/-2，贴图整幅不裁）。
 --- 本客户端挂在 `AutoCastOverlay.Corners` 上；老结构的 `button.AutoCastable` 在这里不存在

@@ -431,22 +431,14 @@ local combatMode = false
 local combatWarned = false
 local SuppressBlizzard   -- 前置声明：SetCombatMode / SuppressBlizzard 互引用
 
---- AuraContainer 属于 LoD 插件，没加载时 CreateFrame 拿不到那个模板。
-local function EnsureAuraContainerAddOn()
-    local C = _G.C_AddOns
-    if not C or type(C.LoadAddOn) ~= "function" then return false end
-    local ok, loaded = pcall(C.IsAddOnLoaded, "Blizzard_AuraContainer")
-    if not ok then return false end
-    if not loaded and not pcall(C.LoadAddOn, "Blizzard_AuraContainer") then return false end
-    return true
+--- AuraContainer 属于 LoD 插件，没加载时 CreateFrame 拿不到那个模板（加载逻辑见 Utils/Compat.lua）。
+local EnsureAuraContainerAddOn = function()
+    return ns.Compat:EnsureAddOnLoaded("Blizzard_AuraContainer")
 end
 
--- 两代 API：Flow* 是新名字，AuraLayout* 是旧名字；新名优先、旧名兜底、都没有就跳过。
-local function FlowCall(container, newName, oldName, ...)
-    local f = container[newName]
-    if type(f) ~= "function" and oldName then f = container[oldName] end
-    if type(f) ~= "function" then return false end
-    return pcall(f, container, ...)
+-- 两代 API：Flow* 是新名字，AuraLayout* 是旧名字；新名优先、旧名兜底、都没有就跳过（实现在 Utils/Compat.lua）。
+local FlowCall = function(container, newName, oldName, ...)
+    return ns.Compat:CallOneOf(container, newName, oldName, ...)
 end
 
 --- 贴左上、向右长、满行往下换行。

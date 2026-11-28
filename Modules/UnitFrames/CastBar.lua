@@ -97,30 +97,10 @@ local function CreateCastBar(frame)
 end
 
 --- Read cast/channel info without letting a restricted call break the frame.
+--- 返回布局的实测口径（第 8 位 notInterruptible、第 9 位 spellID）写在 Utils/Compat.lua:CastInfo，
+--- 姓名板那份也从那里取 —— 两边共用一套槽位，别再各抄一份。
 local function CastInfo(channel, unit)
-    local fn = channel and UnitChannelInfo or UnitCastingInfo
-    if type(fn) ~= "function" then return nil end
-
-    local result = { pcall(fn, unit) }
-    if not result[1] then return nil end
-
-    -- pcall wraps returns: result[1]=ok, result[2]=name, result[3]=text, result[4]=texture,
-    -- result[5]=startTimeMS, result[6]=endTimeMS, result[7]=isTradeSkill(string? 本客户端是 bool),
-    -- 本客户端实测（2026-10-25，11 个返回值）：
-    --   6=boolean, 7=string(castID), **8=notInterruptible(boolean)**, 9=spellID(number),
-    --   10=string, 11=number
-    -- 所以**施法与引导都用第 8 位**取 notInterruptible、第 9 位取 spellID。
-    -- 以前施法分支取第 9 位（那是 spellID）→ 数字为真 → 普通施法被当成"不可打断"变灰。
-    local name      = result[2]
-    local texture   = result[4]
-    local startMS   = result[5]
-    local endMS     = result[6]
-    -- `channel and A or B` truth-tests A before selecting; A is a secret under
-    -- restriction and the mere test throws ("boolean test on field '?'").  Pick explicitly.
-    local notInt, spellID = result[8], result[9]
-    -- 兜底：老布局里第 8 位不是布尔时，退回"不可打断 = false"（宁可红色，不乱变灰）。
-    if type(notInt) ~= "boolean" then notInt = false end
-    return name, texture, startMS, endMS, notInt, spellID
+    return ns.Compat:CastInfo(unit, channel)
 end
 
 --- Update the cast indicator for the player/target frame.

@@ -818,12 +818,7 @@ function SimpleConfig:Build()
 
         -- 聊天页签三态色与淡入时长由主题驱动实时刷新。
         local function HexToRGB(hex)
-            if type(hex) ~= "string" then return nil end
-            local h = hex:gsub("#", "")
-            if #h ~= 6 then return nil end
-            local r, g, b = h:match("(..)(..)(..)")
-            if not r then return nil end
-            return tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255
+            return ns.Math:HexToRGB(hex)
         end
         local function TabColorSwatch(hex)
             local r, g, b = HexToRGB(hex)

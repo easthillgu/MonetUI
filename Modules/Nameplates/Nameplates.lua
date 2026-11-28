@@ -36,10 +36,10 @@ local Marked = function(o, k) return ns:Marked(o, k) end
 local BORDER   = Widget.BORDER   -- 1px Monet 发丝边（单一来源见 Utils/Widget.lua）
 local TEXT_GAP = Widget.TEXT_GAP -- the gap the unit frames keep above their bars
 local CAST_GAP = 4
--- 团队标记用暴雪自带的 4×4 图标表：索引原样交给 SetSpriteSheetCell，不在 Lua 里比较。
+-- 团队标记用暴雪自带的 4×4 图标表：索引原样交给 SetSpriteSheetCell，不在 Lua 里比较
+-- （格子数 4 由 `Compat:SetRaidTargetIcon` 自己持有，别在这里再抄一份）。
 local RAID_ICON_SIZE   = 14
 local RAID_ICON_SHEET  = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
-local RAID_SHEET_CELLS = 4
 
 -- ============================================================================
 -- 引擎时长 / 曲线（NDui 同源机制，2026-11-22 引入）
@@ -969,23 +969,10 @@ local function StartCastFlash(plate, label)
 end
 
 --- Read the cast tuple without letting a restricted call break the plate; `type(name) == "nil"`
---- is the safe "is anything being cast"; slots differ: channel puts notInterruptible 7th, cast 8th.
+--- is the safe "is anything being cast". 返回布局的实测口径见 Utils/Compat.lua:CastInfo
+--- （第 8 位才是 notInterruptible，引导也一样 —— 这里旧写法按通道取第 7 位，是抄岔的那份）。
 local function CastInfo(channel, unit)
-    local fn = channel and UnitChannelInfo or UnitCastingInfo
-    if type(fn) ~= "function" then return nil end
-
-    local result = { pcall(fn, unit) }
-    if not result[1] then return nil end
-
-    -- `channel and A or B` would truth-test A before selecting; A is a secret under
-    -- restriction and the mere test throws.  Pick the slots explicitly.
-    local notInterruptible
-    if channel then
-        notInterruptible = result[7]
-    else
-        notInterruptible = result[8]
-    end
-    return result[2], result[4], result[5], result[6], notInterruptible
+    return ns.Compat:CastInfo(unit, channel)
 end
 
 local function UpdateCast(plate)
@@ -1220,33 +1207,13 @@ local function UpdateText(plate)
     end
 end
 
---- 团队标记：索引**原样**交给客户端的 SetSpriteSheetCell（帧索引允许机密值传入），
---- Lua 里不比较、不做表键。机密数字的 type() 仍是 "number"，所以类型门不会把它判掉；
---- 只有普通数字才做 1..8 的范围检查（拿机密值和字面量比大小会抛）。
+--- 团队标记：设置门在这里，贴图逻辑（索引原样交给客户端、机密值不做比较）在
+--- `Utils/Compat.lua:SetRaidTargetIcon`，单位框用的是同一份。
 local function UpdateRaidIcon(plate)
     local tex = plate.raidIcon
     if not tex then return end
     if Setting("showRaidIcon") == false then tex:Hide(); return end
-
-    local ok, index = pcall(GetRaidTargetIndex, plate.unit)
-    if not ok or type(index) ~= "number" then tex:Hide(); return end
-    if not Secrets.IsSecret(index) and (index < 1 or index > RAID_SHEET_CELLS * RAID_SHEET_CELLS) then
-        tex:Hide()
-        return
-    end
-
-    if type(tex.SetSpriteSheetCell) == "function" then
-        if pcall(tex.SetSpriteSheetCell, tex, index, RAID_SHEET_CELLS, RAID_SHEET_CELLS) then
-            tex:Show()
-            return
-        end
-    elseif type(SetRaidTargetIconTexture) == "function" then
-        if pcall(SetRaidTargetIconTexture, tex, index) then
-            tex:Show()
-            return
-        end
-    end
-    tex:Hide()
+    ns.Compat:SetRaidTargetIcon(tex, plate.unit)
 end
 
 --- The border says what the unit is doing to you: threat first, then "this is my target".
@@ -1408,22 +1375,14 @@ local function AuraPerRow(width)
     return math.max(1, math.floor((PlateWidth() + AURA_GAP) / (width + AURA_GAP)))
 end
 
---- AuraContainer 属于 LoD 插件，没加载时 CreateFrame 拿不到那个模板。
+--- AuraContainer 属于 LoD 插件，没加载时 CreateFrame 拿不到那个模板（加载逻辑见 Utils/Compat.lua）。
 local function EnsureAuraContainerAddOn()
-    local C = _G.C_AddOns
-    if not C or type(C.LoadAddOn) ~= "function" then return false end
-    local ok, loaded = pcall(C.IsAddOnLoaded, "Blizzard_AuraContainer")
-    if not ok then return false end
-    if not loaded and not pcall(C.LoadAddOn, "Blizzard_AuraContainer") then return false end
-    return true
+    return ns.Compat:EnsureAddOnLoaded("Blizzard_AuraContainer")
 end
 
--- 两代 API：Flow* 是新名字，AuraLayout* 是旧名字；新名优先、旧名兜底、都没有就跳过。
+-- 两代 API：Flow* 是新名字，AuraLayout* 是旧名字；新名优先、旧名兜底、都没有就跳过（实现在 Utils/Compat.lua）。
 local function AuraFlowCall(container, newName, oldName, ...)
-    local f = container[newName]
-    if type(f) ~= "function" and oldName then f = container[oldName] end
-    if type(f) ~= "function" then return false end
-    return pcall(f, container, ...)
+    return ns.Compat:CallOneOf(container, newName, oldName, ...)
 end
 
 --- 贴左下、向右长、满行往上换行（名字上方那一簇的标准朝向）。

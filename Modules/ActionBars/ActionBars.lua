@@ -546,11 +546,7 @@ end
 
 --- 把 ButtonTextColor() 上到字体串。主题换了要重染：Widget:Font 只在创建时
 --- 上一次色，没有主题重染链路，所以主题事件里走 M:UpdateHotkeys 重新上一遍。
-local function TintButtonLabel(fs)
-    if not fs or not fs.SetTextColor then return end
-    local c = ButtonTextColor()
-    pcall(fs.SetTextColor, fs, c.r, c.g, c.b, c.a)
-end
+--- （2026-11-28 清理：单条 butterfly 函数 TintButtonLabel 没人调用，改由 M:UpdateHotkeys 统一重染。）
 
 local function BuildButtonFonts(button)
     -- 热键

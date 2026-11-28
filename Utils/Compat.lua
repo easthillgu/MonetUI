@@ -603,3 +603,82 @@ function Compat:Print(opts)
     end
     return odd
 end
+
+-- ==============================================================================
+-- 通用 API 兜底（多模块共用）
+--
+-- 这几条以前在 BuffFrame / Nameplates / Auras / UnitFrames / CastBar 里各抄了一份，
+-- 副本已经开始分叉（Nameplates 的引导分支按第 7 位取 notInterruptible，CastBar 按实机
+-- 实测取第 8 位 —— 而第 7 位是 castID 字符串，字符串为真，等于把所有引导标成"不可打断"），
+-- 所以统一收到这里：口径只写一遍，模块侧只留一行委托。
+-- Utils 组先于 Modules 加载，模块加载期就能拿到 ns.Compat。
+-- ==============================================================================
+
+--- 按需加载一个 LoD 插件（`CreateFrame("AuraContainer", ...)` 在插件没加载时拿不到模板）。
+--- true = 本来就在 / 本次加载成功；客户端没有 C_AddOns 这套接口时 false。
+function Compat:EnsureAddOnLoaded(name)
+    local C = _G.C_AddOns
+    if not C or type(C.LoadAddOn) ~= "function" then return false end
+    local ok, loaded = pcall(C.IsAddOnLoaded, name)
+    if not ok then return false end
+    if not loaded and not pcall(C.LoadAddOn, name) then return false end
+    return true
+end
+
+--- 两代方法名：新名优先、旧名兜底、都没有就返回 false（绝不裸调）。
+--- 本 fork 上哪一代在只有实机才知道，容器方法（Flow* / AuraLayout*）一律走这条。
+function Compat:CallOneOf(container, newName, oldName, ...)
+    local f = container[newName]
+    if type(f) ~= "function" and oldName then f = container[oldName] end
+    if type(f) ~= "function" then return false end
+    return pcall(f, container, ...)
+end
+
+--- 读施法 / 引导：name, texture, startMS, endMS, notInterruptible, spellID；
+--- 没在施法或受限抛错时返回 nil（调用点据此 Hide）。
+--- 实机实测（2026-10-25，本客户端 11 个返回值）：第 7 位是 castID 字符串，
+--- **第 8 位才是 notInterruptible**，施法与引导同一个位置 —— 别按通道取 7。
+function Compat:CastInfo(unit, channel)
+    local fn = channel and _G.UnitChannelInfo or _G.UnitCastingInfo
+    if type(fn) ~= "function" then return nil end
+
+    local result = { pcall(fn, unit) }
+    if not result[1] then return nil end
+    if type(result[2]) == "nil" then return nil end
+
+    -- `channel and A or B` 会先真值测试 A；受限时 A 是机密值，这一测就抛。所以显式取槽。
+    -- 主口径第 8 位（施法 / 引导同一位置）；老布局退第 7 位；都不是布尔就按"可打断"。
+    local notInt = result[8]
+    if type(notInt) ~= "boolean" then notInt = result[7] end
+    if type(notInt) ~= "boolean" then notInt = false end   -- 宁可红色，不乱变灰
+    return result[2], result[4], result[5], result[6], notInt, result[9]
+end
+
+--- 团队标记贴图：索引原样交给客户端（帧索引允许机密值传入），Lua 不比较、不做表键。
+--- 机密数字的 type() 仍是 "number"，所以类型门不会判掉；范围检查只给普通数字
+--- （拿机密值和字面量比大小会抛）。true = 已画上，false = 已 Hide。
+local RAID_SHEET_CELLS = 4
+function Compat:SetRaidTargetIcon(tex, unit)
+    if not tex then return false end
+    local ok, index = pcall(_G.GetRaidTargetIndex, unit)
+    if not ok or type(index) ~= "number" then tex:Hide(); return false end
+    if not ns.Secrets.IsSecret(index)
+        and (index < 1 or index > RAID_SHEET_CELLS * RAID_SHEET_CELLS) then
+        tex:Hide()
+        return false
+    end
+
+    if type(tex.SetSpriteSheetCell) == "function" then
+        if pcall(tex.SetSpriteSheetCell, tex, index, RAID_SHEET_CELLS, RAID_SHEET_CELLS) then
+            tex:Show()
+            return true
+        end
+    elseif type(_G.SetRaidTargetIconTexture) == "function" then
+        if pcall(_G.SetRaidTargetIconTexture, tex, index) then
+            tex:Show()
+            return true
+        end
+    end
+    tex:Hide()
+    return false
+end
