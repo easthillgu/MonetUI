@@ -36,15 +36,28 @@ if (at === -1) { console.error('bind-path-gate: 读不出 Core.lua 的 DEFAULTS'
 const open = core.indexOf('{', at);
 const block = core.slice(open, matchBrace(core, open) + 1);
 
-// 顶层分区 + 顶层标量 + 分区里的直接叶子键（8 空格缩进）。
+// 已知的完整路径集合：顶层标量 / section.key / section.sub.key。
+const known = new Set();
 const scalars = new Set();
-for (const m of block.matchAll(/\n    ([A-Za-z_]\w*)\s*=\s*(?!\{)/g)) scalars.add(m[1]);
+for (const m of block.matchAll(/\n    ([A-Za-z_]\w*)\s*=\s*(?!\{)/g)) {
+  scalars.add(m[1]); known.add(m[1]);
+}
 const sections = new Map();
 for (const m of block.matchAll(/\n    ([A-Za-z_]\w*)\s*=\s*\{/g)) {
   const relOpen = m.index + m[0].lastIndexOf('{');
   const sub = block.slice(relOpen, matchBrace(block, relOpen) + 1);
   const keys = new Set();
-  for (const km of sub.matchAll(/^\s{8}([A-Za-z_]\w*)\s*=/gm)) keys.add(km[1]);
+  for (const km of sub.matchAll(/^\s{8}([A-Za-z_]\w*)\s*=/gm)) {
+    keys.add(km[1]); known.add(m[1] + '.' + km[1]);
+  }
+  // 嵌套子表（groupFrames.party / groupFrames.raid 等）的叶子键。
+  for (const sm of sub.matchAll(/\n\s{8}([A-Za-z_]\w*)\s*=\s*\{/g)) {
+    const subOpen = sm.index + sm[0].lastIndexOf('{');
+    const inner = sub.slice(subOpen, matchBrace(sub, subOpen) + 1);
+    for (const im of inner.matchAll(/^\s{12}([A-Za-z_]\w*)\s*=/gm)) {
+      known.add(m[1] + '.' + sm[1] + '.' + im[1]);
+    }
+  }
   sections.set(m[1], keys);
 }
 
@@ -53,7 +66,9 @@ for (const m of block.matchAll(/\n    ([A-Za-z_]\w*)\s*=\s*\{/g)) {
 {
   const defs = read('Utils/ModuleDefs.lua');
   const keys = new Set();
-  for (const m of defs.matchAll(/^\s*\{\s*key\s*=\s*"([A-Za-z_]\w*)"/gm)) keys.add(m[1]);
+  for (const m of defs.matchAll(/^\s*\{\s*key\s*=\s*"([A-Za-z_]\w*)"/gm)) {
+    keys.add(m[1]); known.add('modules.' + m[1]);
+  }
   sections.set('modules', keys);
 }
 
@@ -78,18 +93,12 @@ for (const m of cfg.matchAll(/Bind\(\s*"([^"]+)"/g)) {
   const p = m[1];
   used.add(p);
   const parts = p.split('.');
-  if (parts.length === 1) {
-    if (!/^[A-Za-z_]\w*$/.test(parts[0])) hard.push(`Bind("${p}") 不是合法路径`);
-    else if (!scalars.has(parts[0])) hard.push(`Bind("${p}") 的顶层标量不在 DEFAULTS 里`);
+  if (parts.length < 1 || parts.length > 3
+      || !parts.every(x => /^[A-Za-z_]\w*$/.test(x))) {
+    hard.push(`Bind("${p}") 不是 scalar / section.key / section.sub.key 形式`);
     continue;
   }
-  if (parts.length !== 2 || !/^[A-Za-z_]\w*$/.test(parts[0]) || !/^[A-Za-z_]\w*$/.test(parts[1])) {
-    hard.push(`Bind("${p}") 不是 section.key 形式`);
-    continue;
-  }
-  const keys = sections.get(parts[0]);
-  if (!keys) { hard.push(`Bind("${p}") 的分区不在 DEFAULTS 里`); continue; }
-  if (!keys.has(parts[1])) hard.push(`Bind("${p}") 的键不在 DEFAULTS.${parts[0]} 里`);
+  if (!known.has(p)) hard.push(`Bind("${p}") 的路径不在 DEFAULTS 里（顶层标量 / 两级 / 三级）`);
 }
 
 console.log(`bind-path-gate: DEFAULTS 分区 ${sections.size} · Bind 路径 ${used.size}`);

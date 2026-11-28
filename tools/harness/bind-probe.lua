@@ -10,6 +10,11 @@ local DEFAULTS = {
     numberFormat = "auto",
     theme = { borderKey = "edge" },
     mover = { locked = true },
+    groupFrames = {
+        hideBlizzard = true,
+        party = { enabled = true, width = 110, healthText = "none" },
+        raid  = { enabled = true, width = 48,  healthText = "none" },
+    },
     actionBars = {
         ownBars = true, hideBlizzard = true, hideBagBar = true,
         buttonSize = 28, spacing = 2, barCount = 3,
@@ -89,7 +94,20 @@ local _, setLocked = Bind("mover.locked", {
 setLocked(false)
 ok(customSet == 1 and applied == 3 and (db.mover == nil or db.mover.locked == nil), "set 覆盖时不直接写 DB，apply 照常")
 
--- 8) 坏路径：get nil、set 不写存档
+-- 8) 三级路径：写进 db.section.sub.key，不是扁平键
+local getParty, setParty = Bind("groupFrames.party.enabled")
+ok(getParty() == true, "三级路径新装读 DEFAULTS")
+setParty(false)
+ok(db.groupFrames.party.enabled == false and getParty() == false, "三级路径写嵌套表并读回")
+ok(db["groupFrames.party.enabled"] == nil, "三级路径没有生成扁平键")
+
+-- 9) fallback：面板历史兜底与 DEFAULTS 不同时按 fallback 读，但仍校验路径
+local getRaidWidth, setRaidWidth = Bind("groupFrames.raid.width", { fallback = 72 })
+ok(getRaidWidth() == 72, "raid.width 读面板兜底 72 而非 DEFAULTS 48")
+setRaidWidth(60)
+ok(getRaidWidth() == 60, "raid.width 显式值盖过 fallback")
+
+-- 10) 坏路径：get nil、set 不写存档
 local badGet, badSet = Bind("actionBars.noSuchKey")
 ok(badGet() == nil, "坏路径 get 返回 nil")
 badSet(true)

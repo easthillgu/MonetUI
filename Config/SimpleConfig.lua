@@ -981,30 +981,14 @@ function SimpleConfig:Build()
 
     Group(content, row, "小队与团队")
 
-    local function GroupGetter(section, key, fallback)
-        return function()
-            local cfg = ns:DB().groupFrames
-            local value = cfg and cfg[section] and cfg[section][key]
-            if value == nil then return fallback end
-            return value
-        end
-    end
-
-    local function GroupSetter(section, key)
-        return function(value)
-            ns:DB().groupFrames[section][key] = value
-            RefreshGroups()
-        end
-    end
-
     MakeCheckbox(content, "小队框架（自己 + 小队 1-4）", row(T.rowH),
-        GroupGetter("party", "enabled", true), GroupSetter("party", "enabled"))
+        Bind("groupFrames.party.enabled", { apply = RefreshGroups }))
 
     MakeCheckbox(content, "团队框架（8 组 × 5 人）", row(T.rowH),
-        GroupGetter("raid", "enabled", true), GroupSetter("raid", "enabled"))
+        Bind("groupFrames.raid.enabled", { apply = RefreshGroups }))
 
     MakeCheckbox(content, "小队框里显示自己", row(T.rowH),
-        GroupGetter("party", "showPlayer", true), GroupSetter("party", "showPlayer"))
+        Bind("groupFrames.party.showPlayer", { apply = RefreshGroups }))
 
     MakeCheckbox(content, "隐藏暴雪自带的小队 / 团队框", row(T.rowH),
         Bind("groupFrames.hideBlizzard", { apply = RefreshGroups }))
@@ -1016,7 +1000,7 @@ function SimpleConfig:Build()
         { value = 140, text = "140 px" },
     }
     MakeDropdown(content, row(T.dropH), "小队框宽度", PARTY_WIDTHS,
-        GroupGetter("party", "width", 110), GroupSetter("party", "width"))
+        Bind("groupFrames.party.width", { apply = RefreshGroups }))
 
     local RAID_WIDTHS = {
         { value = 60, text = "60 px" },
@@ -1024,8 +1008,9 @@ function SimpleConfig:Build()
         { value = 84, text = "84 px" },
         { value = 96, text = "96 px" },
     }
+    -- 面板历史兜底 72 ≠ DEFAULTS 的 48（团队框贴小地图左侧后收窄过）；保留面板口径。
     MakeDropdown(content, row(T.dropH), "团队框宽度", RAID_WIDTHS,
-        GroupGetter("raid", "width", 72), GroupSetter("raid", "width"))
+        Bind("groupFrames.raid.width", { fallback = 72, apply = RefreshGroups }))
 
     local HEALTH_TEXT_MODES = {
         { value = "none", text = "不显示" },
@@ -1033,10 +1018,10 @@ function SimpleConfig:Build()
         { value = "value", text = "当前值" },
     }
     MakeDropdown(content, row(T.dropH), "小队血量文字", HEALTH_TEXT_MODES,
-        GroupGetter("party", "healthText", "none"), GroupSetter("party", "healthText"))
+        Bind("groupFrames.party.healthText", { apply = RefreshGroups }))
 
     MakeDropdown(content, row(T.dropH), "团队血量文字", HEALTH_TEXT_MODES,
-        GroupGetter("raid", "healthText", "none"), GroupSetter("raid", "healthText"))
+        Bind("groupFrames.raid.healthText", { apply = RefreshGroups }))
 
     MakeCheckbox(content, "血条上显示治疗预估（主题色的浅色延伸段）", row(T.rowH),
         Bind("groupFrames.showIncomingHeals", { apply = RefreshGroups }))
@@ -1047,35 +1032,16 @@ function SimpleConfig:Build()
     -- 首领框架与小队、团队框架共用页面。
     Group(content, row, "首领框架")
 
-    local function BossGetter(key, fallback)
-        return function()
-            local cfg = ns:DB().bossFrames
-            local value = cfg and cfg[key]
-            if value == nil then return fallback end
-            return value
-        end
-    end
-
-    local function BossSetter(key)
-        return function(value)
-            local cfg = ns:DB().bossFrames
-            if cfg then cfg[key] = value end
-            local mod = ns:GetModule("BossFrames")
-            if mod and type(mod.Apply) == "function" then mod:Apply() end
-        end
+    local function RefreshBossFrames()
+        local mod = ns:GetModule("BossFrames")
+        if mod and type(mod.Apply) == "function" then mod:Apply() end
     end
 
     MakeCheckbox(content, "启用首领框架", row(T.rowH),
-        BossGetter("enabled", true), BossSetter("enabled"))
+        Bind("bossFrames.enabled", { apply = RefreshBossFrames }))
 
     MakeCheckbox(content, "隐藏暴雪自带首领框", row(T.rowH),
-        BossGetter("hideBlizzard", true),
-        function(value)
-            local cfg = ns:DB().bossFrames
-            if cfg then cfg.hideBlizzard = value end
-            local mod = ns:GetModule("BossFrames")
-            if mod and type(mod.Apply) == "function" then mod:Apply() end
-        end)
+        Bind("bossFrames.hideBlizzard", { apply = RefreshBossFrames }))
 
     local BOSS_WIDTHS = {
         { value = 140, text = "140 px" },
@@ -1084,7 +1050,7 @@ function SimpleConfig:Build()
         { value = 200, text = "200 px" },
     }
     MakeDropdown(content, row(T.dropH), "首领框宽度", BOSS_WIDTHS,
-        BossGetter("width", 180), BossSetter("width"))
+        Bind("bossFrames.width", { apply = RefreshBossFrames }))
 
     local BOSS_HEALTH = {
         { value = 14, text = "14 px" },
@@ -1093,10 +1059,10 @@ function SimpleConfig:Build()
         { value = 24, text = "24 px" },
     }
     MakeDropdown(content, row(T.dropH), "首领血条高度", BOSS_HEALTH,
-        BossGetter("health", 20), BossSetter("health"))
+        Bind("bossFrames.health", { apply = RefreshBossFrames }))
 
     MakeDropdown(content, row(T.dropH), "首领血量文字", HEALTH_TEXT_MODES,
-        BossGetter("healthText", "none"), BossSetter("healthText"))
+        Bind("bossFrames.healthText", { apply = RefreshBossFrames }))
 
     sec.bodyHeight = -row.y + T.hintPad
 
