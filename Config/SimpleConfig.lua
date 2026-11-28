@@ -17,6 +17,12 @@ local Secrets = ns.Secrets   -- Utils/Secrets.lua 在 Config 组之前加载（U
 local SimpleConfig = {}
 ns.Config = SimpleConfig
 
+-- 页面注册表：同文件阶段先在这里登记，下一阶段逐页搬到 Config/Pages/*.lua。
+local pageDefs = {}
+function SimpleConfig:AddPage(spec)
+    pageDefs[#pageDefs + 1] = spec
+end
+
 local panel
 local moduleCheckboxes = {}
 local refreshStatus
@@ -406,6 +412,7 @@ function SimpleConfig:Build()
 
     -- 重建面板时清空模块级登记。
     pages, tabButtons, tinted = {}, {}, {}
+    pageDefs = {}
     selected = 1
 
     panel = Widget:CreateFrame("MonetUIConfigFrame", UIParent, T.panelW, T.panelH)
@@ -473,6 +480,10 @@ function SimpleConfig:Build()
     root:SetHeight(100)
 
     local content, row, sec   -- row = 行布局光标（每页 LayoutCursor(0) 重新赋值）
+    -- 每页正文高度统一在这里结算，替代原来 13 行手写 sec.bodyHeight。
+    local function EndPage(page)
+        (page or sec).bodyHeight = -row.y + T.hintPad
+    end
 
     -- 垂直布局光标：取当前行位置并自动向下推进。
     -- row.y 只读当前页已消费的高度。
@@ -562,6 +573,7 @@ function SimpleConfig:Build()
     end)
 
     -- ① 外观与布局
+    SimpleConfig:AddPage({ key = "theme", title = "外观与布局", build = function()
     sec = BeginPage("theme", "外观与布局")
     content = sec.body
     row = LayoutCursor(0)
@@ -696,8 +708,10 @@ function SimpleConfig:Build()
     MakeCheckbox(content, "锁定所有可移动框（默认开）", row(T.rowH),
         Bind("mover.locked"))
 
-    sec.bodyHeight = -row.y + T.hintPad
+        EndPage()
+    end })
 
+    SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
     sec = BeginPage("chat", "聊天")
     content = sec.body
     row = LayoutCursor(0)
@@ -714,13 +728,15 @@ function SimpleConfig:Build()
     Hint(content, row, "密语可输入「名字 内容」，也可用 /w 名字 内容；自定义频道会列出已加入的频道。")
     Hint(content, row, "聊天条可拖动；先用 /mui unlock 解锁，摆好后用 /mui lock 重新锁定。")
 
-    sec.bodyHeight = -row.y + T.hintPad
+        EndPage()
+    end })
 
     local skins = ns:GetModule("Skins")
     -- 聊天页签/输入行的即时刷新；七个 Bind 共用同一个入口（P3.4 的 checkbox refresher 也会登记它）。
     local function RefreshChatTabHover()
         if ns.Skins and ns.Skins.RefreshChatTabHover then ns.Skins:RefreshChatTabHover() end
     end
+    SimpleConfig:AddPage({ key = "skins", title = "界面美化", build = function()
     if skins then
         sec = BeginPage("skins", "界面美化")
         content = sec.body
@@ -820,9 +836,11 @@ function SimpleConfig:Build()
         end
 
         row(T.gapS)                -- 行尾留白：纯前进，不取位置
-        sec.bodyHeight = -row.y + T.hintPad
+        EndPage(notifyPage)
     end
+    end })
 
+    SimpleConfig:AddPage({ key = "unitFrames", title = "单位框架", build = function()
     sec = BeginPage("unitFrames", "单位框架")
     content = sec.body
     row = LayoutCursor(0)
@@ -946,8 +964,10 @@ function SimpleConfig:Build()
     MakeCheckbox(content, "显示目标框光环（战斗中延后）", row(T.rowH),
         Bind("unitFrames.showTargetAuras", { apply = RefreshUnitFrames }))
 
-    sec.bodyHeight = -row.y + T.hintPad
+        EndPage()
+    end })
 
+    SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = function()
     sec = BeginPage("groups", "团队与首领")
     content = sec.body
     row = LayoutCursor(0)
@@ -1038,8 +1058,10 @@ function SimpleConfig:Build()
     MakeDropdown(content, row(T.dropH), "首领血量文字", HEALTH_TEXT_MODES,
         Bind("bossFrames.healthText", { apply = RefreshBossFrames }))
 
-    sec.bodyHeight = -row.y + T.hintPad
+        EndPage()
+    end })
 
+    SimpleConfig:AddPage({ key = "actionBars", title = "动作条", build = function()
     sec = BeginPage("actionBars", "动作条")
     content = sec.body
     row = LayoutCursor(0)
@@ -1098,8 +1120,10 @@ function SimpleConfig:Build()
     MakeCheckbox(content, "姿态条悬停高亮（平时 30%）", row(T.rowH),
         Bind("actionBars.stanceHover", { apply = RefreshActionBars }))
 
-    sec.bodyHeight = -row.y + T.hintPad
+        EndPage()
+    end })
 
+    SimpleConfig:AddPage({ key = "nameplates", title = "姓名板", build = function()
     sec = BeginPage("nameplates", "姓名板")
     content = sec.body
     row = LayoutCursor(0)
@@ -1184,8 +1208,10 @@ function SimpleConfig:Build()
     MakeDropdown(content, row(T.dropH), "最大显示距离", NP_DISTANCE,
         Bind("nameplates.viewDistance", { apply = RefreshNameplates }))
 
-    sec.bodyHeight = -row.y + T.hintPad
+        EndPage()
+    end })
 
+    SimpleConfig:AddPage({ key = "cooldown", title = "冷却计时", build = function()
     sec = BeginPage("cooldown", "冷却计时")
     content = sec.body
     row = LayoutCursor(0)
@@ -1236,9 +1262,11 @@ function SimpleConfig:Build()
     MakeDropdown(content, row(T.dropH), "m:ss 阈值（达到则显示 1:05）", MMSS_ITEMS,
         Bind("cooldown.mmssTH", { apply = CooldownRefresh }))
 
-    sec.bodyHeight = -row.y + T.hintPad
+        EndPage()
+    end })
 
     local minimap = ns:GetModule("Minimap")
+    SimpleConfig:AddPage({ key = "minimap", title = "小地图", build = function()
     if minimap then
         sec = BeginPage("minimap", "小地图")
         content = sec.body
@@ -1307,10 +1335,12 @@ function SimpleConfig:Build()
         end
 
         row(T.gapS)                -- 行尾留白：纯前进，不取位置
-        sec.bodyHeight = -row.y + T.hintPad
+        EndPage()
     end
+    end })
 
     local infobar = ns:GetModule("InfoBar")
+    SimpleConfig:AddPage({ key = "infoBar", title = "信息栏", build = function()
     if infobar then
         sec = BeginPage("infoBar", "信息栏")
         content = sec.body
@@ -1416,9 +1446,11 @@ function SimpleConfig:Build()
         end
 
         row(T.gapS)                -- 行尾留白：纯前进，不取位置
-        sec.bodyHeight = -row.y + T.hintPad
+        EndPage()
     end
+    end })
 
+    SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = function()
     local notifyPage
     local function NotifyPage()
         if not notifyPage then
@@ -1522,10 +1554,12 @@ function SimpleConfig:Build()
     end
 
     if notifyPage then
-        notifyPage.bodyHeight = -row.y + T.hintPad
+        EndPage()
     end
+    end })
 
     local tweaks = ns:GetModule("Tweaks")
+    SimpleConfig:AddPage({ key = "tweaks", title = "控制台优化", build = function()
     if tweaks then
         sec = BeginPage("tweaks", "控制台优化")
         content = sec.body
@@ -1545,9 +1579,11 @@ function SimpleConfig:Build()
         end
 
         Hint(content, row, "打开写入预设值；关闭时恢复插件记录的原值，你中途改过的值不会被覆盖。新存档默认开启；不存在或拒写的项见 /mui tweaks status。")
-        sec.bodyHeight = -row.y + T.hintPad
+        EndPage()
     end
+    end })
 
+    SimpleConfig:AddPage({ key = "modules", title = "模块管理", build = function()
     sec = BeginPage("modules", "模块管理")
     content = sec.body
     row = LayoutCursor(0)
@@ -1573,7 +1609,9 @@ function SimpleConfig:Build()
         row(T.gapS)
     end
 
-    sec.bodyHeight = -row.y + T.hintPad
+        EndPage()
+    end })
+    for _, def in ipairs(pageDefs) do def.build() end
 
     -- 标题、页签与底部操作区固定，每页正文独立结算高度并滚动。
 
