@@ -38,6 +38,17 @@ function Skin:BeginRecord()
     self.recording = true
 end
 
+--- 给 MonetUI 自己的控件换肤时临时退出录制：Skins 模块启用期间 recording 一直是 true，
+--- 面板若在那时建出来，它的勾贴图 / 底衬会被记进 undo 与 added，关掉 Skins 时
+--- Rollback / HideAdded 会把**我们自己的**控件还原 / 藏掉（实机：模块管理页的勾看不见）。
+function Skin:WithoutRecording(fn)
+    local was = self.recording
+    self.recording = false
+    local ok, err = pcall(fn)
+    self.recording = was
+    if not ok then error(err, 0) end
+end
+
 --- Replay every recorded undo, newest first, then stop recording.
 function Skin:Rollback()
     for i = #self.undo, 1, -1 do

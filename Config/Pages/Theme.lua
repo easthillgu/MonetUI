@@ -50,7 +50,8 @@ SimpleConfig:AddPage({ key = "theme", title = "外观与布局", build = functio
     -- 区域配色预览：显示当前区域与四档表面色，缺数据时单独提示。
     local yZone = row(T.subH)
     local zoneCaption = Widget:Font(content, 10, "pixel", "neutral", "LEFT")
-    if ns.Skin then ns.Skin:TextTier(zoneCaption, "caption") end -- caption 档（10/neutral）：区域配色标签是小字
+    local SkinOwn = ctx.SkinOwn
+    SkinOwn(function() if ns.Skin then ns.Skin:TextTier(zoneCaption, "caption") end end) -- caption 档（10/neutral）
     zoneCaption:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX, yZone - 4)
     zoneCaption:SetWidth(96)
     zoneCaption:SetWordWrap(false)

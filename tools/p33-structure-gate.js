@@ -50,6 +50,14 @@ if (!/sec = page/.test(ctxBlock) || !/row = LayoutCursor\(0\)/.test(ctxBlock)) {
 }
 if (/\n    pageDefs = \{\}/.test(all)) hard.push('Build 里还有 pageDefs = {}，会清掉加载期注册的页面');
 if (!/for _, def in ipairs\(pageDefs\) do def\.build\(\) end/.test(all)) hard.push('没有按注册顺序执行页面 builder');
+// 配置面板自己的控件换肤必须走 SkinOwn（不进 Skins 的 undo/added），
+// 否则关掉「界面美化」会把勾贴图 / 底衬 / 字体一起还原掉。
+const skinSrc = read('Utils/Skin.lua');
+if (!/function Skin:WithoutRecording/.test(skinSrc)) hard.push('Skin:WithoutRecording 不存在');
+const bareSkin = all.split('\n').filter(l =>
+  /ns\.Skin:(CheckButton|TextTier)\(/.test(l) && !/SkinOwn|WithoutRecording/.test(l));
+if (bareSkin.length) hard.push(`有 ${bareSkin.length} 处配置面板换肤没走 SkinOwn：${bareSkin[0].trim()}`);
+
 const bodyLines = all.split('\n').filter(l => /\.bodyHeight\s*=\s*-row\.y/.test(l));
 if (bodyLines.length !== 1 || !bodyLines[0].includes('(page or sec)')) {
   hard.push(`还有 ${bodyLines.length} 处手写 bodyHeight 结算（应只剩 EndPage 内一处）`);

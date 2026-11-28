@@ -17,6 +17,12 @@ local Secrets = ns.Secrets   -- Utils/Secrets.lua 在 Config 组之前加载（U
 local SimpleConfig = {}
 ns.Config = SimpleConfig
 
+-- 配置面板自己造的控件：换肤不能进 Skins 的 undo/added。Skins 启用期间 recording 一直是 true，
+-- 否则关掉美化模块会把我们自己的勾贴图 / 底衬 / 字体一起 Rollback 掉。
+local function SkinOwn(fn)
+    if ns.Skin and ns.Skin.WithoutRecording then ns.Skin:WithoutRecording(fn) else fn() end
+end
+
 -- 页面注册表：同文件阶段先在这里登记，下一阶段逐页搬到 Config/Pages/*.lua。
 local pageDefs = {}
 function SimpleConfig:AddPage(spec)
@@ -163,7 +169,7 @@ local function MakeCheckbox(parent, label, yOffset, getter, setter)
         setter(self:GetChecked() and true or false)
     end)
     -- 自建复选框不加入 MonetUI 的回滚清单。
-    if ns.Skin then ns.Skin:CheckButton(cb) end
+    SkinOwn(function() if ns.Skin then ns.Skin:CheckButton(cb) end end)
 
     local text = Widget:Font(parent, 12, "pixel", "neutral", "LEFT")
     text:SetPoint("LEFT", cb, "RIGHT", 6, 0)
@@ -179,7 +185,7 @@ end
 local function Group(parent, cursor, caption)
     local y = cursor(T.capH)
     local fs = Widget:Font(parent, 12, "pixel", "edge", "LEFT")
-    if ns.Skin then ns.Skin:TextTier(fs, "section") end -- section 档（12/edge）：组名 = 分区头，统一入口
+    SkinOwn(function() if ns.Skin then ns.Skin:TextTier(fs, "section") end end) -- section 档（12/edge）：组名 = 分区头
     fs:SetPoint("TOPLEFT", parent, "TOPLEFT", T.padX, y - 4)
     fs:SetText(caption)
     HLine(parent, { y = y - T.capH + 5, alpha = 0.3 })
@@ -440,12 +446,12 @@ function SimpleConfig:Build()
     logo:SetPoint("LEFT", titleBar, "LEFT", T.padX, 0)
 
     local title = Widget:Font(titleBar, 15, "pixel", "edge", "LEFT")
-    if ns.Skin then ns.Skin:TextTier(title, "title") end -- title 档（15/edge）：主标题原 20 是禁档，收进档位
+    SkinOwn(function() if ns.Skin then ns.Skin:TextTier(title, "title") end end) -- title 档（15/edge）：主标题原 20 是禁档
     title:SetPoint("LEFT", logo, "RIGHT", Media:SnapUnit(10), 0)
     title:SetText("MonetUI")
 
     local subtitle = Widget:Font(titleBar, 10, "pixel", "neutral", "RIGHT")
-    if ns.Skin then ns.Skin:TextTier(subtitle, "caption") end -- caption 档（10/neutral）：版本副标题是小字
+    SkinOwn(function() if ns.Skin then ns.Skin:TextTier(subtitle, "caption") end end) -- caption 档（10/neutral）：副标题是小字
     subtitle:SetPoint("RIGHT", titleBar, "RIGHT", -(T.padX + 22), 0)
     subtitle:SetWordWrap(false)
     subtitle:SetText("v" .. ns.version .. " · 印象派自适应界面" .. (ns.dev and " |cffffa940[DEV]|r" or ""))
@@ -573,7 +579,7 @@ function SimpleConfig:Build()
 
     -- ctx 把原来 Build 的局部变量借给页面文件：正文仍用 content/row/sec，只是来源换成 ctx。
     ns.Config.UI = {
-        T = T, Bind = Bind, Widget = Widget, Media = Media, Color = Color,
+        T = T, Bind = Bind, Widget = Widget, Media = Media, Color = Color, SkinOwn = SkinOwn,
         Group = Group, Hint = Hint, HLine = HLine,
         MakeCheckbox = MakeCheckbox, MakeDropdown = MakeDropdown,
         LayoutCursor = LayoutCursor, EndPage = EndPage,
