@@ -1,8 +1,21 @@
 <Ui xmlns="http://www.blizzard.com/wow/ui/">
     <!-- MonetUI · Config — 设置面板
          SimpleConfig.lua 在 Core.lua 之后加载：它要读 Core 的模块注册表（ns:GetModules / DB），
-         并给每个模块挂上自己的设置页。单文件，仍留一份清单，模块目录的规矩保持一致。 -->
-    <!-- 绑定工厂先加载：SimpleConfig 的控件用它把 "section.key" 绑到 DB，构建期校验路径。 -->
+         并给每个模块挂上自己的设置页。页面 builder 拆在 Pages/，加载顺序 = 面板页签顺序。 -->
+    <!-- 绑定工厂 → 面板外壳 / 共享 helper → 页面（顺序必须是注册顺序）。 -->
     <Script file="Widgets.lua"/>
     <Script file="SimpleConfig.lua"/>
+    <Script file="Pages/Theme.lua"/>
+    <Script file="Pages/Chat.lua"/>
+    <Script file="Pages/Skins.lua"/>
+    <Script file="Pages/UnitFrames.lua"/>
+    <Script file="Pages/Groups.lua"/>
+    <Script file="Pages/ActionBars.lua"/>
+    <Script file="Pages/Nameplates.lua"/>
+    <Script file="Pages/Cooldown.lua"/>
+    <Script file="Pages/Minimap.lua"/>
+    <Script file="Pages/InfoBar.lua"/>
+    <Script file="Pages/Notify.lua"/>
+    <Script file="Pages/Tweaks.lua"/>
+    <Script file="Pages/Modules.lua"/>
 </Ui>

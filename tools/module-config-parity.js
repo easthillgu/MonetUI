@@ -56,9 +56,10 @@ const registered = new Map();
 // ---- 3) 三处消费者确实“从唯一来源生成”，而不是另抄一份 ----
 const core = read('Core.lua');
 // P3.3 起页面拆到 Config/Pages/*.lua：专属开关的可证伪判断要看全部 Config 源码。
-const cfg = fs.readdirSync(path.join(root, 'Config'))
-  .filter(f => f.endsWith('.lua'))
-  .map(f => read('Config/' + f))
+const cfg = ['Config', 'Config/Pages']
+  .flatMap(d => fs.readdirSync(path.join(root, d))
+    .filter(f => f.endsWith('.lua'))
+    .map(f => read(d + '/' + f)))
   .join('\n');
 const coreProjection = /for\s+_,\s*def\s+in\s+ipairs\(ns\.MODULES\b/.test(core)
   && /DEFAULTS\.modules\[def\.key\]\s*=\s*def\.default/.test(core);

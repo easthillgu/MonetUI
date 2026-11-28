@@ -73,9 +73,10 @@ for (const m of block.matchAll(/\n    ([A-Za-z_]\w*)\s*=\s*\{/g)) {
 }
 
 // P3.3 起页面会拆到 Config/Pages/*.lua：闸门看的是全部 Config 源码，不是单文件。
-const cfg = fs.readdirSync(path.join(root, 'Config'))
-  .filter(f => f.endsWith('.lua') && f !== 'Widgets.lua')   // 工厂自身的注释示例不是调用点
-  .map(f => read('Config/' + f))
+const cfg = ['Config', 'Config/Pages']
+  .flatMap(d => fs.readdirSync(path.join(root, d))
+    .filter(f => f.endsWith('.lua') && !(d === 'Config' && f === 'Widgets.lua')) // 工厂注释示例不是调用点
+    .map(f => read(d + '/' + f)))
   .join('\n');
 const widgets = read('Config/Widgets.lua');
 const xml = read('Config/Config.xml');

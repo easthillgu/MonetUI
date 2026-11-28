@@ -1,0 +1,123 @@
+-- Config/Pages/Notify.lua
+-- P3.3 从 SimpleConfig.lua 机械搬出的页面 builder；正文只改了 BeginPage 三行。
+local ADDON_NAME, ns = ...
+local SimpleConfig = ns.Config
+
+SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = function()
+    local ctx = ns.Config.UI
+    local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color
+    local Group, Hint, HLine = ctx.Group, ctx.Hint, ctx.HLine
+    local MakeCheckbox, MakeDropdown = ctx.MakeCheckbox, ctx.MakeDropdown
+    local BeginPage, EndPage, LayoutCursor = ctx.BeginPage, ctx.EndPage, ctx.LayoutCursor
+    local RefreshUnitFrames, RefreshActionBars, RefreshActionBarsLayout = ctx.RefreshUnitFrames, ctx.RefreshActionBars, ctx.RefreshActionBarsLayout
+    local RefreshGroups, RefreshNameplates = ctx.RefreshGroups, ctx.RefreshNameplates
+    local UnitSetting = ctx.UnitSetting
+    local MODULE_GROUPS, MODULE_LABEL, ZoneNameOf = ctx.MODULE_GROUPS, ctx.MODULE_LABEL, ctx.ZoneNameOf
+    local moduleCheckboxes = ctx.moduleCheckboxes
+    local SetRefreshStatus, GetRefreshStatus = ctx.SetRefreshStatus, ctx.GetRefreshStatus
+    local SetRefreshZonePreview = ctx.SetRefreshZonePreview
+    local content, row, sec
+    local notifyPage
+    local function NotifyPage()
+        if not notifyPage then
+            notifyPage, content, row = BeginPage("notify", "提示与通知")
+        end
+        return notifyPage
+    end
+
+    local tooltip = ns:GetModule("Tooltip")
+    if tooltip then
+        NotifyPage()
+        Group(content, row, "鼠标提示")
+
+        -- 通用提示框位置同时应用于物品、技能、角色与信息栏提示。
+        local TIP_ANCHOR = {
+            { value = "cursor",  text = "跟随鼠标" },
+            { value = "minimap", text = "小地图右上角" },
+            { value = "off",     text = "暴雪默认位置" },
+        }
+        local function RefreshTooltip() tooltip:Apply() end
+
+        MakeDropdown(content, row(T.dropH), "提示框位置", TIP_ANCHOR,
+            Bind("tooltip.anchor", {
+                get = function() return tooltip:ResolveMode(tooltip) end,
+                apply = RefreshTooltip,
+            }))
+
+        MakeCheckbox(content, "单位提示补一行「目标」（它正在打谁）", row(T.rowH),
+            Bind("tooltip.enrich", { apply = RefreshTooltip }))
+
+        MakeCheckbox(content, "按住 Alt 显示 ID（NPC / 物品 / 法术）", row(T.rowH),
+            Bind("tooltip.idsByAlt", { apply = RefreshTooltip }))
+
+        -- 只统一通用正文颜色，保留品质、职业与状态色。
+        MakeCheckbox(content, "提示框正文统一成主题文字色（保留品质 / 职业色）", row(T.rowH),
+            Bind("tooltip.neutralText", { apply = RefreshTooltip }))
+
+        MakeCheckbox(content, "战斗中隐藏主鼠标提示（默认开，含信息栏）", row(T.rowH),
+            Bind("tooltip.hideInCombat", { apply = RefreshTooltip }))
+
+        Hint(content, row, "跟随鼠标会在屏幕边缘翻转；固定到小地图时，小地图模块关闭会退回跟随鼠标。边框与底色见「界面美化 → 系统 → 鼠标提示边框」。")
+
+    end
+
+    local cursor = ns:GetModule("Cursor")
+    if cursor then
+        NotifyPage()
+        Group(content, row, "光标效果")
+
+        local function RefreshCursor() cursor:Apply() end
+
+        MakeCheckbox(content, "光标拖尾（快速移动时拖出一条主题色笔迹）", row(T.rowH),
+            Bind("cursor.trail", { apply = RefreshCursor }))
+
+        MakeCheckbox(content, "光标速度星芒（快速甩动时出现十字光）", row(T.rowH),
+            Bind("cursor.glow", { apply = RefreshCursor }))
+    end
+
+    local toast = ns:GetModule("Toast")
+    if toast then
+        NotifyPage()
+        Group(content, row, "通知横幅")
+
+        MakeCheckbox(content, "收到新邮件时弹一条提示（小地图邮件图标已隐藏）", row(T.rowH),
+            Bind("toast.mail"))
+
+        MakeCheckbox(content, "背包满时弹一条提示（腾出空间后可再次提示）", row(T.rowH),
+            Bind("toast.bagFull"))
+
+        MakeCheckbox(content, "进入 / 离开战斗时提醒", row(T.rowH),
+            Bind("toast.combatAlert"))
+
+        MakeDropdown(content, row(T.dropH), "停留时长", {
+            { value = 3, text = "3 秒" },
+            { value = 5, text = "5 秒" },
+            { value = 8, text = "8 秒" },
+        }, Bind("toast.duration"))
+
+        Hint(content, row, "顶部居中显示，一次一条，其余排队；底边细线表示剩余时间，点击可提前关闭。")
+    end
+
+    local durability = ns:GetModule("Durability")
+    if durability then
+        NotifyPage()
+        Group(content, row, "耐久警告")
+
+        local function RefreshDurability() durability:Apply() end
+
+        MakeCheckbox(content, "装备耐久过低时弹一条提示（修好 / 换装后才会再提醒）", row(T.rowH),
+            Bind("durability.warn", { apply = RefreshDurability }))
+
+        MakeDropdown(content, row(T.dropH), "提醒阈值", {
+            { value = 20, text = "低于 20%" },
+            { value = 30, text = "低于 30%" },
+            { value = 50, text = "低于 50%" },
+        }, Bind("durability.threshold", { apply = RefreshDurability }))
+
+        Hint(content, row, "检查身上 10 个装备部位，取耐久最低的一件。")
+    end
+
+    if notifyPage then
+        EndPage()
+    end
+    end })

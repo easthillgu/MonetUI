@@ -7,9 +7,10 @@ const root = process.argv[2] || '.';
 const src = fs.readFileSync(path.join(root, 'Modules/Tools/KeyFeeder.lua'), 'utf8');
 const toc = fs.readFileSync(path.join(root, 'Modules/Tools/Tools.xml'), 'utf8');
 const core = fs.readFileSync(path.join(root, 'Core.lua'), 'utf8');
-const cfg = fs.readdirSync(path.join(root, 'Config'))
-  .filter(f => f.endsWith('.lua'))
-  .map(f => fs.readFileSync(path.join(root, 'Config', f), 'utf8'))
+const cfg = ['Config', 'Config/Pages']
+  .flatMap(d => fs.readdirSync(path.join(root, d))
+    .filter(f => f.endsWith('.lua'))
+    .map(f => fs.readFileSync(path.join(root, d, f), 'utf8')))
   .join('\n');
 const defs = fs.readFileSync(path.join(root, 'Utils/ModuleDefs.lua'), 'utf8');
 

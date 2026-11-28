@@ -1,0 +1,109 @@
+-- Config/Pages/Groups.lua
+-- P3.3 从 SimpleConfig.lua 机械搬出的页面 builder；正文只改了 BeginPage 三行。
+local ADDON_NAME, ns = ...
+local SimpleConfig = ns.Config
+
+SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = function()
+    local ctx = ns.Config.UI
+    local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color
+    local Group, Hint, HLine = ctx.Group, ctx.Hint, ctx.HLine
+    local MakeCheckbox, MakeDropdown = ctx.MakeCheckbox, ctx.MakeDropdown
+    local BeginPage, EndPage, LayoutCursor = ctx.BeginPage, ctx.EndPage, ctx.LayoutCursor
+    local RefreshUnitFrames, RefreshActionBars, RefreshActionBarsLayout = ctx.RefreshUnitFrames, ctx.RefreshActionBars, ctx.RefreshActionBarsLayout
+    local RefreshGroups, RefreshNameplates = ctx.RefreshGroups, ctx.RefreshNameplates
+    local UnitSetting = ctx.UnitSetting
+    local MODULE_GROUPS, MODULE_LABEL, ZoneNameOf = ctx.MODULE_GROUPS, ctx.MODULE_LABEL, ctx.ZoneNameOf
+    local moduleCheckboxes = ctx.moduleCheckboxes
+    local SetRefreshStatus, GetRefreshStatus = ctx.SetRefreshStatus, ctx.GetRefreshStatus
+    local SetRefreshZonePreview = ctx.SetRefreshZonePreview
+    local content, row, sec
+    sec, content, row = BeginPage("groups", "团队与首领")
+
+    Group(content, row, "小队与团队")
+
+    MakeCheckbox(content, "小队框架（自己 + 小队 1-4）", row(T.rowH),
+        Bind("groupFrames.party.enabled", { apply = RefreshGroups }))
+
+    MakeCheckbox(content, "团队框架（8 组 × 5 人）", row(T.rowH),
+        Bind("groupFrames.raid.enabled", { apply = RefreshGroups }))
+
+    MakeCheckbox(content, "小队框里显示自己", row(T.rowH),
+        Bind("groupFrames.party.showPlayer", { apply = RefreshGroups }))
+
+    MakeCheckbox(content, "隐藏暴雪自带的小队 / 团队框", row(T.rowH),
+        Bind("groupFrames.hideBlizzard", { apply = RefreshGroups }))
+
+    local PARTY_WIDTHS = {
+        { value = 100, text = "100 px" },
+        { value = 110, text = "110 px" },
+        { value = 120, text = "120 px" },
+        { value = 140, text = "140 px" },
+    }
+    MakeDropdown(content, row(T.dropH), "小队框宽度", PARTY_WIDTHS,
+        Bind("groupFrames.party.width", { apply = RefreshGroups }))
+
+    local RAID_WIDTHS = {
+        { value = 60, text = "60 px" },
+        { value = 72, text = "72 px" },
+        { value = 84, text = "84 px" },
+        { value = 96, text = "96 px" },
+    }
+    -- 面板兜底统一读 DEFAULTS（48）。旧面板写死的 72 是作者自己调过的值，不是设计口径；
+    -- 留着会让新号显示 72、模块却按 48 建框。玩家存过的值仍优先于默认值。
+    MakeDropdown(content, row(T.dropH), "团队框宽度", RAID_WIDTHS,
+        Bind("groupFrames.raid.width", { apply = RefreshGroups }))
+
+    local HEALTH_TEXT_MODES = {
+        { value = "none", text = "不显示" },
+        { value = "percent", text = "百分比" },
+        { value = "value", text = "当前值" },
+    }
+    MakeDropdown(content, row(T.dropH), "小队血量文字", HEALTH_TEXT_MODES,
+        Bind("groupFrames.party.healthText", { apply = RefreshGroups }))
+
+    MakeDropdown(content, row(T.dropH), "团队血量文字", HEALTH_TEXT_MODES,
+        Bind("groupFrames.raid.healthText", { apply = RefreshGroups }))
+
+    MakeCheckbox(content, "血条上显示治疗预估（主题色的浅色延伸段）", row(T.rowH),
+        Bind("groupFrames.showIncomingHeals", { apply = RefreshGroups }))
+
+    MakeCheckbox(content, "血条上显示吸收盾（白色叠层）", row(T.rowH),
+        Bind("groupFrames.showAbsorbs", { apply = RefreshGroups }))
+
+    -- 首领框架与小队、团队框架共用页面。
+    Group(content, row, "首领框架")
+
+    local function RefreshBossFrames()
+        local mod = ns:GetModule("BossFrames")
+        if mod and type(mod.Apply) == "function" then mod:Apply() end
+    end
+
+    MakeCheckbox(content, "启用首领框架", row(T.rowH),
+        Bind("bossFrames.enabled", { apply = RefreshBossFrames }))
+
+    MakeCheckbox(content, "隐藏暴雪自带首领框", row(T.rowH),
+        Bind("bossFrames.hideBlizzard", { apply = RefreshBossFrames }))
+
+    local BOSS_WIDTHS = {
+        { value = 140, text = "140 px" },
+        { value = 160, text = "160 px" },
+        { value = 180, text = "180 px" },
+        { value = 200, text = "200 px" },
+    }
+    MakeDropdown(content, row(T.dropH), "首领框宽度", BOSS_WIDTHS,
+        Bind("bossFrames.width", { apply = RefreshBossFrames }))
+
+    local BOSS_HEALTH = {
+        { value = 14, text = "14 px" },
+        { value = 16, text = "16 px" },
+        { value = 20, text = "20 px" },
+        { value = 24, text = "24 px" },
+    }
+    MakeDropdown(content, row(T.dropH), "首领血条高度", BOSS_HEALTH,
+        Bind("bossFrames.health", { apply = RefreshBossFrames }))
+
+    MakeDropdown(content, row(T.dropH), "首领血量文字", HEALTH_TEXT_MODES,
+        Bind("bossFrames.healthText", { apply = RefreshBossFrames }))
+
+        EndPage()
+    end })

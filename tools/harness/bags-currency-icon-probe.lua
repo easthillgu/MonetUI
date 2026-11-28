@@ -194,7 +194,7 @@ check("机密值量不到时仍显示全部", n5 == 4 and tail5 == 0, "n=" .. n5
 -- ③ 静态断言：开关 / 事件 / tooltip / 配置联动不被改回去
 -- ==========================================================================
 local core = read("Core.lua")
-local config = read("Config/SimpleConfig.lua")
+local config = dofile("tools/harness/config-sources.lua")()
 check("默认开启图标模式（DEFAULTS.bags.currencyIcons = true）",
     core:find("currencyIcons%s*=%s*true", 1, false) ~= nil)
 check("UpdateCurrencyTitle 按开关分流两套排版",

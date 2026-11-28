@@ -26,7 +26,7 @@ end
 local social = read("Modules/Skins/Social.lua")
 local skinSrc = read("Utils/Skin.lua")
 local coreSrc = read("Core.lua")
-local cfgSrc = read("Config/SimpleConfig.lua")
+local cfgSrc = dofile("tools/harness/config-sources.lua")()
 local band = slice(social, "-- === CHAT BAND §8.89 BEGIN ===", "-- === CHAT BAND §8.89 END ===")
 
 local failed = 0

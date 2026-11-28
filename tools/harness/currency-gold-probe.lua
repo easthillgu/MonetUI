@@ -168,7 +168,7 @@ _G.GetMoney = function() return 1234567 end
 -- ==========================================================================
 local blocks = read("Modules/InfoBar/Blocks.lua")
 local bags   = read("Modules/Bags/Bags.lua")
-local cfg    = read("Config/SimpleConfig.lua")
+local cfg    = dofile("tools/harness/config-sources.lua")()
 local core   = read("Core.lua")
 local currencySrc = src
 

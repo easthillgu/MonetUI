@@ -34,7 +34,7 @@ end
 local toc = read("MonetUI.toc")
 local core = read("Core.lua")
 local devcli = read("Modules/Tools/DevCommands.lua")
-local config = read("Config/SimpleConfig.lua")
+local config = dofile("tools/harness/config-sources.lua")()
 local init = read("Init.lua")
 local xml = read("Modules/Tools/Tools.xml")
 local pkg = read(".pkgmeta")

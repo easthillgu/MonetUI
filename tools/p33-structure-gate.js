@@ -1,31 +1,55 @@
-// P3.3 阶段闸门：SimpleConfig 的页面注册 / 高度收口结构必须完整。
+// P3.3 阶段闸门：13 个页面文件必须都注册、Config.xml 加载顺序必须等于面板页签顺序。
 // 静态检查，不建面板（harness 不跑 Config:Build）。
 // Run: node tools/p33-structure-gate.js
 const fs = require('fs');
 const path = require('path');
-const src = fs.readFileSync(path.join(__dirname, '..', 'Config', 'SimpleConfig.lua'), 'utf8').replace(/\r?\n/g, '\n');
+const root = path.join(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r?\n/g, '\n');
 
 const EXPECT = [
   'theme', 'chat', 'skins', 'unitFrames', 'groups', 'actionBars', 'nameplates',
   'cooldown', 'minimap', 'infoBar', 'notify', 'tweaks', 'modules',
 ];
 const hard = [];
-const registered = [...src.matchAll(/SimpleConfig:AddPage\(\{\s*key\s*=\s*"([^"]+)"/g)].map(m => m[1]);
-if (JSON.stringify(registered) !== JSON.stringify(EXPECT)) {
-  hard.push(`页面注册顺序不符：期望 ${EXPECT.join(',')} 实得 ${registered.join(',')}`);
+
+// 每个 Pages 文件只能注册一个 key，且 key 必须与文件名一一对应
+const pagesDir = path.join(root, 'Config/Pages');
+const byKey = new Map();
+for (const f of fs.readdirSync(pagesDir).filter(x => x.endsWith('.lua'))) {
+  const src = read('Config/Pages/' + f);
+  const m = src.match(/SimpleConfig:AddPage\(\{\s*key\s*=\s*"(\w+)"/);
+  if (!m) { hard.push(`${f} 没有 AddPage 注册`); continue; }
+  if (byKey.has(m[1])) hard.push(`key "${m[1]}" 被 ${f} 和 ${byKey.get(m[1])} 重复注册`);
+  byKey.set(m[1], f);
 }
-const endCalls = src.split('\n').filter(l => /\bEndPage\(/.test(l) && !/function EndPage\(/.test(l)).length;
+for (const key of EXPECT) if (!byKey.has(key)) hard.push(`缺少页面文件：${key}`);
+
+// Config.xml 的 Pages 脚本顺序 = 面板页签顺序
+const xml = read('Config/Config.xml');
+const ordered = [...xml.matchAll(/<Script file="Pages\/(\w+)\.lua"\/>/g)].map(m => m[1]);
+const orderedKeys = ordered.map(f => {
+  for (const [k, v] of byKey) if (v.replace(/\.lua$/, '') === f) return k;
+  return '?' + f;
+});
+if (JSON.stringify(orderedKeys) !== JSON.stringify(EXPECT)) {
+  hard.push(`Config.xml 页面顺序不符：期望 ${EXPECT.join(',')} 实得 ${orderedKeys.join(',')}`);
+}
+
+// 高度收口：除 EndPage 实现本身，不许再有手写 bodyHeight 结算
+const all = ['Config/SimpleConfig.lua', ...[...byKey.values()].map(f => 'Config/Pages/' + f)]
+  .map(read).join('\n');
+const endCalls = all.split('\n').filter(l => /\bEndPage\(/.test(l) && !/function EndPage\(/.test(l)).length;
 if (endCalls !== EXPECT.length) hard.push(`EndPage 调用 ${endCalls} 处，期望 ${EXPECT.length}`);
-if ((src.match(/EndPage\(notifyPage\)/g) || []).length !== 1) hard.push('notifyPage 的高度没有走 EndPage(notifyPage)');
-if (!/pageDefs = \{\}/.test(src)) hard.push('Build 重建时没有清空 pageDefs');
-if (!/for _, def in ipairs\(pageDefs\) do def\.build\(\) end/.test(src)) hard.push('没有按注册顺序执行页面 builder');
-// 除 EndPage 实现本身，不许再有手写 bodyHeight 结算
-const bodyLines = src.split('\n').filter(l => /\.bodyHeight\s*=\s*-row\.y/.test(l));
+if ((all.match(/EndPage\(notifyPage\)/g) || []).length !== 1) hard.push('notifyPage 的高度没有走 EndPage(notifyPage)');
+if (!/local pageDefs = \{\}/.test(all)) hard.push('模块级 pageDefs 注册表缺失');
+if (/\n    pageDefs = \{\}/.test(all)) hard.push('Build 里还有 pageDefs = {}，会清掉加载期注册的页面');
+if (!/for _, def in ipairs\(pageDefs\) do def\.build\(\) end/.test(all)) hard.push('没有按注册顺序执行页面 builder');
+const bodyLines = all.split('\n').filter(l => /\.bodyHeight\s*=\s*-row\.y/.test(l));
 if (bodyLines.length !== 1 || !bodyLines[0].includes('(page or sec)')) {
   hard.push(`还有 ${bodyLines.length} 处手写 bodyHeight 结算（应只剩 EndPage 内一处）`);
 }
 
-console.log(`p33-structure: 页面 ${registered.length} · EndPage 调用 ${endCalls} · 手写高度 ${bodyLines.length}`);
+console.log(`p33-structure: 页面文件 ${byKey.size} · Config.xml ${orderedKeys.length} · EndPage ${endCalls} · 手写高度 ${bodyLines.length}`);
 for (const h of hard) console.log('  HARD ' + h);
 if (hard.length) { console.log(`\nresult: ${hard.length} 处硬问题（退出码 1）`); process.exit(1); }
 console.log('\nresult: no hard finding.');

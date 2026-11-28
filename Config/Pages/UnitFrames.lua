@@ -1,0 +1,142 @@
+-- Config/Pages/UnitFrames.lua
+-- P3.3 从 SimpleConfig.lua 机械搬出的页面 builder；正文只改了 BeginPage 三行。
+local ADDON_NAME, ns = ...
+local SimpleConfig = ns.Config
+
+SimpleConfig:AddPage({ key = "unitFrames", title = "单位框架", build = function()
+    local ctx = ns.Config.UI
+    local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color
+    local Group, Hint, HLine = ctx.Group, ctx.Hint, ctx.HLine
+    local MakeCheckbox, MakeDropdown = ctx.MakeCheckbox, ctx.MakeDropdown
+    local BeginPage, EndPage, LayoutCursor = ctx.BeginPage, ctx.EndPage, ctx.LayoutCursor
+    local RefreshUnitFrames, RefreshActionBars, RefreshActionBarsLayout = ctx.RefreshUnitFrames, ctx.RefreshActionBars, ctx.RefreshActionBarsLayout
+    local RefreshGroups, RefreshNameplates = ctx.RefreshGroups, ctx.RefreshNameplates
+    local UnitSetting = ctx.UnitSetting
+    local MODULE_GROUPS, MODULE_LABEL, ZoneNameOf = ctx.MODULE_GROUPS, ctx.MODULE_LABEL, ctx.ZoneNameOf
+    local moduleCheckboxes = ctx.moduleCheckboxes
+    local SetRefreshStatus, GetRefreshStatus = ctx.SetRefreshStatus, ctx.GetRefreshStatus
+    local SetRefreshZonePreview = ctx.SetRefreshZonePreview
+    local content, row, sec
+    sec, content, row = BeginPage("unitFrames", "单位框架")
+
+    MakeCheckbox(content, "隐藏暴雪默认的玩家/目标框架（需重载恢复）", row(T.rowH),
+        Bind("unitFrames.hideBlizzard", { apply = function(value)
+            if value then
+                local unitFrames = ns:GetModule("UnitFrames")
+                if unitFrames and unitFrames.SuppressBlizzard then
+                    unitFrames:SuppressBlizzard(true)
+                end
+            else
+                ns:Print("取消隐藏需要 /reload 才能恢复暴雪框架。")
+            end
+        end }))
+
+    -- 相关单位共用一组血条与空槽配色，预览使用模块实际上色函数。
+    local COLOR_GROUPS = {
+        { label = "玩家 / 宠物 / 目标的目标", units = { "player", "pet", "targettarget" },
+          fill = "inverse", lost = "weave" },
+        { label = "目标 / 焦点", units = { "target", "focus" },
+          fill = "class", lost = "danger" },
+    }
+
+    local FILL_ITEMS = {
+        { value = "inverse",   text = "反相（主题阶梯）" },
+        { value = "highlight", text = "高亮色（Monet）" },
+        { value = "class",     text = "职业 / 阵营色" },
+        { value = "health",    text = "生命绿" },
+        { value = "dark",      text = "深色（反相）" },
+    }
+    local LOST_ITEMS = {
+        { value = "weave",   text = "暗织纹（主题阶梯）" },
+        { value = "danger",  text = "高亮红" },
+        { value = "black",   text = "黑色（背景）" },
+        { value = "light",   text = "浅灰（反相）" },
+        { value = "theme25", text = "主题色 25%" },
+    }
+    local POWER_ITEMS = {
+        { value = "type",  text = "按能量类型" },
+        { value = "theme", text = "统一主题色" },
+    }
+
+    -- 配色预览与单位框架使用同一套颜色计算。
+    local unitFrames = ns:GetModule("UnitFrames")
+    local function Preview(kind, unit)
+        return function(value)
+            if unitFrames and type(unitFrames.PreviewColor) == "function" then
+                return unitFrames:PreviewColor(kind, value, unit)
+            end
+        end
+    end
+
+    for _, group in ipairs(COLOR_GROUPS) do
+        Group(content, row, group.label)
+        local unit = group.units[1]
+        -- Lua 多返回值只在最后参数位置展开，因此显式接收读写函数。
+        local getFill, setFill = UnitSetting(group.units, "fillColor", group.fill)
+        local getLost, setLost = UnitSetting(group.units, "lostColor", group.lost)
+        MakeDropdown(content, row(T.dropH), "血条", FILL_ITEMS, getFill, setFill, Preview("fill", unit))
+        MakeDropdown(content, row(T.dropH), "空槽（损失部分）", LOST_ITEMS, getLost, setLost, Preview("lost", unit))
+    end
+
+    Group(content, row, "能量条")
+    MakeDropdown(content, row(T.dropH), "颜色", POWER_ITEMS,
+        Bind("unitFrames.powerColor", { apply = RefreshUnitFrames }),
+        function(value)
+            if value == "theme" then return Color:GetResource() end
+            -- 按能量类型预览当前角色的资源色。
+            local _, token = UnitPowerType("player")
+            local map = { MANA = { 0.20, 0.50, 0.90 }, RAGE = { 0.85, 0.20, 0.20 },
+                          ENERGY = { 0.90, 0.85, 0.25 }, FOCUS = { 0.85, 0.45, 0.15 } }
+            local c = map[token or ""]
+            if c then return c[1], c[2], c[3] end
+            return Color:GetResource()
+        end)
+
+    -- 关闭时显示 0，否则数值为职业标记高度。
+    local CLASS_ITEMS = {
+        { value = 0, text = "关闭" },
+        { value = 2, text = "2 px" },
+        { value = 3, text = "3 px" },
+        { value = 4, text = "4 px" },
+        { value = 5, text = "5 px" },
+    }
+
+    MakeDropdown(content, row(T.dropH), "连击点（盗贼 / 德鲁伊）", CLASS_ITEMS,
+        function()
+            local db = ns:DB().unitFrames
+            if db.classPower == false then return 0 end
+            return db.classPowerHeight
+        end,
+        function(value)
+            local db = ns:DB().unitFrames
+            db.classPower = value > 0
+            if value > 0 then db.classPowerHeight = value end
+            RefreshUnitFrames()
+        end)
+
+    Group(content, row, "显示与行为")
+
+    MakeCheckbox(content, "血量数字按百分比着色", row(T.rowH),
+        Bind("unitFrames.textColorByPercent", { apply = RefreshUnitFrames }))
+
+    MakeCheckbox(content, "血条数值平滑过渡", row(T.rowH),
+        Bind("unitFrames.smoothBars", { apply = RefreshUnitFrames }))
+
+    MakeCheckbox(content, "宠物框平时透明（悬停 / 选中才显现）", row(T.rowH),
+        Bind("unitFrames.petHover", { apply = RefreshUnitFrames }))
+
+    MakeCheckbox(content, "显示暴雪团队标记（目标 / 焦点 / 目标的目标）", row(T.rowH),
+        Bind("unitFrames.showRaidIcon", { apply = RefreshUnitFrames }))
+
+    local NUMBER_ITEMS = {
+        { value = "auto", text = "自动 (K / M / B)" },
+        { value = "cn",   text = "中文 (万 / 亿)" },
+    }
+    MakeDropdown(content, row(T.dropH), "大数字格式", NUMBER_ITEMS,
+        Bind("numberFormat", { apply = RefreshUnitFrames }))
+
+    MakeCheckbox(content, "显示目标框光环（战斗中延后）", row(T.rowH),
+        Bind("unitFrames.showTargetAuras", { apply = RefreshUnitFrames }))
+
+        EndPage()
+    end })

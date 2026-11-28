@@ -34,7 +34,7 @@ local function check(name, ok, detail)
 end
 
 local src = read("Modules/Tooltip/Tooltip.lua")
-local config = read("Config/SimpleConfig.lua")
+local config = dofile("tools/harness/config-sources.lua")()
 
 local constants = slice(src, "local OFFSET = 14", "local mode, enrich, idsByAlt, neutralText")
 local placement = slice(src, "--- 摆位统一走这里", "-- 内容")
