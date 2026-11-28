@@ -1401,7 +1401,10 @@ local function BuildRaid(cfg)
         StyleRaidHeader(header, cfg)
         header:SetAttribute("groupFilter", tostring(group))
         header:ClearAllPoints()
-        header:SetPoint("TOPLEFT", anchor, "TOPLEFT", (group - 1) * (cfg.width + (cfg.groupGap or 8)), 0)
+        -- 组自右向左铺（方向照 Andromeda RaidDirections 的 DOWN_LEFT）：第 1 组贴满块的右缘，
+        -- 之后每组把 TOPRIGHT 往左让一个「宽 + 组间距」。每人向下的方向由 StyleRaidHeader 的
+        -- point=TOP / yOffset=-spacing 决定。
+        header:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", -(group - 1) * (cfg.width + (cfg.groupGap or 8)), 0)
 
         Precreate(header, RAID_PER_GROUP)
 
@@ -1438,8 +1441,9 @@ local function RestyleRaid(cfg)
         if header then
             StyleRaidHeader(header, cfg)
             header:ClearAllPoints()
-            header:SetPoint("TOPLEFT", raid.anchor, "TOPLEFT",
-                (group - 1) * (cfg.width + (cfg.groupGap or 8)), 0)
+            -- 与 BuildRaid 同一口径：组自右向左铺（TOPRIGHT 锚点族，x 取负）。
+            header:SetPoint("TOPRIGHT", raid.anchor, "TOPRIGHT",
+                -(group - 1) * (cfg.width + (cfg.groupGap or 8)), 0)
         end
     end
 
@@ -1571,15 +1575,16 @@ local function MigratePartyAnchor(cfg)
     return true
 end
 
---- 2026-11-23 口径修订：团队框从小地图左侧挪到右侧，并收窄单位宽（8 组要塞进 460px）。
---- 存档里烘着旧默认（LEFT/72/8）时按新默认迁移；玩家自己拖出来 / 改过的宽度不碰。
+--- 2026-11-28 口径修订（照 Andromeda 的方向）：团队框从**小地图右侧**挪回**左侧**、
+--- 组自右向左铺。只在存档**精确等于 11-23 那版默认**（RIGHT 侧 / x=14 / 48 宽 / 组间距 6）
+--- 时才迁移；玩家自己拖出来或改过宽度的位置一律不碰（项目惯例）。
 local function MigrateRaidAnchor(cfg)
     local r = cfg and cfg.raid
     local def = ns.DEFAULTS and ns.DEFAULTS.groupFrames and ns.DEFAULTS.groupFrames.raid
     if not r or not def then return false end
-    if r.point ~= "RIGHT" or r.relativeTo ~= "MonetUIMinimapPanel"
-        or r.relativePoint ~= "LEFT" or r.x ~= -14 or r.y ~= 0
-        or r.width ~= 72 or r.groupGap ~= 8 then return false end
+    if r.point ~= "LEFT" or r.relativeTo ~= "MonetUIMinimapPanel"
+        or r.relativePoint ~= "RIGHT" or r.x ~= 14 or r.y ~= 0
+        or r.width ~= 48 or r.groupGap ~= 6 then return false end
     r.point, r.relativeTo, r.relativePoint = def.point, def.relativeTo, def.relativePoint
     r.x, r.y = def.x, def.y
     r.width, r.groupGap = def.width, def.groupGap
@@ -1606,7 +1611,7 @@ function M:Apply()
     end
 
     MigratePartyAnchor(cfg)   -- 旧存档里若烘着"小队也贴小地图"，先纠正回原位置
-    MigrateRaidAnchor(cfg)    -- 旧存档里若烘着"团队贴左侧 + 72 宽"，先纠正到右侧窄版
+    MigrateRaidAnchor(cfg)    -- 旧存档里若烘着"团队贴小地图右侧"的 11-23 默认，纠正到左侧
     local partyCfg, raidCfg = cfg.party, cfg.raid
     if not partyCfg or not raidCfg then return end
 
@@ -1842,12 +1847,13 @@ M.NameCap = NameCap
 M.UpdateHealthText = UpdateHealthText
 M.FrameHeight = FrameHeight
 
---- 位置命令（2026-11-23 口径）：`minimap` **只**把团队框贴回小地图右侧（窄版 48 宽），
---- 小队框一律不动；`defaults` 把两者都恢复默认（小队回屏幕原位、团队贴小地图右侧）。
+--- 位置命令（2026-11-28 口径，照 Andromeda 的方向）：`minimap` **只**把团队框贴回小地图**左侧**
+--- （单位 48 宽、组自右向左铺），小队框一律不动；`defaults` 把两者都恢复默认（小队回屏幕原位、团队贴小地图左侧）。
 --- 玩家拖过的位置存在存档里、优先于默认值（项目惯例：不静默改写），所以要显式跑命令才覆盖。
 function M:HandleCommand(rest)
     local sub = string.lower(rest or "")
-    if sub == "status" or sub == "diag" then
+    -- 通用命令框架提示里写的是 `diagnose`，这里连 `status` / `diag` 一起收（三个都进同一份报告）。
+    if sub == "status" or sub == "diag" or sub == "diagnose" then
         local okReport, r = pcall(Report)
         if not okReport then r = nil end
         local panel = r and r.panel
@@ -1872,7 +1878,7 @@ function M:HandleCommand(rest)
     if not cfg or not defaults then return false end
 
     -- `minimap` 只动团队；`defaults` 两个都回默认。Mover 的 default 与 store 是同一张表，
-    -- 所以 fallback 也必须一起补齐，否则面板不可用时团队会带着 x=14 落到 UIParent 右侧外。
+    -- 所以 fallback 也必须一起补齐，否则面板不可用时团队会带着左侧的 x=-14 落到屏幕外。
     local keys = (sub == "minimap") and { "raid" } or { "party", "raid" }
     local moved = 0
     for _, key in ipairs(keys) do
@@ -1901,9 +1907,9 @@ function M:HandleCommand(rest)
         pcall(function() Mover:Apply() end)
     end
     if sub == "minimap" then
-        ns:Print("[mui groupframes] 团队框已贴回小地图右侧（间隔 14、垂直中心对齐、单位 48 宽）；小队框保持原位")
+        ns:Print("[mui groupframes] 团队框已贴回小地图左侧（间隔 14、垂直中心对齐、单位 48 宽、组自右向左）；小队框保持原位")
     else
-        ns:Print("[mui groupframes] 已恢复默认：小队框回屏幕原位，团队框贴小地图右侧（单位 48 宽）")
+        ns:Print("[mui groupframes] 已恢复默认：小队框回屏幕原位，团队框贴小地图左侧（单位 48 宽、组自右向左）")
     end
     return true
 end

@@ -84,7 +84,7 @@ local function run(name, entry, wantParent, wantPoint, wantX)
         .. " / x=" .. tostring(q[4])) or "no point")
 end
 local none = function() return {} end
-local fb = { point = "CENTER", relativePoint = "CENTER", x = 300, y = 0 }
+local fb = { point = "CENTER", relativePoint = "CENTER", x = -300, y = 0 }
 
 local target = F(false, { 800, 500, 160, 20 }, "target")
 entries["target"] = { key = "target", frame = target }
@@ -101,7 +101,7 @@ run("2 具名面板隐藏 -> fallback 且 parent=UIParent",
     { key = "groupRaid", frame = raid,
       default = { point = "RIGHT", relativeTo = "MonetUIMinimapPanel",
                   relativePoint = "LEFT", x = -14, y = 0, fallback = fb }, store = none },
-    UIParent, "CENTER", 300)
+    UIParent, "CENTER", -300)
 panel._shown = true
 run("3 具名面板显示 -> 锚面板",
     { key = "groupRaid", frame = raid,
@@ -112,13 +112,13 @@ run("4 名字解析不到 -> fallback",
     { key = "x", frame = F(true, { 0, 0, 10, 10 }, "x"),
       default = { point = "RIGHT", relativeTo = "NoSuchFrame",
                   relativePoint = "LEFT", x = -14, y = 0, fallback = fb }, store = none },
-    UIParent, "CENTER", 300)
+    UIParent, "CENTER", -300)
 target._rect = nil
 run("5 登记框无 rect -> fallback",
     { key = "targettarget", frame = tot,
       default = { point = "LEFT", relativeTo = "target", relativePoint = "RIGHT",
                   x = 6, y = 0, fallback = fb }, store = none },
-    UIParent, "CENTER", 300)
+    UIParent, "CENTER", -300)
 target._rect = { 800, 500, 160, 20 }
 run("6 玩家存过的位置优先",
     { key = "targettarget", frame = tot,
@@ -152,7 +152,7 @@ pcall(ApplyOne, { key = "off", frame = off,
                 relativePoint = "LEFT", x = -14, y = 0, fallback = fb }, store = none })
 local q9 = off.point
 check("9 锚定后落在屏幕外 -> 二次自愈回 fallback",
-    q9 and q9[2] == UIParent and q9[1] == "CENTER" and q9[4] == 300,
+    q9 and q9[2] == UIParent and q9[1] == "CENTER" and q9[4] == -300,
     q9 and tostring(q9[4]) or "no point")
 
 panel._rect = { { __secret = true }, 800, 260, 194 }
@@ -160,14 +160,14 @@ run("10 锚框机密 rect -> 不运算，降级 fallback",
     { key = "groupRaid", frame = raid,
       default = { point = "RIGHT", relativeTo = "MonetUIMinimapPanel",
                   relativePoint = "LEFT", x = -14, y = 0, fallback = fb }, store = none },
-    UIParent, "CENTER", 300)
+    UIParent, "CENTER", -300)
 panel._rect = { 1500, 800, 260, 194 }
 panel._shown = { __secret = true }
 run("11 具名面板机密显隐 -> 不真值测试，降级 fallback",
     { key = "groupRaid", frame = raid,
       default = { point = "RIGHT", relativeTo = "MonetUIMinimapPanel",
                   relativePoint = "LEFT", x = -14, y = 0, fallback = fb }, store = none },
-    UIParent, "CENTER", 300)
+    UIParent, "CENTER", -300)
 panel._shown = true
 
 return FAILED

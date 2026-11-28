@@ -179,13 +179,14 @@ local DEFAULTS = {
         hideBlizzard = true,
         showIncomingHeals = true,
         showAbsorbs = true,
-        -- 位置口径（2026-11-23 作者修订）：**只有团队框**贴小地图可见面板右侧，
-        -- 小队框保持原来的屏幕位置（CENTER / UIParent / -330, 40），不跟着小地图跑。
+        -- 位置口径（2026-11-28 修订，按 Andromeda 的方向）：**只有团队框**贴小地图可见面板
+        -- **左侧**，组自右向左铺、每人向下（DOWN_LEFT），和 Andromeda `RaidDirections[2]`
+        -- 同一套方向；小队框保持原来的屏幕位置（CENTER / UIParent / -330, 40），不跟小地图跑。
         -- 团队锚的是 `MonetUIMinimapPanel` 而不是 `Minimap` 画布 —— 画布 256×256 上下各有
         -- 33 的透明带，锚它会高出一截。Mover 的 `ParentOf` 支持具名全局框；面板还没建 /
-        -- 小地图模块关掉时按 fallback 落回屏幕（沿用团队原来的 300, 0）。
-        -- 右侧只有约 460px：单位宽从 72 收到 48、组间距 8→6，8 组总宽 426，
-        -- 面板右缘 2100 + 14 间隔 = 2114..2540，屏宽 2560 仍留 20px。
+        -- 小地图模块关掉时按 fallback 落回屏幕（沿用团队原来的 300, 0，改成左侧的 -300）。
+        -- 面板左缘 ≈ UIParent 右边 -33-260，减去 14 间隔还有约 430 UI 可用：
+        -- 单位宽 48、组间距 6，8 组总宽 426，正好放得下（右侧那版在 0.5333 缩放下会顶出屏幕）。
         -- 拖过的位置存在存档里、优先于这组默认值（项目惯例：不改玩家存过的位置），
         -- 想把团队贴回去用 `/mui groupframes minimap`；两者都回默认用 `defaults`。
         party = {
@@ -199,8 +200,8 @@ local DEFAULTS = {
             enabled = true,
             width = 48, health = 24, power = 3, spacing = 2, groupGap = 6,
             healthText = "none",
-            point = "LEFT", relativeTo = "MonetUIMinimapPanel", relativePoint = "RIGHT", x = 14, y = 0,
-            fallback = { point = "CENTER", relativePoint = "CENTER", x = 300, y = 0 },
+            point = "RIGHT", relativeTo = "MonetUIMinimapPanel", relativePoint = "LEFT", x = -14, y = 0,
+            fallback = { point = "CENTER", relativePoint = "CENTER", x = -300, y = 0 },
         },
     },
     -- 首领框架（Modules/UnitFrames/BossFrames.lua）：安全按钮 + visibility 驱动，
