@@ -706,20 +706,13 @@ function SimpleConfig:Build()
         { value = "game", text = "跟随游戏设置" },
     }
     MakeDropdown(content, row(T.dropH), "UI 缩放（重载生效）", SCALE_ITEMS,
-        function() return (ns:DB().theme or {}).uiScaleMode or "auto" end,
-        function(value)
-            ns:DB().theme.uiScaleMode = value
-            if value == "auto" then
-                ns:DB().theme.uiScaleApplied = nil
-            end
+        Bind("theme.uiScaleMode", { apply = function(value)
+            if value == "auto" then ns:DB().theme.uiScaleApplied = nil end
             ns:Print("UI 缩放模式：" .. (value == "auto" and "自动（下次 /reload 生效）" or "跟随游戏设置") .. "。")
-        end)
+        end }))
 
     MakeCheckbox(content, "锁定所有可移动框（默认开）", row(T.rowH),
-        function() return ns:DB().mover.locked end,
-        function(value)
-            ns:DB().mover.locked = value
-        end)
+        Bind("mover.locked"))
 
     sec.bodyHeight = -row.y + T.hintPad
 
@@ -1002,11 +995,7 @@ function SimpleConfig:Build()
         GroupGetter("party", "showPlayer", true), GroupSetter("party", "showPlayer"))
 
     MakeCheckbox(content, "隐藏暴雪自带的小队 / 团队框", row(T.rowH),
-        function() return ns:DB().groupFrames.hideBlizzard end,
-        function(value)
-            ns:DB().groupFrames.hideBlizzard = value
-            RefreshGroups()
-        end)
+        Bind("groupFrames.hideBlizzard", { apply = RefreshGroups }))
 
     local PARTY_WIDTHS = {
         { value = 100, text = "100 px" },
@@ -1038,18 +1027,10 @@ function SimpleConfig:Build()
         GroupGetter("raid", "healthText", "none"), GroupSetter("raid", "healthText"))
 
     MakeCheckbox(content, "血条上显示治疗预估（主题色的浅色延伸段）", row(T.rowH),
-        function() return ns:DB().groupFrames.showIncomingHeals ~= false end,
-        function(value)
-            ns:DB().groupFrames.showIncomingHeals = value
-            RefreshGroups()
-        end)
+        Bind("groupFrames.showIncomingHeals", { apply = RefreshGroups }))
 
     MakeCheckbox(content, "血条上显示吸收盾（白色叠层）", row(T.rowH),
-        function() return ns:DB().groupFrames.showAbsorbs ~= false end,
-        function(value)
-            ns:DB().groupFrames.showAbsorbs = value
-            RefreshGroups()
-        end)
+        Bind("groupFrames.showAbsorbs", { apply = RefreshGroups }))
 
     -- 首领框架与小队、团队框架共用页面。
     Group(content, row, "首领框架")
@@ -1489,12 +1470,10 @@ function SimpleConfig:Build()
 
         -- 图标模式在标题行显示图标与短数量，完整信息放入悬停提示。
             MakeCheckbox(content, "背包标题行：货币用图标（省位置，名称悬停可见）", row(T.rowH),
-                function() return ns:DB().bags.currencyIcons ~= false end,
-                function(value)
-                    ns:DB().bags.currencyIcons = value and true or false
+                Bind("bags.currencyIcons", { apply = function()
                     local bags = ns:GetModule("Bags")
                     if bags and bags.RefreshCurrencyTitles then bags:RefreshCurrencyTitles() end
-                end)
+                end }))
 
             -- 自建按钮统一使用主题背板与织纹底。
             local picker = Widget:CreateFrame("MonetUIConfigCurrencyPicker", content, 150, T.ctrlH,
