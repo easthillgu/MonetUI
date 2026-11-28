@@ -273,13 +273,25 @@ local function PrintScale()
 
     local theme = ns:DB().theme or {}
     ns:Print(string.format("缩放模式            : %s", theme.uiScaleMode == "auto" and "自动（按分辨率固定）" or "跟随游戏设置"))
+
+    -- 实测有效缩放 = 物理高 / UIParent 高。1.60 上它不等于 uiScale CVar（CVar 写 0.5333 得到 1.2），
+    -- 而 Mult() 现在就是按它算的 —— 两个数一起打印，才看得出 CVar 那行什么时候是假线索。
+    if _G.GetPhysicalScreenSize and UIParent and UIParent.GetHeight then
+        local okH, ph = pcall(_G.GetPhysicalScreenSize)
+        local okG, uh = pcall(UIParent.GetHeight, UIParent)
+        if okH and okG and type(ph) == "number" and ph > 0 and type(uh) == "number" and uh > 0 then
+            ns:Print(string.format("实测有效缩放        : %.4f（物理高 %d / UIParent 高 %.0f）",
+                ph / uh, ph, uh))
+        end
+    end
+
     local presetScale, presetPixels = Media:PinnedScale()
     if presetScale then
-        ns:Print(string.format("固定值（按分辨率）  : %.4f  ->  1 UI 单位 = %d 物理像素",
+        ns:Print(string.format("名义固定值（按分辨率）: %.4f  ->  名义 1 UI 单位 = %d 物理像素（本客户端会被下限抬走）",
             presetScale, presetPixels or 0))
     else
         local h = Media:ScreenHeight()
-        ns:Print(string.format("固定值（按分辨率）  : 无（当前高度 %s 不在固定表里）", tostring(h)))
+        ns:Print(string.format("名义固定值（按分辨率）: 无（当前高度 %s 不在固定表里）", tostring(h)))
     end
 
     if _G.GetPhysicalScreenSize then

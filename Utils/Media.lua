@@ -73,37 +73,53 @@ end
 --- The size of ONE physical screen pixel expressed in UI units ("mult").
 -- Anything sized N * Media:Mult() stays exactly N physical pixels at any resolution and UI scale.
 --
--- THE ARITHMETIC.  The UI's reference height is 768 units, so one physical pixel is
---   768 / physH                      screen units (physH = GetPhysicalScreenSize()'s height), and
---   (768 / physH) / uiScale          UI units, because the effective scale turns UI units into screen units.
--- Anything without the 768/physH factor is not a pixel: `1 / uiScale` happens to be right only on a
--- 768-pixel-tall screen, and equals screenHeight/768 physical pixels everywhere else (1.41 px at 1080p,
--- 2.81 px at 4K).  That was this function's bug until 2026-10-19.
+-- THE ARITHMETIC.  One physical pixel is `UIParent's height in UI units / physH` UI units
+-- (physH = GetPhysicalScreenSize()'s height).  That is the whole story: it reads the scale the
+-- engine is actually drawing at, whatever set it.
 --
--- Four independent implementations agree on the constant: Andromeda `C.MULT = (768/H)/scale`,
--- ElvUI `E.mult = E.perfect/UIScale`, NDui `C.mult = (pixel/scale)-((pixel-ratio)/scale)`, and
--- AishCore `PixelUnit = 768/ph/es`.  AishCore's PixelSnap is in daily use on THIS client, which is
--- what settled it.
+-- 历史口径（2026-10-19 那版，以下面的 2026-11-28 实测为界作废）：曾用 `(768 / physH) / uiScale`
+-- 反推，前提是"有效缩放 == uiScale CVar 且 UI 参考高度 768"。Andromeda `C.MULT = (768/H)/scale`、
+-- ElvUI `E.perfect/UIScale`、NDui `C.mult = (pixel/scale)-((pixel-ratio)/scale)`、AishCore
+-- `PixelUnit = 768/ph/es` 都是这个口径 —— 但那是在别的客户端上的前提下成立的，本客户端不成立。
 --
--- WHY THE CVAR AND NOT UIParent.  Both of the obvious primitives are traps here:
---   * UIParent:GetEffectiveScale() -- marked SecretReturnsForAspect on this client; the number comes
---     back secret and cannot be used in arithmetic.  All four reference addons build on it and live
---     with the consequences.
---   * UIParent:GetHeight() -- the fragile half of the "GetHeight/physH" idiom: it stops equalling the
---     screen the moment another addon touches UIParent's size (ElvUI PixelPerfect.lua:79, Andromeda
---     uiscale.lua:19).  Note this is UIParent:GetHeight(), NOT GetPhysicalScreenSize().
--- We need neither.  GetPhysicalScreenSize() is a plain global (call: ok, no secret flags, unaffected by
--- any addon) and the CVar is a string, so this function owns nothing and cannot be outvoted.
+-- WHY NOT UIParent:GetEffectiveScale().  It is marked SecretReturnsForAspect on this client, so the
+-- number comes back secret and cannot be used in arithmetic.  GetHeight() is a plain number (实测
+-- 返回 1200.00)，反过来正好够了 —— 它和 physH 一起就能把有效缩放算出来，不用问 API 要 scale。
+-- GetHeight() 的唯一弱点是"别的插件重排 UIParent 就会变"（ElvUI PixelPerfect.lua:79、Andromeda
+-- uiscale.lua:19），本机已核查：没有任何装着的插件对 UIParent 做 SetScale/SetSize（grep 过整个
+-- AddOns），所以它在这里是稳的；仍然留了 0.2..3 的合理区间兜底。
 --
--- REMAINING ASSUMPTION: effective scale == the uiScale CVar, i.e. nothing else rescaled UIParent.
--- That assumption is no stronger than before -- the old code made exactly the same one, it just also
--- dropped the 768/physH factor.
+-- 2026-11-28 / 1.60.1 · build 71139 实测：**effective scale 不等于 uiScale CVar**，上面那条假设
+-- 在这个客户端上不成立。同一台机器（物理 2560x1440）三次读数：
+--   uiScale 0.5333 -> UIParent 高 1200 单位 -> 1 单位 = 1.2 px
+--   uiScale 1      -> UIParent 高  768 单位 -> 1 单位 = 1.875 px
+-- 即有效缩放 ≈ 1.875 x uiScale，且有**下限 1.2**（0.5333 本该给 1.0，被抬到 1.2）——
+-- 所以"1 单位 = 1 像素"在这个客户端上不可达，0.5333 已经是贴着下限的档。
+-- 正因为 CVar 不等于有效缩放，`(768/physH)/uiScale` 会把 1.2 报成 1.0（1 单位 = 1 px），
+-- 于是每根 1 单位边框实际画成 1.2 px。**改用 UIParent 的高度**：1 物理px = 高/physH UI 单位，
+-- 这是唯一直接反映"引擎此刻按多少缩放画"的数；CVar 公式只留作读不到高度时的兜底。
 --
--- There is deliberately NO "if m == 1 then return n" shortcut in SnapUnit: at uiScale 1 the grid is
--- whole UI units, and a length of 19.37 still has to snap down to 19 or it never lands on the grid.
+-- There is deliberately NO "if m == 1 then return n" shortcut in SnapUnit: when the grid happens to
+-- be one whole UI unit, a length of 19.37 still has to snap down to 19 or it never lands on the grid.
 --- 真实计算（只在缓存失效后跑一次）。公式与注释见上面的长说明。
 local multCache
 local function ComputeMult(media)
+    local physH = media:ScreenHeight()
+
+    -- 1) 量出来的那条：UIParent 的高度（UI 单位）。引擎把 1 UI 单位画成 physH/高 个物理像素，
+    --    所以 1 物理px = 高/physH UI 单位。它反映的是**有效缩放**，不受 CVar 与它的偏差影响
+    --    （1.60 实测偏差 2.25 倍，见上面注释）。UIParent:GetHeight() 不是机密值，可以安全参与运算。
+    local UIP = _G.UIParent
+    if UIP and physH then
+        local okHeight, height = pcall(UIP.GetHeight, UIP)
+        if okHeight and type(height) == "number" and height == height and height > 0 then
+            local measured = height / physH
+            -- 仅仅防"UIParent 被别的插件重排过"这类离谱读数：0.2..3 覆盖 uiScale 3~0.33 的有效范围。
+            if measured >= 0.2 and measured <= 3 then return measured end
+        end
+    end
+
+    -- 2) 兜底：老的 CVar 算式（没有任何可量读数时至少保留 scale 部分）。
     local raw
     local CVar = _G.C_CVar and _G.C_CVar.GetCVar
     if CVar then
@@ -121,7 +137,6 @@ local function ComputeMult(media)
     -- Sanity band: a nonsense reading falls back to 1 (= uiScale 1.0), which is the common case.
     if scale < 0.1 or scale > 6 then return 1 end
 
-    local physH = media:ScreenHeight()
     -- No resolution: keep at least the scale part rather than returning a wrong pixel size.
     if not physH then return 1 / scale end
 
@@ -156,14 +171,13 @@ function Media:SnapUnit(x)
 end
 
 -- The pinned UI scale per common resolution.  Every size in this addon is authored in UI
--- units, so 1 unit has to land on a whole number of physical pixels: a 4-unit bar or a
--- 12-unit font that straddles a pixel edge is soft on one side, and the grid everything
--- snaps to (SnapUnit) is only half right.
---   uiScale = 768 * pixelsPerUnit / screenHeight -- exact, not rounded:
---     1080p -> 1 unit = 1 px  (the classic look: the UI covers 71% of the screen height)
---     1440p -> 1 unit = 1 px  (the same pixel size as 1080p; on a taller panel the UI
---                              covers 53% of the height instead)
---     4K    -> 1 unit = 2 px  (the panel is far denser, so the UI doubles and still covers 71%)
+-- units, so 1 unit landing on a whole number of physical pixels is what keeps a 4-unit bar
+-- or a 12-unit font from straddling a pixel edge (SnapUnit's grid is only half the job).
+--   uiScale = 768 * pixelsPerUnit / screenHeight -- exact, not rounded.
+-- 名义上 1080p / 1440p -> 1 unit = 1 px、4K -> 1 unit = 2 px。**但这是 Andromeda / ElvUI 那类
+-- "有效缩放 == uiScale" 的客户端才成立的换算**：2026-11-28 / 1.60.1 实测本客户端把有效缩放卡
+-- 在 1.2 的下限（1440p、写 0.5333 得到的是 1 unit = 1.2 px，见文件上方注释），所以这里写下去
+-- 的值只是"贴着下限的那一档"，不是 1:1 像素；真实像素网格一律按 Mult() 里量出来的有效缩放算。
 -- Each entry lists what to try, best first: the client's UI-scale slider stops at 0.65, so a
 -- value under it can be clamped away -- then the next one (2 px per unit) is used instead.
 -- Andromeda reaches the same numbers by scaling UIParent itself (Andromeda/core/uiscale.lua);
@@ -178,8 +192,9 @@ Media.scalePresets = {
                { scale = 768 * 3 / 2160, pixels = 3 } },
 }
 
---- The pinned scale for the current resolution: the uiScale that makes 1 UI unit a whole
---- number of physical pixels, or nil when the resolution is not one of the pinned ones.
+--- The pinned scale for the current resolution: the uiScale that would put 1 UI unit on a whole
+--- number of physical pixels on clients where the CVar is the effective scale (名义值；本客户端的
+--- 下限会把 1:1 抬成 1.2 px，见文件上方注释), or nil when the resolution is not one of the pinned ones.
 -- @return scale, pixelsPerUnit
 function Media:PinnedScale()
     local height = self:ScreenHeight()
