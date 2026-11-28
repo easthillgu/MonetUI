@@ -7,6 +7,7 @@ local root = arg and arg[1] or "."
 
 local db = { actionBars = {} }
 local DEFAULTS = {
+    numberFormat = "auto",
     actionBars = {
         ownBars = true, hideBlizzard = true, hideBagBar = true,
         buttonSize = 28, spacing = 2, barCount = 3,
@@ -61,7 +62,14 @@ local getGap, setGap = Bind("actionBars.spacing")
 setGap(0)
 ok(getGap() == 0, "spacing=0 是合法值，不回退默认 2")
 
--- 5) 坏路径：get nil、set 不写存档
+-- 5) 顶层标量（numberFormat）：读默认、写 db[key]，不建分区表
+local getFmt, setFmt = Bind("numberFormat")
+ok(getFmt() == "auto", "顶层标量新装读 DEFAULTS")
+setFmt("cn")
+ok(db.numberFormat == "cn" and getFmt() == "cn", "顶层标量写 db[key] 并能读回")
+ok(type(db.numberFormat) == "string", "顶层标量没有误包成表")
+
+-- 6) 坏路径：get nil、set 不写存档
 local badGet, badSet = Bind("actionBars.noSuchKey")
 ok(badGet() == nil, "坏路径 get 返回 nil")
 badSet(true)

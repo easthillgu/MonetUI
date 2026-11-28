@@ -889,9 +889,7 @@ function SimpleConfig:Build()
     row = LayoutCursor(0)
 
     MakeCheckbox(content, "隐藏暴雪默认的玩家/目标框架（需重载恢复）", row(T.rowH),
-        function() return ns:DB().unitFrames.hideBlizzard end,
-        function(value)
-            ns:DB().unitFrames.hideBlizzard = value
+        Bind("unitFrames.hideBlizzard", { apply = function(value)
             if value then
                 local unitFrames = ns:GetModule("UnitFrames")
                 if unitFrames and unitFrames.SuppressBlizzard then
@@ -900,7 +898,7 @@ function SimpleConfig:Build()
             else
                 ns:Print("取消隐藏需要 /reload 才能恢复暴雪框架。")
             end
-        end)
+        end }))
 
     -- 相关单位共用一组血条与空槽配色，预览使用模块实际上色函数。
     local COLOR_GROUPS = {
@@ -951,11 +949,7 @@ function SimpleConfig:Build()
 
     Group(content, row, "能量条")
     MakeDropdown(content, row(T.dropH), "颜色", POWER_ITEMS,
-        function() return ns:DB().unitFrames.powerColor end,
-        function(value)
-            ns:DB().unitFrames.powerColor = value
-            RefreshUnitFrames()
-        end,
+        Bind("unitFrames.powerColor", { apply = RefreshUnitFrames }),
         function(value)
             if value == "theme" then return Color:GetResource() end
             -- 按能量类型预览当前角色的资源色。
@@ -992,50 +986,26 @@ function SimpleConfig:Build()
     Group(content, row, "显示与行为")
 
     MakeCheckbox(content, "血量数字按百分比着色", row(T.rowH),
-        function() return ns:DB().unitFrames.textColorByPercent end,
-        function(value)
-            ns:DB().unitFrames.textColorByPercent = value
-            RefreshUnitFrames()
-        end)
+        Bind("unitFrames.textColorByPercent", { apply = RefreshUnitFrames }))
 
     MakeCheckbox(content, "血条数值平滑过渡", row(T.rowH),
-        function() return ns:DB().unitFrames.smoothBars end,
-        function(value)
-            ns:DB().unitFrames.smoothBars = value
-            RefreshUnitFrames()
-        end)
+        Bind("unitFrames.smoothBars", { apply = RefreshUnitFrames }))
 
     MakeCheckbox(content, "宠物框平时透明（悬停 / 选中才显现）", row(T.rowH),
-        function() return ns:DB().unitFrames.petHover ~= false end,
-        function(value)
-            ns:DB().unitFrames.petHover = value
-            RefreshUnitFrames()
-        end)
+        Bind("unitFrames.petHover", { apply = RefreshUnitFrames }))
 
     MakeCheckbox(content, "显示暴雪团队标记（目标 / 焦点 / 目标的目标）", row(T.rowH),
-        function() return ns:DB().unitFrames.showRaidIcon ~= false end,
-        function(value)
-            ns:DB().unitFrames.showRaidIcon = value
-            RefreshUnitFrames()
-        end)
+        Bind("unitFrames.showRaidIcon", { apply = RefreshUnitFrames }))
 
     local NUMBER_ITEMS = {
         { value = "auto", text = "自动 (K / M / B)" },
         { value = "cn",   text = "中文 (万 / 亿)" },
     }
     MakeDropdown(content, row(T.dropH), "大数字格式", NUMBER_ITEMS,
-        function() return ns:DB().numberFormat end,
-        function(value)
-            ns:DB().numberFormat = value
-            RefreshUnitFrames()
-        end)
+        Bind("numberFormat", { apply = RefreshUnitFrames }))
 
     MakeCheckbox(content, "显示目标框光环（战斗中延后）", row(T.rowH),
-        function() return ns:DB().unitFrames.showTargetAuras end,
-        function(value)
-            ns:DB().unitFrames.showTargetAuras = value
-            RefreshUnitFrames()
-        end)
+        Bind("unitFrames.showTargetAuras", { apply = RefreshUnitFrames }))
 
     sec.bodyHeight = -row.y + T.hintPad
 

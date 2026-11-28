@@ -36,7 +36,9 @@ if (at === -1) { console.error('bind-path-gate: 读不出 Core.lua 的 DEFAULTS'
 const open = core.indexOf('{', at);
 const block = core.slice(open, matchBrace(core, open) + 1);
 
-// 顶层分区 + 分区里的直接叶子键（8 空格缩进）。
+// 顶层分区 + 顶层标量 + 分区里的直接叶子键（8 空格缩进）。
+const scalars = new Set();
+for (const m of block.matchAll(/\n    ([A-Za-z_]\w*)\s*=\s*(?!\{)/g)) scalars.add(m[1]);
 const sections = new Map();
 for (const m of block.matchAll(/\n    ([A-Za-z_]\w*)\s*=\s*\{/g)) {
   const relOpen = m.index + m[0].lastIndexOf('{');
@@ -67,6 +69,11 @@ for (const m of cfg.matchAll(/Bind\(\s*"([^"]+)"/g)) {
   const p = m[1];
   used.add(p);
   const parts = p.split('.');
+  if (parts.length === 1) {
+    if (!/^[A-Za-z_]\w*$/.test(parts[0])) hard.push(`Bind("${p}") 不是合法路径`);
+    else if (!scalars.has(parts[0])) hard.push(`Bind("${p}") 的顶层标量不在 DEFAULTS 里`);
+    continue;
+  }
   if (parts.length !== 2 || !/^[A-Za-z_]\w*$/.test(parts[0]) || !/^[A-Za-z_]\w*$/.test(parts[1])) {
     hard.push(`Bind("${p}") 不是 section.key 形式`);
     continue;

@@ -12,8 +12,9 @@ local function Warn(path, why)
     print("|cffff6b6b[MonetUI]|r 配置路径 " .. tostring(path) .. " " .. why .. "（同一路径只提示一次）")
 end
 
---- Bind("section.key", { apply = fn }) -> get, set
+--- Bind("section.key" | "topLevelScalar", { apply = fn }) -> get, set
 -- 把控件绑到 ns:DB() 的同名叶子；缺省值读 ns.DEFAULTS（与 MergeDefaults 后的存档一致）。
+-- 顶层标量（如 numberFormat）直接写 db[key]，不走分区表。
 --
 -- 构建期就校验路径：过去内联 getter 里写错一个键，读出来是 nil —— 复选框显示"没勾"、
 -- 下拉显示空、setter 还会在存档里多出一个没人读的键，全程零报错。现在拼错就当场
@@ -21,23 +22,35 @@ end
 function Widgets.Bind(path, opts)
     opts = opts or {}
     local sectionName, key = string.match(path, "^([%w_]+)%.([%w_]+)$")
+    local scalarName
+    if not sectionName then scalarName = string.match(path, "^[%w_]+$") end
     local defaults = ns.DEFAULTS or {}
     local section = sectionName and defaults[sectionName]
+    local scalar = scalarName and defaults[scalarName]
     local valid = false
 
-    if not sectionName or not key then
-        Warn(path, "不是 section.key 形式")
-    elseif type(section) ~= "table" then
-        Warn(path, "的分区不在 DEFAULTS 里")
-    elseif section[key] == nil then
-        Warn(path, "的键不在 DEFAULTS 里")
-    else
+    if sectionName then
+        if type(section) ~= "table" then
+            Warn(path, "的分区不在 DEFAULTS 里")
+        elseif section[key] == nil then
+            Warn(path, "的键不在 DEFAULTS 里")
+        else
+            valid = true
+        end
+    elseif scalarName and scalar ~= nil and type(scalar) ~= "table" then
         valid = true
+    else
+        Warn(path, "不是 DEFAULTS 里存在的 section.key 或顶层标量")
     end
 
     local function get()
         if not valid then return nil end
         local db = ns:DB()
+        if scalarName then
+            local stored = db[scalarName]
+            if stored ~= nil then return stored end
+            return scalar
+        end
         local stored = db[sectionName] and db[sectionName][key]
         if stored ~= nil then return stored end
         return section and section[key]
@@ -46,8 +59,12 @@ function Widgets.Bind(path, opts)
     local function set(value)
         if not valid then return end
         local db = ns:DB()
-        db[sectionName] = db[sectionName] or {}
-        db[sectionName][key] = value
+        if scalarName then
+            db[scalarName] = value
+        else
+            db[sectionName] = db[sectionName] or {}
+            db[sectionName][key] = value
+        end
         if opts.apply then opts.apply(value) end
     end
 
