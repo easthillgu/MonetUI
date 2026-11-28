@@ -59,6 +59,14 @@ local DEFAULTS = {
         Tooltip      = true,
         Chat         = true,
         KeyFeeder    = true,
+        -- 2026-11-28 补齐：这五个一直靠 IsModuleEnabled 的 "nil ≠ false 就当开" 隐式默认，
+        -- 玩家一关就落盘 `false`、重开又写出 `true`（true 不等于默认 nil ⇒ 不会被 StripDefaults 清掉）。
+        -- 显式默认后落盘只剩 false，也让 tools/module-config-parity.js 有据可查。
+        Cursor       = true,
+        Durability   = true,
+        Toast        = true,
+        Tweaks       = true,
+        WhatsNew     = true,
     },
     chat = { positions = {} },
     -- 小地图插件收纳（Modules/Minimap/Buttons.lua）：我们往 `AddonCompartmentFrame` 里
