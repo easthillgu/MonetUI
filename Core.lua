@@ -1113,25 +1113,33 @@ local function PrintStatus()
 end
 
 
+-- 斜杠命令表：一个命令一条记录，帮助文本直接从记录生成（P3.6）。
+-- 声明必须在 PrintHelp / HandleSlash 之前 —— Lua 5.1 的函数体在你写它时就把名字绑成全局了。
+local COMMANDS = {}
+local COMMAND_ORDER = {}
+
+local function RegisterCommand(names, help, fn)
+    local entry = { help = help, fn = fn }
+    for i = 1, #names do COMMANDS[names[i]] = entry end
+    COMMAND_ORDER[#COMMAND_ORDER + 1] = entry
+end
+
+-- 只出现在帮助里、实际由模块 HandleCommand 接管的子命令（无 fn，永远不会被分派到）。
+local function RegisterHelp(help)
+    COMMAND_ORDER[#COMMAND_ORDER + 1] = { help = help }
+end
+
 local function PrintHelp()
-    -- 玩家向命令固定在这里；开发版诊断清单由 ns.DevCommands 追加（发布包不含那层代码）。
+    -- 玩家向命令由 COMMAND_ORDER 自动生成；开发版诊断清单由 ns.DevCommands 追加。
     ns:Print("命令：")
-    ns:Print("  |cffffd100/mui|r            打开配置面板")
-    ns:Print("  |cffffd100/mui status|r     显示模块与主题状态")
-    ns:Print("  |cffffd100/mui unlock / lock|r  临时解锁 / 锁定框架位置（默认锁着，防止左键误拖；摆完记得锁回去）")
-    ns:Print("  |cffffd100/mui init status|r  启动前置设置：基线 / 聊天框与动作条底边 / 布局状态")
-    ns:Print("  |cffffd100/mui init run|r     强制重跑一次聊天框对齐（会另存编辑模式布局）")
-    ns:Print("  |cffffd100/mui theme|r      重算当前区域配色并重涂（mapID 查表，不采像素）")
-    ns:Print("  |cffffd100/mui enable|r     启用本体")
-    ns:Print("  |cffffd100/mui disable|r    禁用本体（需 /reload）")
-    ns:Print("  |cffffd100/mui <模块> on|off|r  单独开关模块")
-    ns:Print("  |cffffd100/mui infobar currency|r 货币自定义监控：list 看 ID / add|del <ID> / mode / max / zero / panel（右键货币格也能勾）")
-    ns:Print("  |cffffd100/mui bags sort|r 整理背包（与「剩余空间」标题行的「整理」钮同一入口）")
-    ns:Print("  |cffffd100/mui bags currency on|off|icons on|off|r 「剩余空间」标题行货币显示")
-    ns:Print("  |cffffd100/mui groupframes minimap|r 只把团队框贴回小地图左侧（间隔 14、垂直居中；小队保持原位）")
-    ns:Print("  |cffffd100/mui groupframes defaults|r 恢复默认位置：小队回屏幕原位，团队贴小地图")
-    ns:Print("  |cffffd100/mui whatsnew|r  重看本版要点；/mui tweaks 看控制台优化")
-    ns:Print("  |cffffd100/mui reset|r      恢复默认设置（需 /reload）")
+    for i = 1, #COMMAND_ORDER do
+        local help = COMMAND_ORDER[i].help
+        if type(help) == "table" then
+            for j = 1, #help do ns:Print(help[j]) end
+        elseif help then
+            ns:Print(help)
+        end
+    end
     if ns.DevCommands then ns.DevCommands:PrintHelpTail() end
 end
 
@@ -1234,6 +1242,144 @@ local DEV_SUBCOMMANDS = {
     groupframes = { status=true },
 }
 
+local function HandleModule(command, rest)
+    local wanted = string.lower(command)
+    local moduleName
+    for key in pairs(modules) do
+        if string.lower(key) == wanted then
+            moduleName = key
+            break
+        end
+    end
+
+    if not moduleName then
+        PrintHelp()
+        return
+    end
+
+    local module = modules[moduleName]
+
+    if rest == "on" or rest == "1" then
+        ns:SetModuleEnabled(moduleName, true)
+        ns:Print("模块 " .. moduleName .. " 已开启。")
+    elseif rest == "off" or rest == "0" then
+        ns:SetModuleEnabled(moduleName, false)
+        ns:Print("模块 " .. moduleName .. " 已关闭。")
+    else
+        -- Modules may expose their own sub-commands (e.g. `/mui skins diagnose`): a handler returns true when it consumed the rest of the line, otherwise fall through to the usage line.
+        -- pcall 吞掉的错误必须打出来（否则玩家只看到"用法：on|off"，把"命令里抛错"误读成"命令不认识"）。
+        local handled = false
+        if type(module.HandleCommand) == "function" then
+            local ok, result = pcall(module.HandleCommand, module, rest)
+            handled = ok and result and true or false
+            if not ok and ns.dev then
+                ns:Print(("命令 %s %s 执行出错：%s"):format(moduleName, tostring(rest), tostring(result)))
+            end
+        end
+
+        if not handled then
+            local usage = "用法：/mui " .. moduleName .. " on|off"
+            -- 发布版不要把诊断子命令写进提示里（帮助文本同理，见 PrintHelp）。
+            if ns.dev and type(module.HandleCommand) == "function" then
+                usage = usage .. "  或  /mui " .. moduleName .. " diagnose"
+            end
+            ns:Print(usage)
+        end
+    end
+end
+
+-- 玩家向命令：一条记录一个入口；帮助行直接写在记录里，PrintHelp 按注册顺序生成。
+RegisterCommand({ "", "config", "options" }, "  |cffffd100/mui|r            打开配置面板", function()
+    if ns.Config and ns.Config.Toggle then
+        ns.Config:Toggle()
+    else
+        ns:Print("配置面板尚未加载。")
+    end
+end)
+
+RegisterCommand({ "status" }, "  |cffffd100/mui status|r     显示模块与主题状态", function()
+    PrintStatus()
+end)
+
+local function SetLock(wantLocked)
+    -- 位置锁（§8.124）：默认锁着，防止左键点着常驻的 player 框把它拖走。两条命令与
+    -- 配置面板那枚复选框写的是同一个键（mover.locked）。单组覆盖 mover.locks.* 优先级
+    -- 更高，所以状态读 IsLocked("unitframes") 的**实际结果**，别报一个看着锁了其实能拖的值。
+    if type(ns.Mover) ~= "table" or type(ns.Mover.SetLocked) ~= "function" then
+        ns:Print("位置服务没加载，改不了锁。")
+    else
+        ns.Mover:SetLocked(nil, wantLocked)
+        local locked = ns.Mover:IsLocked("unitframes")
+        if locked then
+            ns:Print(wantLocked and "框架位置已锁定：左键拖动不再挪动单位框架 / 小队团队框。"
+                or "全局锁已关，但单位框架这一组仍被单独锁着。")
+        else
+            ns:Print("框架位置已解锁：左键拖动框架即可摆位，松手吸附并记住；"
+                .. "摆完输入 |cffffd100/mui lock|r 锁回去。战斗中受保护框仍不能拖。")
+        end
+    end
+end
+RegisterCommand({ "unlock" }, "  |cffffd100/mui unlock / lock|r  临时解锁 / 锁定框架位置（默认锁着，防止左键误拖；摆完记得锁回去）",
+    function() SetLock(false) end)
+RegisterCommand({ "lock" }, nil, function() SetLock(true) end)
+
+RegisterCommand({ "init" }, {
+    "  |cffffd100/mui init status|r  启动前置设置：基线 / 聊天框与动作条底边 / 布局状态",
+    "  |cffffd100/mui init run|r     强制重跑一次聊天框对齐（会另存编辑模式布局）",
+}, function(rest)
+    if not (ns.Init and ns.Init.Status) then
+        ns:Print("启动前置层没加载：检查 MonetUI.toc 里 Init.lua 是否在 Core.lua 之前。")
+    elseif string.lower(rest or "") == "run" then
+        ns:DB().init.chatAligned = false
+        local _, why = ns.Init:AlignChatBottom(true)
+        ns:Print("启动设置：" .. tostring(why))
+    else
+        ns.Init:Status()
+    end
+end)
+
+RegisterCommand({ "theme" }, "  |cffffd100/mui theme|r      重算当前区域配色并重涂（mapID 查表，不采像素）", function()
+    RefreshTheme("manual")
+    local er, eg, eb = ns.Color:GetEdge()
+    ns:Print(string.format("主题已刷新：边缘色 #%s (%.2f, %.2f, %.2f)",
+        ns.Math:RGBToHex(er, eg, eb), er, eg, eb))
+end)
+
+RegisterCommand({ "enable" }, "  |cffffd100/mui enable|r     启用本体", function()
+    ns:DB().enabled = true
+    ns:Print("已启用，执行 /reload 后生效。")
+end)
+
+RegisterCommand({ "disable" }, "  |cffffd100/mui disable|r    禁用本体（需 /reload）", function()
+    ns:DB().enabled = false
+    ns:Print("已禁用，执行 /reload 后生效。")
+end)
+
+RegisterHelp("  |cffffd100/mui <模块> on|off|r  单独开关模块")
+RegisterHelp("  |cffffd100/mui infobar currency|r 货币自定义监控：list 看 ID / add|del <ID> / mode / max / zero / panel（右键货币格也能勾）")
+RegisterHelp("  |cffffd100/mui bags sort|r 整理背包（与「剩余空间」标题行的「整理」钮同一入口）")
+RegisterHelp("  |cffffd100/mui bags currency on|off|icons on|off|r 「剩余空间」标题行货币显示")
+RegisterHelp("  |cffffd100/mui groupframes minimap|r 只把团队框贴回小地图左侧（间隔 14、垂直居中；小队保持原位）")
+RegisterHelp("  |cffffd100/mui groupframes defaults|r 恢复默认位置：小队回屏幕原位，团队贴小地图")
+RegisterHelp("  |cffffd100/mui whatsnew|r  重看本版要点；/mui tweaks 看控制台优化")
+
+RegisterCommand({ "reset" }, "  |cffffd100/mui reset|r      恢复默认设置（需 /reload）", function(rest)
+    -- 重置必须**就地清空再补默认值**：以前直接 `_G.MonetUIDB = nil`，之后 ns:DB() 建出来的
+    -- 是一张空表、里面没有 modules，面板一开就 `IsModuleEnabled` 抛 index nil
+    -- （review 2026-10-29 H7）。而且这是不可撤销的破坏性操作，要二次确认。
+    if rest ~= "confirm" then
+        ns:Print("这会清空所有 MonetUI 设置。确定请执行：/mui reset confirm")
+        return
+    end
+    local db = ns:DB()
+    for key in pairs(db) do db[key] = nil end
+    MergeDefaults(db, DEFAULTS)
+    db.schema = SCHEMA
+    ns:Print("设置已重置为默认值，执行 /reload 后生效。")
+end)
+
+RegisterCommand({ "help" }, nil, function() PrintHelp() end)
+
 local function HandleSlash(message)
     local command, rest = string.match(message or "", "^(%S*)%s*(.-)$")
     command = string.lower(command or "")
@@ -1251,122 +1397,15 @@ local function HandleSlash(message)
         end
     end
 
-    if command == "" or command == "config" or command == "options" then
-        if ns.Config and ns.Config.Toggle then
-            ns.Config:Toggle()
-        else
-            ns:Print("配置面板尚未加载。")
-        end
-
-    elseif command == "status" then
-        PrintStatus()
-
-    elseif command == "unlock" or command == "lock" then
-        -- 位置锁（§8.124）：默认锁着，防止左键点着常驻的 player 框把它拖走。两条命令与
-        -- 配置面板那枚复选框写的是同一个键（mover.locked）。单组覆盖 mover.locks.* 优先级
-        -- 更高，所以状态读 IsLocked("unitframes") 的**实际结果**，别报一个看着锁了其实能拖的值。
-        local wantLocked = command == "lock"
-        if type(ns.Mover) ~= "table" or type(ns.Mover.SetLocked) ~= "function" then
-            ns:Print("位置服务没加载，改不了锁。")
-        else
-            ns.Mover:SetLocked(nil, wantLocked)
-            local locked = ns.Mover:IsLocked("unitframes")
-            if locked then
-                ns:Print(wantLocked and "框架位置已锁定：左键拖动不再挪动单位框架 / 小队团队框。"
-                    or "全局锁已关，但单位框架这一组仍被单独锁着。")
-            else
-                ns:Print("框架位置已解锁：左键拖动框架即可摆位，松手吸附并记住；"
-                    .. "摆完输入 |cffffd100/mui lock|r 锁回去。战斗中受保护框仍不能拖。")
-            end
-        end
-
-    elseif command == "init" then
-        if not (ns.Init and ns.Init.Status) then
-            ns:Print("启动前置层没加载：检查 MonetUI.toc 里 Init.lua 是否在 Core.lua 之前。")
-        elseif string.lower(rest or "") == "run" then
-            ns:DB().init.chatAligned = false
-            local _, why = ns.Init:AlignChatBottom(true)
-            ns:Print("启动设置：" .. tostring(why))
-        else
-            ns.Init:Status()
-        end
-
-    elseif command == "theme" then
-        RefreshTheme("manual")
-        local er, eg, eb = ns.Color:GetEdge()
-        ns:Print(string.format("主题已刷新：边缘色 #%s (%.2f, %.2f, %.2f)",
-            ns.Math:RGBToHex(er, eg, eb), er, eg, eb))
-
-    elseif command == "enable" then
-        ns:DB().enabled = true
-        ns:Print("已启用，执行 /reload 后生效。")
-
-    elseif command == "disable" then
-        ns:DB().enabled = false
-        ns:Print("已禁用，执行 /reload 后生效。")
-
-    elseif command == "reset" then
-        -- 重置必须**就地清空再补默认值**：以前直接 `_G.MonetUIDB = nil`，之后 ns:DB() 建出来的
-        -- 是一张空表、里面没有 modules，面板一开就 `IsModuleEnabled` 抛 index nil
-        -- （review 2026-10-29 H7）。而且这是不可撤销的破坏性操作，要二次确认。
-        if rest ~= "confirm" then
-            ns:Print("这会清空所有 MonetUI 设置。确定请执行：/mui reset confirm")
-            return
-        end
-        local db = ns:DB()
-        for key in pairs(db) do db[key] = nil end
-        MergeDefaults(db, DEFAULTS)
-        db.schema = SCHEMA
-        ns:Print("设置已重置为默认值，执行 /reload 后生效。")
-
-    elseif command == "help" then
-        PrintHelp()
-
-    else
-        local wanted = string.lower(command)
-        local moduleName
-        for key in pairs(modules) do
-            if string.lower(key) == wanted then
-                moduleName = key
-                break
-            end
-        end
-
-        if moduleName then
-            local module = modules[moduleName]
-
-            if rest == "on" or rest == "1" then
-                ns:SetModuleEnabled(moduleName, true)
-                ns:Print("模块 " .. moduleName .. " 已开启。")
-            elseif rest == "off" or rest == "0" then
-                ns:SetModuleEnabled(moduleName, false)
-                ns:Print("模块 " .. moduleName .. " 已关闭。")
-            else
-                -- Modules may expose their own sub-commands (e.g. `/mui skins diagnose`): a handler returns true when it consumed the rest of the line, otherwise fall through to the usage line.
-                -- pcall 吞掉的错误必须打出来（否则玩家只看到"用法：on|off"，把"命令里抛错"误读成"命令不认识"）。
-                local handled = false
-                if type(module.HandleCommand) == "function" then
-                    local ok, result = pcall(module.HandleCommand, module, rest)
-                    handled = ok and result and true or false
-                    if not ok and ns.dev then
-                        ns:Print(("命令 %s %s 执行出错：%s"):format(moduleName, tostring(rest), tostring(result)))
-                    end
-                end
-
-                if not handled then
-                    local usage = "用法：/mui " .. moduleName .. " on|off"
-                    -- 发布版不要把诊断子命令写进提示里（帮助文本同理，见 PrintHelp）。
-                    if ns.dev and type(module.HandleCommand) == "function" then
-                        usage = usage .. "  或  /mui " .. moduleName .. " diagnose"
-                    end
-                    ns:Print(usage)
-                end
-            end
-        else
-            PrintHelp()
-        end
+    local entry = COMMANDS[command]
+    if entry then
+        if entry.fn then entry.fn(rest, command) end
+        return
     end
+
+    HandleModule(command, rest)
 end
+
 
 SLASH_MONETUI1 = "/monetui"
 SLASH_MONETUI2 = "/mui"
