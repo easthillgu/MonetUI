@@ -18,8 +18,8 @@ if (!/local AB = ns\.AB/.test(bindings) || !/if not AB then return end/.test(bin
 }
 if (!/AB\.ReassignBindings = ReassignBindings/.test(bindings)
     || !/AB\.ClearBindings = ClearBindings/.test(bindings)) hard.push('Bindings.lua 没有导出两个绑定函数');
-if (!/AB\.BindingFor\s*= BindingFor/.test(ab) || !/AB\.IsAdopted\s*= IsAdopted/.test(ab)) {
-  hard.push('ActionBars.lua 没有把 BindingFor / IsAdopted 挂到 AB');
+if (!/AB\.BindingFor\s*= BindingFor/.test(ab)) {
+  hard.push('ActionBars.lua 没有把 BindingFor 挂到 AB（IsAdopted 已搬到 Layout.lua）');
 }
 const bareBind = ab.split('\n').filter(l => /(ReassignBindings|ClearBindings)\(\)/.test(l) && !/AB\./.test(l)
   && !/^\s*--/.test(l));
@@ -104,6 +104,25 @@ if (!/local BUTTONS_PER_BAR = AB\.BUTTONS_PER_BAR/.test(create)) {
 const bareCreate = ab.split('\n').filter(l => /\b(CreateBar|SetBarShown|CreateLeaveVehicle|ResolveContainer|ReleaseBar|buildFailure|leaveVehicle)\b/.test(l)
   && !/AB\./.test(l) && !/^\s*--/.test(l));
 if (bareCreate.length) hard.push('ActionBars.lua 还有搬走后的建条引用：' + bareCreate[0].trim());
+
+// Layout.lua 必须最先加载：Bindings/Range/Stance/Create/PetBar 在加载期用 local X = AB.X 接走
+const lyAt = xml.indexOf('<Script file="Layout.lua"');
+if (aAt === -1 || lyAt === -1 || aAt > lyAt || lyAt > pAt) {
+  hard.push('Layout.lua 必须紧跟 ActionBars.lua、且在所有其它子文件之前加载');
+}
+const layout = read('Modules/ActionBars/Layout.lua');
+if (!/local AB = ns\.AB/.test(layout) || !/if not AB then return end/.test(layout)) {
+  hard.push('Layout.lua 没有通过 ns.AB 取共享表并做加载序守卫');
+}
+for (const name of ['LayoutBar', 'PositionBar', 'SyncStanceAnchor', 'IsAdopted', 'RefreshBar']) {
+  if (!new RegExp('AB\\.' + name + '\\s*=').test(layout)) hard.push(`Layout.lua 没有导出 AB.${name}`);
+}
+for (const name of ['BarCount', 'UpdateButtonContent']) {
+  if (!new RegExp('AB\\.' + name + '\\s*=').test(ab)) hard.push(`ActionBars.lua 没有把 ${name} 挂到 AB`);
+}
+const bareLayout = ab.split('\n').filter(l => /\b(LayoutBar|PositionBar|SyncStanceAnchor|IsAdopted|RefreshBar)\b/.test(l)
+  && !/AB\./.test(l) && !/^\s*--/.test(l));
+if (bareLayout.length) hard.push('ActionBars.lua 还有搬走后的排版引用：' + bareLayout[0].trim());
 const range = read('Modules/ActionBars/Range.lua');
 if (!/local AB = ns\.AB/.test(range) || !/if not AB then return end/.test(range)) {
   hard.push('Range.lua 没有通过 ns.AB 取共享表并做加载序守卫');
@@ -114,8 +133,8 @@ for (const name of ['QueueRanges', 'QueueRangeFor', 'WatchPages', 'ReleaseRangeC
     hard.push(`Range.lua 没有导出 AB.${name}`);
   }
 }
-if (!/AB\.GetFFD\s*= GetFFD/.test(ab) || !/AB\.RefreshBar\s*= RefreshBar/.test(ab)) {
-  hard.push('ActionBars.lua 没有把 GetFFD / RefreshBar 挂到 AB');
+if (!/AB\.GetFFD\s*= GetFFD/.test(ab)) {
+  hard.push('ActionBars.lua 没有把 GetFFD 挂到 AB（RefreshBar 已搬到 Layout.lua）');
 }
 const bareRange = ab.split('\n').filter(l => /(QueueRanges|QueueRangeFor|WatchPages|ReleaseRangeChecks|rangeCheckEnabled|rangeAll|rangeSlots)\b/.test(l)
   && !/AB\./.test(l) && !/^\s*--/.test(l));
@@ -123,7 +142,7 @@ if (bareRange.length) hard.push('ActionBars.lua 还有搬走后的距离状态�
 if (!/"动作条:翻页看守"/.test(range)) hard.push('翻页看守的调度器标签丢了');
 
 // 旧导出必须在原地（兄弟文件靠它们，harness 也按名字取）
-for (const name of ['ButtonSize', 'Spacing', 'PositionBar', 'SkinAdoptedButton',
+for (const name of ['ButtonSize', 'Spacing', 'SkinAdoptedButton',
   'ReleaseAdoptedButton', 'ProtectedLocked', 'bars', 'adopted', 'PET_DEF', 'SlotOf']) {
   if (!new RegExp('M\\.' + name + '\\s*=').test(ab)) hard.push(`M.${name} 导出丢了`);
 }

@@ -210,6 +210,7 @@ end
 Load("Modules/ActionBars/ActionBars.lua")
 -- P4 拆分后按 ActionBars.xml 的顺序补齐子文件；SkinAdoptedButton 依赖 Refresh.lua 的弱键表。
 for _, file in ipairs({
+    "Modules/ActionBars/Layout.lua",  -- 最先：其它子文件在加载期接走 AB.PositionBar 等
     "Modules/ActionBars/Probes.lua",
     "Modules/ActionBars/Bindings.lua",
     "Modules/ActionBars/Range.lua",

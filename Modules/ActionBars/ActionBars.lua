@@ -723,60 +723,7 @@ local function BuildButton(bar, index)
     return button
 end
 
-local function LayoutBar(bar)
-    if Locked() then return end
-
-    local size    = ButtonSize()
-    local spacing = Spacing()
-    local perRow  = bar.def.perRow or BUTTONS_PER_BAR
-    local count   = #bar.buttons
-    if count == 0 then return end
-
-    local columns = math.min(count, perRow)
-    local rows    = math.ceil(count / perRow)
-
-    for index, button in ipairs(bar.buttons) do
-        local column = (index - 1) % perRow
-        local row    = math.floor((index - 1) / perRow)
-        button:ClearAllPoints()
-        button:SetSize(size, size)
-        button:SetPoint("TOPLEFT", bar.frame, "TOPLEFT",
-            column * (size + spacing), -row * (size + spacing))
-    end
-
-    bar.frame:SetSize(
-        columns * size + math.max(columns - 1, 0) * spacing,
-        rows * size + math.max(rows - 1, 0) * spacing)
-end
-
-local function PositionBar(bar)
-    Anchor(bar.frame, StoredPosition(bar.def, bar.def.key), bar.def)
-end
-
---- 姿态条贴在"当前最上面那条"的顶边。
---- 默认锚在 `Bar3`，但玩家把「显示动作条数量」开到 4 组以上时，`Bar4` 会长在**同一个 y** ——
---- 两条直接叠在一起。实机症状（2026-10-26）：点在姿态格上，命中的却是 bar4 的拖放接住器
---- （level 70，压在姿态条 67 之上），于是"点姿态放出动作条第 1 格"。条数是活的，所以每次排布
---- 都按当前最高的一条重算一次默认锚点；玩家自己拖过的位置存在 `positions` 里，优先级更高，不受影响。
-local function SyncStanceAnchor()
-    local bar = bars.BarStance
-    if not bar or not bar.def then return end
-    bar.def.relativeTo = "Bar" .. math.max(1, math.min(BarCount(), 8))
-end
-
---- 这条是不是"收养暴雪按钮"的条（宠物 / 姿态）：图标、冷却、选中态全由暴雪自己刷，
---- 我们的图标/冷却/绑定/翻页那几套循环必须绕开它们（否则会读到错的槽位，把原生冷却清掉）。
-local function IsAdopted(bar)
-    return bar and bar.def and (bar.def.pet or bar.def.stance) or false
-end
-
-local function RefreshBar(bar)
-    -- 宠物条 / 姿态条是收养来的暴雪按钮：图标/冷却/自动施法提示/选中态由暴雪自己刷新，我们不碰。
-    if IsAdopted(bar) then return end
-    for index, button in ipairs(bar.buttons) do
-        UpdateButtonContent(button, SlotOf(button, bar, index))
-    end
-end
+-- 排版 / 锚点 / 收养判定 / 内容重画已搬到 Layout.lua（AB.LayoutBar 等）。
 
 -- 距离检测 / 翻页看守已搬到 Range.lua（AB.QueueRanges / QueueRangeFor / WatchPages / ReleaseRangeChecks）。
 
@@ -1181,7 +1128,7 @@ function M:UpdateCooldowns()
     for _, bar in pairs(bars) do
         -- 收养来的按钮（宠物 / 姿态）冷却归暴雪：我们的槽位公式算出来是负的，
         -- GetActionCooldown 读不到 → 只剩 Clear()，等于把原生冷却圈擦掉。
-        if not IsAdopted(bar) then
+        if not AB.IsAdopted(bar) then
             for index, button in ipairs(bar.buttons) do
                 AB.PaintCooldown(button, SlotOf(button, bar, index))
             end
@@ -1196,7 +1143,7 @@ function M:UpdateAll()
     -- RefreshLayout（挪框体）里，那里才看 Locked()。
 
     for _, bar in pairs(bars) do
-        RefreshBar(bar)
+        AB.RefreshBar(bar)
     end
 
     AB.RefreshRings()
@@ -1224,7 +1171,7 @@ function M:SetClickOptions()
         -- 收养来的按钮（宠物 / 姿态）身上有暴雪写的 `button.bar = PetActionBar / StanceBar`：
         -- 我们的 SetUseOnKeyDown 会拿它当"我们自己的条"去 Execute 片段（那条根本没有这个片段），
         -- 而且它的按下/抬起由暴雪模板决定，不归我们改。
-        if not IsAdopted(bar) then
+        if not AB.IsAdopted(bar) then
             for _, button in ipairs(bar.buttons) do
                 M.secure.SetUseOnKeyDown(button)
             end
@@ -1234,7 +1181,7 @@ end
 
 function M:UpdateHotkeys()
     for _, bar in pairs(bars) do
-        if not IsAdopted(bar) then
+        if not AB.IsAdopted(bar) then
             for _, button in ipairs(bar.buttons) do
                 AB.SetHotkey(button)
             end
@@ -1263,7 +1210,7 @@ function M:RefreshLayout()
         return
     end
     -- 条数可能刚改过：姿态条的默认锚点跟着"最高那条"走，再统一排布。
-    SyncStanceAnchor()
+    AB.SyncStanceAnchor()
     for _, bar in pairs(bars) do
         -- 姿态条收养的按钮是**从右端往左**排的（见 AdoptStanceButtons）：LayoutBar 那套左上是
         -- 给自绘按钮的，用在这条上会把可见的 1..N 格顶到整条最左边、离 3 号条一大段空隙。
@@ -1282,11 +1229,11 @@ function M:RefreshLayout()
                 M.secure.InstallPageChild(button, index)
                 InstallDrag(bar, button, index)
             end
-            LayoutBar(bar)
+            AB.LayoutBar(bar)
             M.secure.PushPageToChildren(bar)
             M.secure.PushSecureInit(bar, "action")
         end
-        PositionBar(bar)
+        AB.PositionBar(bar)
     end
     self:UpdateAll()
 end
@@ -1354,7 +1301,7 @@ function M:Apply()
 
     local count = BarCount()
     -- 姿态条默认锚点先跟着当前条数算好，再走下面的逐条分支（见 SyncStanceAnchor）。
-    SyncStanceAnchor()
+    AB.SyncStanceAnchor()
     for _, def in ipairs(BAR_DEFS) do
         local bar = bars[def.key]
         if bar then
@@ -1377,7 +1324,7 @@ function M:Apply()
                     -- 条数刚变过也可能走到这里（面板改「显示动作条数量」只调 Apply）：
                     -- 锚点由 SyncStanceAnchor 重算，必须再摆一次，否则姿态条还停在旧位置、
                     -- 和长出来的 Bar4 叠在一起。
-                    PositionBar(bar)
+                    AB.PositionBar(bar)
                     AB.SetBarShown(bar, true)
                     -- 和宠物条同一套"平时 0.3 / 悬停 1"（玩家 2026-10-26 要求，见 SetupHoverOnly）。
                     AB.SetupHoverOnly(bar, def.hover and Config().stanceHover ~= false)
@@ -1489,7 +1436,6 @@ end
 -- ---------------------------------------------------------------------------
 M.ButtonSize         = ButtonSize
 M.Spacing            = Spacing
-M.PositionBar        = PositionBar
 M.SkinAdoptedButton  = SkinAdoptedButton
 M.ReleaseAdoptedButton = ReleaseAdoptedButton
 M.ProtectedLocked    = Locked
@@ -1498,10 +1444,9 @@ M.adopted            = adopted
 M.PET_DEF            = PET_DEF
 -- P4.2：Bindings.lua 需要的两个只读 helper，仍在这里唯一定义。
 AB.BindingFor        = BindingFor
-AB.IsAdopted         = IsAdopted
+-- P4.5c：Layout.lua 接走 IsAdopted / RefreshBar，这里不再导出。
 -- P4.3：Range.lua 需要的两个共享件，定义仍在原位。
 AB.GetFFD            = GetFFD
-AB.RefreshBar        = RefreshBar
 -- P4.4a：Hotkey.lua 用的面板开关读取器。
 AB.Toggle            = Toggle
 -- P4.5b：Create.lua 用的构建件，定义仍在原位；ResolveContainer 由 Create.lua 自己挂回 AB。
@@ -1515,6 +1460,8 @@ AB.CROP              = CROP
 AB.Anchor            = Anchor
 AB.StoredPosition    = StoredPosition
 AB.BUTTONS_PER_BAR   = BUTTONS_PER_BAR
+AB.BarCount          = BarCount
+AB.UpdateButtonContent = UpdateButtonContent
 
 -- probe 系列已搬到 Probes.lua，命令入口见下方 M:HandleCommand。
 
