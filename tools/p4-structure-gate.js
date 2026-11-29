@@ -12,6 +12,18 @@ const secure = read('Modules/ActionBars/Secure.lua');
 const hard = [];
 
 if (!/ns\.AB = M/.test(ab) || !/local AB = M/.test(ab)) hard.push('ActionBars.lua 没有建立 ns.AB = M 共享表');
+const bindings = read('Modules/ActionBars/Bindings.lua');
+if (!/local AB = ns\.AB/.test(bindings) || !/if not AB then return end/.test(bindings)) {
+  hard.push('Bindings.lua 没有通过 ns.AB 取共享表并做加载序守卫');
+}
+if (!/AB\.ReassignBindings = ReassignBindings/.test(bindings)
+    || !/AB\.ClearBindings = ClearBindings/.test(bindings)) hard.push('Bindings.lua 没有导出两个绑定函数');
+if (!/AB\.BindingFor\s*= BindingFor/.test(ab) || !/AB\.IsAdopted\s*= IsAdopted/.test(ab)) {
+  hard.push('ActionBars.lua 没有把 BindingFor / IsAdopted 挂到 AB');
+}
+const bareBind = ab.split('\n').filter(l => /(ReassignBindings|ClearBindings)\(\)/.test(l) && !/AB\./.test(l)
+  && !/^\s*--/.test(l));
+if (bareBind.length) hard.push('ActionBars.lua 还有裸的绑定函数调用：' + bareBind[0].trim());
 if (!/local ADDON_NAME, ns = \.\.\./.test(probes)) hard.push('Probes.lua 缺少自己的 addon namespace 声明');
 if (!/local AB = ns\.AB/.test(probes) || !/if not AB then return end/.test(probes)) {
   hard.push('Probes.lua 没有通过 ns.AB 取共享表并做加载序守卫');
@@ -19,7 +31,10 @@ if (!/local AB = ns\.AB/.test(probes) || !/if not AB then return end/.test(probe
 if (!/AB\.Probes = \{/.test(probes)) hard.push('Probes.lua 没有导出 AB.Probes');
 const aAt = xml.indexOf('<Script file="ActionBars.lua"');
 const pAt = xml.indexOf('<Script file="Probes.lua"');
-if (aAt === -1 || pAt === -1 || aAt > pAt) hard.push('ActionBars.xml 必须在 ActionBars.lua 之后加载 Probes.lua');
+const bAt = xml.indexOf('<Script file="Bindings.lua"');
+if (aAt === -1 || pAt === -1 || bAt === -1 || aAt > pAt || pAt > bAt) {
+  hard.push('ActionBars.xml 加载顺序必须是 ActionBars.lua → Probes.lua → Bindings.lua');
+}
 
 // 旧导出必须在原地（兄弟文件靠它们，harness 也按名字取）
 for (const name of ['ButtonSize', 'Spacing', 'PositionBar', 'SkinAdoptedButton',

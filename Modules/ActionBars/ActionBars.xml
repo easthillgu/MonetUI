@@ -10,6 +10,8 @@
     <Script file="ActionBars.lua"/>
     <!-- P4.1：实机取证探针，靠 ActionBars.lua 建好的 ns.AB 工作。 -->
     <Script file="Probes.lua"/>
+    <!-- P4.2：按键改道，靠 ActionBars.lua 导出的 AB.ProtectedLocked / BindingFor / IsAdopted。 -->
+    <Script file="Bindings.lua"/>
     <Script file="Secure.lua"/>
     <Script file="Blizzard.lua"/>
     <Script file="PetBar.lua"/>
