@@ -8,6 +8,8 @@
            PetBar.lua   —— 收养 PetActionButton1..10 + 自动施法像素环；
            DragDrop.lua —— 每条一只透明接住器（PlaceAction）。 -->
     <Script file="ActionBars.lua"/>
+    <!-- P4.1：实机取证探针，靠 ActionBars.lua 建好的 ns.AB 工作。 -->
+    <Script file="Probes.lua"/>
     <Script file="Secure.lua"/>
     <Script file="Blizzard.lua"/>
     <Script file="PetBar.lua"/>

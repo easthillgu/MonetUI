@@ -127,11 +127,12 @@ check("dev 实现确实搬进了 dev 层",
     and has(devcli, "local function PrintColorLadder")
     and has(devcli, "local function PrintRestrictions"))
 check("玩家向命令分支仍完整（status/theme/reset/unlock/help）",
-    has(core, 'elseif command == "status" then')
-    and has(core, 'elseif command == "theme" then')
-    and has(core, 'elseif command == "reset" then')
-    and has(core, 'elseif command == "help" then')
-    and has(core, 'elseif command == "unlock" or command == "lock" then'))
+    has(core, 'RegisterCommand({ "status" }')
+    and has(core, 'RegisterCommand({ "theme" }')
+    and has(core, 'RegisterCommand({ "reset" }')
+    and has(core, 'RegisterCommand({ "help" }')
+    and has(core, 'RegisterCommand({ "unlock" }')
+    and has(core, 'RegisterCommand({ "lock" }'))
 
 -- ---------------------------------------------------------------------------
 -- 3. 启动自检提示改 DevPrint（玩家主动命令输出仍走 Print）

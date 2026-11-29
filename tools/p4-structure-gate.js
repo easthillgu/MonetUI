@@ -1,0 +1,39 @@
+// P4 阶段闸门：拆分只动 Lua 文件位置，共享表 / 导出 / 安全片段必须原样。
+// Run: node tools/p4-structure-gate.js
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r?\n/g, '\n');
+
+const ab = read('Modules/ActionBars/ActionBars.lua');
+const probes = read('Modules/ActionBars/Probes.lua');
+const xml = read('Modules/ActionBars/ActionBars.xml');
+const secure = read('Modules/ActionBars/Secure.lua');
+const hard = [];
+
+if (!/ns\.AB = M/.test(ab) || !/local AB = M/.test(ab)) hard.push('ActionBars.lua 没有建立 ns.AB = M 共享表');
+if (!/local ADDON_NAME, ns = \.\.\./.test(probes)) hard.push('Probes.lua 缺少自己的 addon namespace 声明');
+if (!/local AB = ns\.AB/.test(probes) || !/if not AB then return end/.test(probes)) {
+  hard.push('Probes.lua 没有通过 ns.AB 取共享表并做加载序守卫');
+}
+if (!/AB\.Probes = \{/.test(probes)) hard.push('Probes.lua 没有导出 AB.Probes');
+const aAt = xml.indexOf('<Script file="ActionBars.lua"');
+const pAt = xml.indexOf('<Script file="Probes.lua"');
+if (aAt === -1 || pAt === -1 || aAt > pAt) hard.push('ActionBars.xml 必须在 ActionBars.lua 之后加载 Probes.lua');
+
+// 旧导出必须在原地（兄弟文件靠它们，harness 也按名字取）
+for (const name of ['ButtonSize', 'Spacing', 'PositionBar', 'SkinAdoptedButton',
+  'ReleaseAdoptedButton', 'ProtectedLocked', 'ResolveContainer', 'bars', 'adopted', 'PET_DEF', 'SlotOf']) {
+  if (!new RegExp('M\\.' + name + '\\s*=').test(ab)) hard.push(`M.${name} 导出丢了`);
+}
+// 命令入口只走 AB.Probes，不能留下裸的 Probe* 调用
+if (/\bProbe(Pet|Art|Range|Overlay)\(\)/.test(ab)) hard.push('HandleCommand 里还有搬走后的裸 Probe 调用');
+// 安全片段字符串原样（Secure.lua 不参与搬动）
+for (const s of ['ON_STATE_PAGE', 'EXIT_SNIPPET', 'PageChildSnippet', 'KIND_SNIPPET', 'KEYDOWN_SNIPPET']) {
+  if (!secure.includes(s)) hard.push(`Secure.lua 少了片段 ${s}`);
+}
+
+console.log(`p4-structure: ns.AB=ok · Probes 导出=${/AB\.Probes = \{/.test(probes)} · M 导出 11 · 片段 5`);
+for (const h of hard) console.log('  HARD ' + h);
+if (hard.length) { console.log(`\nresult: ${hard.length} 处硬问题（退出码 1）`); process.exit(1); }
+console.log('\nresult: no hard finding.');

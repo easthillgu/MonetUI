@@ -92,7 +92,7 @@ check("对齐标记只在保存成功时落地",
 check("Core 通过 Init:Run 放行模块",
     core:find("ns%.Init:Run%(Boot%)") ~= nil)
 check("提供 /mui init status|run",
-    core:find("command%s*==%s*\"init\"") ~= nil
+    core:find('RegisterCommand%(%{%s*"init"', 1, false) ~= nil
     and core:find("/mui init status", 1, true) ~= nil)
 check("自动对齐有次数上限与兜底",
     init:find("self%.attempts%s*>%s*2") ~= nil
@@ -132,7 +132,7 @@ check("Core 尊重模块返回 false 的延迟初始化语义",
     core:find("local ok, result = pcall(module.Initialize, module)", 1, true) ~= nil
     and core:find("if result == false then return false end", 1, true) ~= nil)
 check("PLAYER_LOGIN 在异步模块启动前建立限制账本",
-    core:find('EventBus:Register%("PLAYER_LOGIN", function%(%)%s*LoadDatabase%(%)%s*SeedRestrictions%(%)', 1, false) ~= nil)
+    core:find('EventBus:Register%("PLAYER_LOGIN", function%(%)%s*ns%.loginDispatched%s*=%s*true%s*LoadDatabase%(%)%s*SeedRestrictions%(%)', 1, false) ~= nil)
 check("动作条构建与排版复用 Core 受保护写入门",
     actionbars:find("ns:CanRunProtectedWork()", 1, true) ~= nil
     and actionbars:find("function M:Initialize%(%)%s*if Locked%(%) then", 1, false) ~= nil
