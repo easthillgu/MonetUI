@@ -161,6 +161,8 @@ local function ZoneNameOf(mapID, engineName)
     return "未知区域"
 end
 
+local checkBoxRefreshers = {}   -- 必须声明在 MakeCheckbox 之前（Lua 5.1 前向名字会变全局 nil）
+
 local function MakeCheckbox(parent, label, yOffset, getter, setter)
     local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
     cb:SetPoint("TOPLEFT", parent, "TOPLEFT", T.padX, yOffset)
@@ -209,7 +211,6 @@ end
 -- 使用自绘列表，避免依赖不同客户端版本的暴雪下拉菜单框架。
 
 local dropdowns = {}   -- list of refreshers, run when the panel is shown
-local checkBoxRefreshers = {}   -- 与 dropdowns 并列：每次打开面板统一重读勾选状态
 local openList         -- the list currently on screen, if any
 local catcher          -- the click-anywhere-else closer
 

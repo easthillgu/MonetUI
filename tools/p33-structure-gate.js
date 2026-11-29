@@ -59,6 +59,11 @@ const cfgSrc = read('Config/SimpleConfig.lua');
 if (!/checkBoxRefreshers\[#checkBoxRefreshers \+ 1\] = function\(\)/.test(cfgSrc)) {
   hard.push('MakeCheckbox 没有登记 refresher');
 }
+const declAt = cfgSrc.indexOf('local checkBoxRefreshers = {}');
+const makeAt = cfgSrc.indexOf('local function MakeCheckbox');
+if (declAt === -1 || declAt > makeAt) {
+  hard.push('checkBoxRefreshers 的 local 声明必须在 MakeCheckbox 之前，否则运行时是全局 nil');
+}
 if (!/local function RefreshCheckboxes\(\)/.test(cfgSrc)) hard.push('RefreshCheckboxes 不存在');
 const toggleShow = cfgSrc.slice(cfgSrc.indexOf('function SimpleConfig:Toggle()'));
 const refreshCalls = (toggleShow.match(/RefreshCheckboxes\(\)/g) || []).length;
