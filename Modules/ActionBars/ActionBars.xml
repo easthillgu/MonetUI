@@ -14,6 +14,10 @@
     <Script file="Bindings.lua"/>
     <!-- P4.3：距离检测 + 翻页看守，靠 AB.GetFFD / RefreshBar / IsAdopted。 -->
     <Script file="Range.lua"/>
+    <!-- P4.4a：键名缩写 / 热键文字，靠 AB.Toggle / AB.BindingFor。 -->
+    <Script file="Hotkey.lua"/>
+    <!-- P4.4b：美术重涂 / 冷却绘制，靠 AB 共享表与 ns.Color。 -->
+    <Script file="Refresh.lua"/>
     <Script file="Secure.lua"/>
     <Script file="Blizzard.lua"/>
     <Script file="PetBar.lua"/>

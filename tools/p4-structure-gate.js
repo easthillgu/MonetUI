@@ -33,9 +33,35 @@ const aAt = xml.indexOf('<Script file="ActionBars.lua"');
 const pAt = xml.indexOf('<Script file="Probes.lua"');
 const bAt = xml.indexOf('<Script file="Bindings.lua"');
 const rAt = xml.indexOf('<Script file="Range.lua"');
-if (aAt === -1 || pAt === -1 || bAt === -1 || rAt === -1 || aAt > pAt || pAt > bAt || bAt > rAt) {
-  hard.push('ActionBars.xml 加载顺序必须是 ActionBars → Probes → Bindings → Range');
+const hAt = xml.indexOf('<Script file="Hotkey.lua"');
+if (aAt === -1 || pAt === -1 || bAt === -1 || rAt === -1 || hAt === -1
+    || aAt > pAt || pAt > bAt || bAt > rAt || rAt > hAt) {
+  hard.push('ActionBars.xml 加载顺序必须是 ActionBars → Probes → Bindings → Range → Hotkey');
 }
+const hotkey = read('Modules/ActionBars/Hotkey.lua');
+if (!/local AB = ns\.AB/.test(hotkey) || !/if not AB then return end/.test(hotkey)) {
+  hard.push('Hotkey.lua 没有通过 ns.AB 取共享表并做加载序守卫');
+}
+if (!/AB\.SetHotkey = SetHotkey/.test(hotkey)) hard.push('Hotkey.lua 没有导出 AB.SetHotkey');
+if (!/AB\.Toggle\s*= Toggle/.test(ab) || !/AB\.BindingFor\s*= BindingFor/.test(ab)) {
+  hard.push('ActionBars.lua 没有把 Toggle / BindingFor 挂到 AB');
+}
+const bareHotkey = ab.split('\n').filter(l => /\b(SetHotkey|ShortenKey|ShortenKeyPart|KEY_MODIFIER|KEY_TOKEN)\b/.test(l)
+  && !/AB\./.test(l) && !/^\s*--/.test(l));
+if (bareHotkey.length) hard.push('ActionBars.lua 还有搬走后的热键引用：' + bareHotkey[0].trim());
+
+const rfAt = xml.indexOf('<Script file="Refresh.lua"');
+if (hAt === -1 || rfAt === -1 || hAt > rfAt) hard.push('Refresh.lua 必须在 Hotkey.lua 之后加载');
+const refresh = read('Modules/ActionBars/Refresh.lua');
+if (!/local AB = ns\.AB/.test(refresh) || !/if not AB then return end/.test(refresh)) {
+  hard.push('Refresh.lua 没有通过 ns.AB 取共享表并做加载序守卫');
+}
+for (const name of ['RINGS', 'ADOPTED_WELLS', 'RefreshRing', 'RefreshRings', 'PaintCooldown']) {
+  if (!new RegExp('AB\\.' + name + '\\s*=').test(refresh)) hard.push(`Refresh.lua 没有导出 AB.${name}`);
+}
+const bareRefresh = ab.split('\n').filter(l => /\b(RINGS|ADOPTED_WELLS|RefreshRing|RefreshRings|PaintCooldown)\b/.test(l)
+  && !/AB\./.test(l) && !/^\s*--/.test(l));
+if (bareRefresh.length) hard.push('ActionBars.lua 还有搬走后的重涂引用：' + bareRefresh[0].trim());
 const range = read('Modules/ActionBars/Range.lua');
 if (!/local AB = ns\.AB/.test(range) || !/if not AB then return end/.test(range)) {
   hard.push('Range.lua 没有通过 ns.AB 取共享表并做加载序守卫');

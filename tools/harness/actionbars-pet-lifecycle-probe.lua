@@ -208,6 +208,14 @@ local function Load(path)
 end
 
 Load("Modules/ActionBars/ActionBars.lua")
+-- P4 拆分后按 ActionBars.xml 的顺序补齐子文件；SkinAdoptedButton 依赖 Refresh.lua 的弱键表。
+for _, file in ipairs({
+    "Modules/ActionBars/Probes.lua",
+    "Modules/ActionBars/Bindings.lua",
+    "Modules/ActionBars/Range.lua",
+    "Modules/ActionBars/Hotkey.lua",
+    "Modules/ActionBars/Refresh.lua",
+}) do Load(file) end
 local M = assert(modules.ActionBars, "ActionBars did not register")
 M.own = true
 M.PositionBar = function() end -- 几何事务探针只验按钮；条位置不在此用例范围。

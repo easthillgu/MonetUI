@@ -323,40 +323,7 @@ end
 -- 按钮
 -- ---------------------------------------------------------------------------
 
--- 库里把暴雪 ActionButtonTemplate 的一堆部件都留着（冷却、堆叠、宏名、射程、闪光、自动施法圈……）。
--- 这里收敛成 MonetUI 的样子：图标内缩 1 像素，露出来的那圈就是描边；多余的美术全部不要。
-
-local RINGS = setmetatable({}, { __mode = "k" })
-
---- 描边颜色：装着装备的槽位用高亮色，其余用当前边框色。
--- ring 铺满按钮、只在图标外露 1 像素即描边；well 只铺图标范围，空槽时就是"空格子"的底色（有图标时被完全盖住）。
-local function RefreshRing(button)
-    local parts = RINGS[button]
-    if not parts then return end
-
-    local r, g, b = Color:GetBorder()
-    parts.ring:SetColorTexture(r, g, b, 0.9)
-
-    -- 空槽底色与背包空格同款：主题 panel 档 · 0.8（Modules/Bags 壳框的 bgAlpha）。
-    local pr, pg, pb = Color:GetSurface("panel")
-    parts.well:SetColorTexture(pr, pg, pb, 0.8)
-end
-
-local ADOPTED_WELLS = setmetatable({}, { __mode = "k" })
-
-local function RefreshAdoptedWells()
-    local pr, pg, pb = Color:GetSurface("panel")
-    for well in pairs(ADOPTED_WELLS) do
-        well:SetColorTexture(pr, pg, pb, 0.8)
-    end
-end
-
-local function RefreshRings()
-    for button in pairs(RINGS) do
-        RefreshRing(button)
-    end
-    RefreshAdoptedWells()
-end
+-- 美术重涂 / 冷却绘制已搬到 Refresh.lua（AB.RefreshRings / AB.PaintCooldown）。
 
 --- 当前这一格对应哪个槽位。
 -- 条自己的 "actionpage" 属性是客户端写的（状态驱动 → _onstate-page 片段），
@@ -390,104 +357,13 @@ end
 
 --- useOnKeyDown 跟着玩家的 cvar 走（按下 / 抬起施法）——本体在 Secure.lua：M.secure.SetUseOnKeyDown。
 
---- 冷却：**自己画，但绝不读机密数字**。
---- 用 C_ActionBar.GetActionCooldown 只取 isActive（NeverSecret），计时交给
---- GetActionCooldownDuration 返回的 duration 对象，再 SetCooldownFromDurationObject。
---- 这样在副本/战斗中（冷却被标成机密）也不会触发
---- "Secret values are only allowed during untainted execution"。
---- 用 C_ActionBar.RegisterActionUIButton 是错的：客户端回写我们的冷却框，参数是机密值，必报错
---- （Ellesmere 的注释里也写了它对自建按钮 "paints NOTHING"）。
-local function PaintCooldown(button, slot)
-    local cooldown = button and button.cooldown
-    if not cooldown or type(slot) ~= "number" then return end
-    local ok, info = pcall(C_ActionBar.GetActionCooldown, slot)
-    local durationObject
-    if ok and info and info.isActive and C_ActionBar.GetActionCooldownDuration then -- TAINT-OK: GetActionCooldown().isActive 是 NeverSecret,链里其余是全局表
-        local ok2, dur = pcall(C_ActionBar.GetActionCooldownDuration, slot)
-        if ok2 then durationObject = dur end
-    end
-
-
-    if durationObject and cooldown.SetCooldownFromDurationObject then
-        pcall(cooldown.SetCooldownFromDurationObject, cooldown, durationObject)
-    else
-        pcall(cooldown.Clear, cooldown)
-    end
-
-    -- 把明文 start/duration 告诉冷却文字渲染器（以前靠 SetCooldown 的全局钩子拿，
-    -- 那个钩子会污染暴雪调用链，已经拆掉；这里是我们自己的调用点，拿到就给）。
-    if ok and info and info.isActive then
-        local cooldowns = ns:GetModule("Cooldown")
-        if cooldowns and cooldowns.NoteStart then
-            pcall(cooldowns.NoteStart, cooldowns, cooldown, info.startTime, info.duration)
-        end
-    end
-end
+-- 冷却段同样在 Refresh.lua；槽位计算与 M.SlotOf 仍在本文件。
 
 -- 拖放接住器已拆到 Modules/ActionBars/DragDrop.lua（P5'）：M.dragdrop.EnsureDropCatcher。
 -- 子文件要用本文件的局部函数 SlotOf（格子 → 槽位），这里显式挂到 M 上。
 M.SlotOf = SlotOf
 
---- 快捷键太长会顶出按钮（SHIFT-1、MOUSEWHEELUP…），缩成 s1 / MU 这类写法。
---- 修饰键和按键**分两段处理**。以前是一条 gsub 链，跨段命中过：`BUTTON` → M 作用在
---- LEFTBUTTON 上把 M 拼到尾巴（按钮角实测显示 `LEFTM`），而往链尾追加 UP / DOWN / LEFT
---- 又会把 PAGEDOWN 缩成 PAGED、LEFTBRACKET 缩成 LBRACKET。所以先按 `-` 切段，
---- 修饰段查前缀表、按键段查 token 表，认不出的一段原样留着。
-local KEY_MODIFIER = {
-    SHIFT = "s", CTRL = "c", CONTROL = "c", ALT = "a", META = "m", COMMAND = "m",
-}
-local KEY_TOKEN = {
-    MOUSEWHEELUP = "MU", MOUSEWHEELDOWN = "MD",
-    LEFTBUTTON = "LMB", RIGHTBUTTON = "RMB", MIDDLEBUTTON = "MMB",
-    LEFTBRACKET = "[", RIGHTBRACKET = "]", APOSTROPHE = "'", BACKSLASH = "\\",
-    SEMICOLON = ";", COMMA = ",", PERIOD = ".", SLASH = "/", MINUS = "-", EQUALS = "=",
-    PLUS = "+", MULTIPLY = "*", DIVIDE = "/",
-    PAGEUP = "PgU", PAGEDOWN = "PgD", INSERT = "Ins", DELETE = "Del",
-    BACKSPACE = "Bk", ESCAPE = "Esc", ENTER = "En", TAB = "Tab",
-    UP = "U", DOWN = "D", LEFT = "L", RIGHT = "R",
-    SPACE = "Sp", CAPSLOCK = "CL",
-}
-
---- 一个绑定段（切掉 `-` 之后的最短单位）→ 短写法。
-local function ShortenKeyPart(seg)
-    local token = KEY_TOKEN[seg]
-    if token then return token end
-    -- "词 + 后缀" 的两类：侧键 BUTTON4、小键盘 NUMPAD7。旧写法无条件 gsub 前缀，
-    -- 于是 LEFTBUTTON 被拼成 LEFTM；这里只认**以它开头**的段，后缀继续查同一张表
-    -- （NUMPADENTER → N + En，NUMPADSLASH → N + /）。
-    local rest = seg:match("^BUTTON(.+)$")
-    if rest then return "M" .. ShortenKeyPart(rest) end
-    rest = seg:match("^NUMPAD(.+)$")
-    if rest then return "N" .. ShortenKeyPart(rest) end
-    return seg
-end
-
-local function ShortenKey(text)
-    if type(text) ~= "string" or text == "" then return text end
-    if RANGE_INDICATOR and text == RANGE_INDICATOR then return text end
-
-    local out = {}
-    for seg in text:gmatch("[^%-]+") do
-        out[#out + 1] = KEY_MODIFIER[seg] or ShortenKeyPart(seg)
-    end
-    if #out == 0 then return text end
-    -- 段与段之间**不加**分隔符：旧写法把 `SHIFT%-` 连字符一起吃掉，出来的就是 s1 / csA，
-    -- 而 `s-1` 这种写法在 12px 字号下更容易顶出按钮，还会让 SHIFT-MINUS 读成 "s--"。
-    return table.concat(out, "")
-end
-
---- 把热键写在按钮角上（没有绑定、或面板里关了就藏起来）。
-local function SetHotkey(button)
-    if not button or not button.hotkey then return end
-    local key = Toggle("showHotkey") and BindingFor(button.bindName) or nil
-    if key then
-        pcall(button.hotkey.SetText, button.hotkey, ShortenKey(key))
-        pcall(button.hotkey.Show, button.hotkey)
-    else
-        pcall(button.hotkey.SetText, button.hotkey, "")
-        pcall(button.hotkey.Hide, button.hotkey)
-    end
-end
+-- 键名缩写 / 热键文字已搬到 Hotkey.lua（AB.SetHotkey）。
 
 -- 图标件：底色描边（ring/well）、图标本体、织纹。
 local function BuildButtonIcon(button)
@@ -499,7 +375,7 @@ local function BuildButtonIcon(button)
     well:SetPoint("TOPLEFT", button, "TOPLEFT", BORDER, -BORDER)
     well:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -BORDER, BORDER)
 
-    RINGS[button] = { ring = ring, well = well }
+    AB.RINGS[button] = { ring = ring, well = well }
 
     local icon = button:CreateTexture(nil, "ARTWORK")
     icon:SetPoint("TOPLEFT", button, "TOPLEFT", BORDER, -BORDER)
@@ -614,7 +490,7 @@ local function SkinButton(button)
     BuildButtonCooldown(button)
     BuildButtonFeedback(button)
 
-    RefreshRing(button)
+    AB.RefreshRing(button)
     GetFFD(button).skinned = true
 end
 
@@ -664,7 +540,7 @@ local function UpdateButtonContent(button, slot)
     end
 
     -- 冷却自己画（不读机密数字，见 PaintCooldown）
-    PaintCooldown(button, slot)
+    AB.PaintCooldown(button, slot)
 
     -- 这一格现在画的是哪个槽：距离检测靠它（**不读**安全属性 action，那个可能机密）。
     -- 槽位换了就是内容换了，先清掉旧的"超距变暗"（回白）：不清的话翻页 / 拖放之后这一格
@@ -841,7 +717,7 @@ local function BuildButton(bar, index)
     SkinButton(button)
 
     -- 热键文字（跟着玩家的按键设置走）
-    SetHotkey(button)
+    AB.SetHotkey(button)
 
     EnsureButtonTooltip(button, bar, index)
 
@@ -1150,7 +1026,7 @@ local function SkinAdoptedButton(btn)
     well:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -BORDER, BORDER)
     local pr, pg, pb = Color:GetSurface("panel")
     well:SetColorTexture(pr, pg, pb, 0.8)
-    ADOPTED_WELLS[well] = true
+    AB.ADOPTED_WELLS[well] = true
     GetFFD(btn).adoptedWell = well
 
     -- 边框：收养来的按钮**图标是铺满整格的**（我们不能像自绘那样把图标内缩 1px），
@@ -1663,7 +1539,7 @@ function M:UpdateCooldowns()
         -- GetActionCooldown 读不到 → 只剩 Clear()，等于把原生冷却圈擦掉。
         if not IsAdopted(bar) then
             for index, button in ipairs(bar.buttons) do
-                PaintCooldown(button, SlotOf(button, bar, index))
+                AB.PaintCooldown(button, SlotOf(button, bar, index))
             end
         end
     end
@@ -1679,7 +1555,7 @@ function M:UpdateAll()
         RefreshBar(bar)
     end
 
-    RefreshRings()
+    AB.RefreshRings()
 
     -- 内容刷完（slot 标记是新的了）再排一次距离重算：0.1 秒合并，最多 10 次/秒。
     -- 放在这里而不是各事件里，是为了让"槽位换了"的每一条路径都覆盖到（翻页 / 拖放 /
@@ -1716,7 +1592,7 @@ function M:UpdateHotkeys()
     for _, bar in pairs(bars) do
         if not IsAdopted(bar) then
             for _, button in ipairs(bar.buttons) do
-                SetHotkey(button)
+                AB.SetHotkey(button)
             end
         else
             -- 收养按钮的字体/颜色是我们在 SkinAdoptedButton 里直接写的（不在 themed 表里），
@@ -1983,6 +1859,8 @@ AB.IsAdopted         = IsAdopted
 -- P4.3：Range.lua 需要的两个共享件，定义仍在原位。
 AB.GetFFD            = GetFFD
 AB.RefreshBar        = RefreshBar
+-- P4.4a：Hotkey.lua 用的面板开关读取器。
+AB.Toggle            = Toggle
 
 -- probe 系列已搬到 Probes.lua，命令入口见下方 M:HandleCommand。
 
