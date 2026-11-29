@@ -91,7 +91,7 @@ for (const name of ['CreateBar', 'SetBarShown', 'CreateLeaveVehicle', 'ResolveCo
 if (!/AB\.buildFailure/.test(create) || !/AB\.leaveVehicle/.test(create)) {
   hard.push('Create.lua 没有通过 AB 桥接 buildFailure / leaveVehicle 模块状态');
 }
-const needed = ['NewFrame', 'CONTAINER_TEMPLATES', 'BuildButton', 'LayoutBar', 'PositionBar',
+const needed = ['NewFrame', 'CONTAINER_TEMPLATES', 'LayoutBar', 'PositionBar',
   'BORDER', 'CROP', 'Anchor', 'StoredPosition'];
 for (const name of needed.concat('BUTTONS_PER_BAR')) {
   if (!new RegExp('AB\\.' + name + '\\s*=').test(ab)) hard.push(`ActionBars.lua 没有把 ${name} 挂到 AB`);
@@ -117,12 +117,36 @@ if (!/local AB = ns\.AB/.test(layout) || !/if not AB then return end/.test(layou
 for (const name of ['LayoutBar', 'PositionBar', 'SyncStanceAnchor', 'IsAdopted', 'RefreshBar']) {
   if (!new RegExp('AB\\.' + name + '\\s*=').test(layout)) hard.push(`Layout.lua 没有导出 AB.${name}`);
 }
-for (const name of ['BarCount', 'UpdateButtonContent']) {
+for (const name of ['BarCount']) {
   if (!new RegExp('AB\\.' + name + '\\s*=').test(ab)) hard.push(`ActionBars.lua 没有把 ${name} 挂到 AB`);
 }
 const bareLayout = ab.split('\n').filter(l => /\b(LayoutBar|PositionBar|SyncStanceAnchor|IsAdopted|RefreshBar)\b/.test(l)
   && !/AB\./.test(l) && !/^\s*--/.test(l));
 if (bareLayout.length) hard.push('ActionBars.lua 还有搬走后的排版引用：' + bareLayout[0].trim());
+
+// P4.5c 第二步：Button.lua。跨文件函数必须走运行期转发，避免依赖加载顺序。
+const btAt = xml.indexOf('<Script file="Button.lua"');
+if (btAt === -1) hard.push('ActionBars.xml 没有加载 Button.lua');
+const button = read('Modules/ActionBars/Button.lua');
+if (!/local AB = ns\.AB/.test(button) || !/if not AB then return end/.test(button)) {
+  hard.push('Button.lua 没有通过 ns.AB 取共享表并做加载序守卫');
+}
+for (const fn of ['GetFFD', 'Toggle', 'SlotOf']) {
+  if (!new RegExp('local function ' + fn + '\\([^)]*\\) return AB\\.' + fn + '\\(').test(button)) {
+    hard.push(`Button.lua 的 ${fn} 没有走运行期转发（加载期接值会变 nil）`);
+  }
+}
+for (const name of ['ButtonTextColor', 'BuildButton', 'InstallDrag', 'UpdateButtonContent']) {
+  if (!new RegExp('AB\\.' + name + '\\s*=').test(button)) hard.push(`Button.lua 没有导出 AB.${name}`);
+}
+for (const name of ['BORDER', 'CROP', 'HOTKEY_SIZE', 'COUNT_SIZE', 'MACRO_SIZE', 'BUTTON_TEMPLATES']) {
+  if (!new RegExp('AB\\.' + name + '\\s*=').test(ab)) hard.push(`ActionBars.lua 没有把 ${name} 挂到 AB`);
+}
+for (const stale of ['AB.BuildButton', 'AB.UpdateButtonContent']) {
+  if (new RegExp(stale + '\\s*=\\s*BuildButton|' + stale + '\\s*=\\s*UpdateButtonContent').test(ab)) {
+    hard.push(`ActionBars.lua 留了 ${stale} 的假导出（定义已搬走）`);
+  }
+}
 const range = read('Modules/ActionBars/Range.lua');
 if (!/local AB = ns\.AB/.test(range) || !/if not AB then return end/.test(range)) {
   hard.push('Range.lua 没有通过 ns.AB 取共享表并做加载序守卫');

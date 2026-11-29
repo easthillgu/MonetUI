@@ -89,16 +89,6 @@ local DEFAULT_BARS    = 5
 
 local BUTTONS_PER_BAR = 12
 
---- 冷却数字交给 Cooldown 模块渲染（自动缩放 + 紧急变色放大）；模块缺席时退回原纯字体样式。
-local function StyleCooldownFrame(cd)
-    if not cd then return end
-    local cooldowns = ns:GetModule("Cooldown")
-    if cooldowns and cooldowns.StyleCooldown then
-        cooldowns:StyleCooldown(cd, COUNT_SIZE)
-    else
-        Widget:StyleCooldownText(cd, COUNT_SIZE, "cooldown")
-    end
-end
 
 --- 每个按钮有 0..18 号状态，状态 0 是"没有翻页驱动"时的兜底；第 n 页映射到 (n-1)*12+1 起的 12 个槽，和暴雪编号一致。
 local function PageSlot(page, index)
@@ -363,365 +353,6 @@ M.SlotOf = SlotOf
 
 -- 键名缩写 / 热键文字已搬到 Hotkey.lua（AB.SetHotkey）。
 
--- 图标件：底色描边（ring/well）、图标本体、织纹。
-local function BuildButtonIcon(button)
-    -- 图标往后缩 1 像素，露出来的底色就是描边；空槽时 well 顶上（见 RefreshRing）。
-    local ring = button:CreateTexture(nil, "BACKGROUND", nil, 0)
-    ring:SetAllPoints(button)
-
-    local well = button:CreateTexture(nil, "BACKGROUND", nil, 1)
-    well:SetPoint("TOPLEFT", button, "TOPLEFT", BORDER, -BORDER)
-    well:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -BORDER, BORDER)
-
-    AB.RINGS[button] = { ring = ring, well = well }
-
-    local icon = button:CreateTexture(nil, "ARTWORK")
-    icon:SetPoint("TOPLEFT", button, "TOPLEFT", BORDER, -BORDER)
-    icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -BORDER, BORDER)
-    button.icon = icon
-
-    -- 图标自带一圈 8% 的描边（暴雪画的）；不裁掉，我们的 1 像素描边外面还会多一圈黑边。
-    -- 收养的宠物条 / 姿态条在 AdoptBar 里裁的是同一份 CROP，两条条看起来才一致。
-    Skin:CropIcon(icon, CROP, 1 - CROP, CROP, 1 - CROP)
-
-    -- 美化材质：weave（底纹）铺在图标下方（BACKGROUND/2），sheen（顶亮渐变）也放在
-    -- 图标下方（BACKGROUND/3，高于 weave 低于 ARTWORK 图标）。之前 sheen 走默认 OVERLAY/1
-    -- —— ADD 混合的近白渐变直接叠在图标上，等于给每个图标蒙一层白，实测隐藏 sheen 后
-    -- 图标区域平均像素差 ~11（明显发白），隐藏 weave 则几乎无变化（~0.2）。把 sheen 压到
-    -- 图标之下后：空槽仍有"顶亮底沉"的体积感，有图标时图标保持原色不被洗白。
-    -- sheen 暂时去掉（alpha=0）；weave 织纹降到 0.25，参考 NDui 的通透感。
-    Widget:ButtonMaterial(button, { alpha = 0, weaveAlpha = 0.25, layer = "BACKGROUND", sublevel = 3 })
-end
-
--- 热键 / 堆叠数 / 宏名三个文本。
--- 字体与颜色（2026-10-30 → 2026-11-01 玩家定迭代）：
---   * 2026-10-30：三个都用 Super Effective + **主题色**（edge 槽），对比度由 OUTLINE 兜底。
---   * 2026-11-01：字体政策改为"字号说了算"——这些是 ≤14px 的偏小文字，走 `Media:FontFor`
---     "key 不再决定字体"的新口径（热键/堆叠/宏名 → `pixel`，冷却时间 → `cooldown` 例外）。
---   * 2026-11-01：颜色不再写死 `"edge"`，跟随「边框颜色」设置（`Color:GetBorder()`），
---     再提亮一档（`TEXT_BRIGHTEN`）压在暗底上看得清。
---- 动作条文字色（热键 / 堆叠数 / 宏名）：**跟随边框槽，再提亮一档**。
----
---- 不写死 `edge`：边框色由「边框颜色」设置（`Color:GetBorder()`）决定，写死的话
---- 玩家把设置切到 ambient / highlight 时文字和边框就分家了（2026-11-01 玩家要求「跟随」）。
---- 提亮是为了小字压在暗底上看得清；`TEXT_BRIGHTEN` 是向白混合的量（0 = 原色，1 = 纯白）。
-local TEXT_BRIGHTEN = 0.35
-
-local function ButtonTextColor()
-    local r, g, b = Color:GetBorder()
-    -- white 键：边框槽读不到时回退纯白（HUD 文字不随主题变），与全局键表同源。
-    if not r then
-        local wr, wg, wb, wa = Widget:PaletteColor("white")
-        return { r = wr, g = wg, b = wb, a = wa }
-    end
-    return {
-        r = r + (1 - r) * TEXT_BRIGHTEN,
-        g = g + (1 - g) * TEXT_BRIGHTEN,
-        b = b + (1 - b) * TEXT_BRIGHTEN,
-        a = 1,
-    }
-end
-
---- 把 ButtonTextColor() 上到字体串。主题换了要重染：Widget:Font 只在创建时
---- 上一次色，没有主题重染链路，所以主题事件里走 M:UpdateHotkeys 重新上一遍。
---- （2026-11-28 清理：单条 butterfly 函数 TintButtonLabel 没人调用，改由 M:UpdateHotkeys 统一重染。）
-
-local function BuildButtonFonts(button)
-    -- 热键
-    local hotkey = Widget:Font(button, HOTKEY_SIZE, "pixel", ButtonTextColor(), "LEFT")
-    hotkey:SetPoint("TOPLEFT", button, "TOPLEFT", 2, -1)
-    button.hotkey = hotkey
-
-    -- 堆叠数量
-    local count = Widget:Font(button, COUNT_SIZE, "pixel", ButtonTextColor(), "RIGHT")
-    count:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 1)
-    button.count = count
-
-    -- 宏名
-    local macro = Widget:Font(button, MACRO_SIZE, "pixel", ButtonTextColor(), "CENTER")
-    macro:SetPoint("BOTTOM", button, "BOTTOM", 0, 1)
-    button.macro = macro
-end
-
--- 冷却框：**自己建自己的框**，但计时由我们自己从 duration 对象灌进去（见 PaintCooldown）。
-local function BuildButtonCooldown(button)
-    -- 绝不能用 C_ActionBar.RegisterActionUIButton：客户端回写我们的冷却框时参数是机密值，
-    -- 受限环境（副本/战斗）里必报 "Secret values are only allowed during untainted execution"。
-    local cooldown = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
-    cooldown:SetAllPoints(button)
-    if cooldown.SetDrawEdge then pcall(cooldown.SetDrawEdge, cooldown, false) end
-    if cooldown.SetDrawBling then pcall(cooldown.SetDrawBling, cooldown, false) end
-    if cooldown.SetDrawSwipe then pcall(cooldown.SetDrawSwipe, cooldown, true) end
-    if cooldown.SetHideCountdownNumbers then pcall(cooldown.SetHideCountdownNumbers, cooldown, false) end
-    StyleCooldownFrame(cooldown)
-    button.cooldown = cooldown
-end
-
--- 按下 / 悬停反馈贴图（默认必须是隐藏的）。
-local function BuildButtonFeedback(button)
-    -- 按下 / 悬停：默认**必须是隐藏的**，由按钮自己的事件来显隐。
-    -- 以前这两张贴图建出来就一直 shown（全仓没有一处切 visible），45% 黑 + 15% 白常年压在
-    -- 图标上：对比度掉一半、整体发灰发白。
-    local pushed = button:CreateTexture(nil, "OVERLAY")
-    pushed:SetPoint("TOPLEFT", button, "TOPLEFT", BORDER, -BORDER)
-    pushed:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -BORDER, BORDER)
-    pushed:SetColorTexture(0, 0, 0, 0.45)
-    pushed:Hide()
-    button.pushed = pushed
-
-    -- 悬停高亮
-    local highlight = button:CreateTexture(nil, "OVERLAY")
-    highlight:SetPoint("TOPLEFT", button, "TOPLEFT", BORDER, -BORDER)
-    highlight:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -BORDER, BORDER)
-    highlight:SetColorTexture(1, 1, 1, 0.15)
-    highlight:Hide()
-    button.highlight = highlight
-end
-
---- 画一个按钮的自绘部分（底板、图标、数字、宏名、热键、冷却）。
--- 装配顺序：图标件 → 文本 → 冷却 → 按下/悬停反馈 → 描边状态。
-local function SkinButton(button)
-    if GetFFD(button).skinned then return end
-
-    BuildButtonIcon(button)
-    BuildButtonFonts(button)
-    BuildButtonCooldown(button)
-    BuildButtonFeedback(button)
-
-    AB.RefreshRing(button)
-    GetFFD(button).skinned = true
-end
-
---- 把这一格的内容（图标 / 数字 / 宏名 / 冷却）刷新成槽位 slot 的样子。
-local function UpdateButtonContent(button, slot)
-    if not button then return end
-
-    -- 图标：文件 ID 不是秘密值，可以直接给贴图。
-    local texture = ActionBar and ActionBar.GetActionTexture and ActionBar.GetActionTexture(slot)
-    if type(texture) == "number" and texture > 0 then
-        pcall(button.icon.SetTexture, button.icon, texture)
-        pcall(button.icon.Show, button.icon)
-    else
-        pcall(button.icon.SetTexture, button.icon, nil)
-        pcall(button.icon.Hide, button.icon)
-    end
-
-    -- 堆叠数量：本客户端的 C_ActionBar.GetActionDisplayCount 返回的是**字符串**
-    -- （use count 或充能数，超出上限时是 "*"，见 docs/api/FUNCTIONS.md），不是数字 ——
-    -- 以前判 type(count)=="number"，所以数字从来没显示出来过。
-    -- 受限环境下它整体是机密值，而机密串的 type() 照样是 "string"：判完类型必须再过
-    -- issecretvalue，否则 SetText / 比较会抛 invalid value (secret)。
-    local count
-    if Toggle("showCount") and ActionBar and ActionBar.GetActionDisplayCount
-        and not Secrets.CooldownsSecret() then
-        count = ActionBar.GetActionDisplayCount(slot)
-    end
-    if type(count) == "string" and not Secrets.IsSecret(count) and count ~= "" and count ~= "1" then
-        pcall(button.count.SetText, button.count, count)
-        pcall(button.count.Show, button.count)
-    else
-        pcall(button.count.SetText, button.count, "")
-        pcall(button.count.Hide, button.count)
-    end
-
-    -- 宏名
-    local macroText
-    if Toggle("showMacro") and ActionBar and ActionBar.GetActionText then
-        macroText = ActionBar.GetActionText(slot)
-    end
-    if type(macroText) == "string" and macroText ~= "" then
-        pcall(button.macro.SetText, button.macro, macroText)
-        pcall(button.macro.Show, button.macro)
-    else
-        pcall(button.macro.SetText, button.macro, "")
-        pcall(button.macro.Hide, button.macro)
-    end
-
-    -- 冷却自己画（不读机密数字，见 PaintCooldown）
-    AB.PaintCooldown(button, slot)
-
-    -- 这一格现在画的是哪个槽：距离检测靠它（**不读**安全属性 action，那个可能机密）。
-    -- 槽位换了就是内容换了，先清掉旧的"超距变暗"（回白）：不清的话翻页 / 拖放之后这一格
-    -- 还挂着上一个法术的灰，而战斗里重读距离又是机密值（只能保留上次），等于要等脱战才纠正。
-    if GetFFD(button).slot ~= slot then
-        GetFFD(button).rangeDim = nil
-        if button.icon and button.icon.SetVertexColor then
-            pcall(button.icon.SetVertexColor, button.icon, 1, 1, 1)
-        end
-    end
-    GetFFD(button).slot = slot
-end
-
--- CreateFrame 的第 5 个参数（id）只有直接调用才能给，所以按钮不走 NewFrame。
-local function CreateSecureButton(name, parent, id, templates)
-    for _, template in ipairs(templates or BUTTON_TEMPLATES) do
-        local ok, frame
-        if template == "" then
-            ok, frame = pcall(CreateFrame, "CheckButton", name, parent, nil, id)
-        else
-            ok, frame = pcall(CreateFrame, "CheckButton", name, parent, template, id)
-        end
-        if ok and frame then return frame, template end
-    end
-    return nil
-end
-
--- 托盘提示只打印一次（每个会话），不刷屏。
-local hintedFlyout
-
---- 拖出 / 拖入。动作条走 PickupAction/PlaceAction。
---- 这些全是受保护全局，战斗中会被客户端拒，所以一律先看 InCombatLockdown。
---- （宠物条不在这里：它收养的是暴雪 PetActionButton，拖放由暴雪自己处理，
----  原来的 isPet 分支在 def.pet 提前 return 之后就已经走不到了。）
-local function InstallDrag(bar, button, index)
-    local data = GetFFD(button)
-    if data.dragReady then return true end
-    local registered = pcall(button.RegisterForDrag, button, "LeftButton", "RightButton")
-    local startOK = pcall(button.SetScript, button, "OnDragStart", function(self)
-        if InCombatLockdown() then return end
-        local slot = SlotOf(self, bar, index)
-        if slot and not IsModifiedClick("PICKUPACTION") then
-            local locked = true
-            if Settings and Settings.GetValue then
-                local ok, value = pcall(Settings.GetValue, "lockActionBars")
-                if ok then locked = value end
-            end
-            if locked then return end
-        end
-        if slot and PickupAction then pcall(PickupAction, slot) end
-    end)
-    local receiveOK = pcall(button.SetScript, button, "OnReceiveDrag", function(self)
-        if InCombatLockdown() then return end
-        local slot = SlotOf(self, bar, index)
-        if slot and PlaceAction then pcall(PlaceAction, slot) end
-    end)
-    data.dragReady = registered and startOK and receiveOK and true or nil
-    return data.dragReady == true
-end
-
--- 按钮要实现的最小一份 SpellFlyout（弹出托盘）接口。
--- 暴雪的 SpellFlyout（多阶法术 / 宠物技能那种"弹出托盘"）要求按钮实现
--- FlyoutButtonMixin 的最小一份（Blizzard_Flyout/Flyout.lua:72-116）：
---   GetPopupDirection()  托盘朝哪边展开（SpellFlyout.lua:260 要用）
---   TogglePopup()        挂上 / 摘掉 SpellFlyout（SpellFlyout.lua:350 要用）
---   IsPopupOpen/ClosePopup
--- 裸 SecureActionButtonTemplate 一个都没有 → 点开托盘就报
--- "SpellFlyout.lua:260/350: attempt to call a nil value"。
-local function EnsureFlyoutMixin(button)
-    button.popupDirection = "UP"
-    button.popupOffset = 0
-    if not button.GetPopupDirection then
-        button.GetPopupDirection = function(self) return self.popupDirection or "UP" end
-    end
-    if not button.IsPopupOpen then
-        button.IsPopupOpen = function(self)
-            local popup = _G.SpellFlyout
-            return (popup and popup:IsAttachedToButton(self)) and true or false
-        end
-    end
-    if not button.TogglePopup then
-        -- 本客户端的边界：托盘挂在我们（插件）的按钮下面时，选项的施法一定是脏的 ——
-        -- 实机 ADDON_ACTION_FORBIDDEN MonetUI CastSpellByID（父级改了 UIParent 也没用，
-        -- 因为 SpellFlyout:Toggle 在布托盘时就已把法术 ID 通过 SetAttribute 写进脏上下文）。
-        -- 所以鼠标点击**不展开**托盘，改成提示用快捷键：那条走暴雪自己的 ActionButton，
-        -- 展开的托盘选项可以正常点击（已实机确认）。
-        button.TogglePopup = function(self)
-            if not hintedFlyout then
-                hintedFlyout = true
-                ns:Print("这类技能的弹出托盘请用快捷键打开 —— 用鼠标从插件动作条展开的托盘，选项无法施放。")
-            end
-        end
-    end
-    if not button.ClosePopup then
-        -- 托盘如果曾经挂在我们身上（旧版行为），这里仍要能干净放手，否则暴雪按钮再弹会撞
-        -- assertsafe("FlyoutPopup already has a button set.")。
-        button.ClosePopup = function(self)
-            local popup = _G.SpellFlyout
-            if popup and popup.flyoutButton == self then
-                pcall(popup.DetatchFromButton, popup)
-            end
-        end
-    end
-    -- 条隐藏 / 换页 / 上载具时按钮会被藏起来：托盘不能留在我们身上，
-    -- 否则下一次别人（包括暴雪自己的 ActionButton）要弹托盘就撞断言。
-    if not GetFFD(button).flyoutHooked then
-        local ok = pcall(button.HookScript, button, "OnHide", function(self) -- TAINT-OK: button 是自建动作按钮（托盘 FlyoutMixin 的旧版残留收尾），实机案已入 AGENTS/PLAN
-            local popup = _G.SpellFlyout
-            if popup and popup.flyoutButton == self then
-                pcall(popup.DetatchFromButton, popup)
-            end
-        end)
-        GetFFD(button).flyoutHooked = ok and true or nil
-    end
-end
-
--- 按钮鼠标提示：走轮询（Widget:HoverWatch），**不挂任何脚本钩子**（见 AGENTS 的皮肤原则）。
--- GameTooltip:SetAction 在本客户端可用（实测 function）。
-local function EnsureButtonTooltip(button, bar, index)
-    if GetFFD(button).tooltip then return end
-    Widget:HoverWatch(button, function(self)
-        local slot = SlotOf(self, bar, index)
-        if not slot then return end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        if not pcall(GameTooltip.SetAction, GameTooltip, slot) then
-            GameTooltip:SetText("")
-        end
-        GameTooltip:Show()
-    end, function()
-        GameTooltip:Hide()
-    end)
-    GetFFD(button).tooltip = true
-end
-
-local function BuildButton(bar, index)
-    local def  = bar.def
-    local name = "MonetUI" .. def.key .. "Button" .. index
-
-    -- 只有自绘条会走到这里（宠物条 / 姿态条在 CreateBar 里提前 return 去收养暴雪按钮），
-    -- 所以模板固定用安全动作按钮那一套。失败留下的半成品也登记进条，下一次只补它。
-    local button = bar.buttons[index]
-    if not button then
-        button = CreateSecureButton(name, bar.frame, index)
-        if not button then return nil end
-        bar.buttons[index] = button
-    end
-    if GetFFD(button).built then return button end
-
-    -- 安全按钮契约（和 Ellesmere 在 12.x 上验证过的写法一致）：
-    --   * SetID(0)：让客户端的 CalculateAction 走"显式 action 属性"这条（path 2），
-    --     而不是 id + actionpage；
-    --   * type / typerelease：鼠标点击走 up 边（客户端对硬件鼠标强制 useOnKeyDown=false），
-    --     键盘走 down 边；
-    --   * useOnKeyDown 跟着玩家的 cvar 走，cvar 变化时由 SetUseOnKeyDown 重写；
-    --   * **action 属性只由安全片段写**（InstallPageChild / _childupdate-mui-page）。
-    --     这是"能不能施法"的分水岭：Lua 写 action → 客户端判插件越权，每次点击弹
-    --     "MonetUI 已被禁用，因为该功能只对暴雪的 UI 开放"；片段写 → 正常施法（已实机验证）。
-    pcall(button.SetID, button, 0)
-    pcall(button.RegisterForClicks, button, "AnyDown", "AnyUp")
-
-    EnsureFlyoutMixin(button)
-
-    -- 类型 / 按下抬起 / 槽位全部由安全片段写（见 InstallSecureInit 的注释）。
-    M.secure.InstallSecureInit(button)
-    M.secure.InstallPageChild(button, index)
-
-    -- 拖出 / 拖入
-    InstallDrag(bar, button, index, false)
-
-    button.bindName = def.bind .. index
-    -- bar 必须是**框体**（SetHotkey 之类还会用到）。
-    button.bar      = bar.frame
-
-    SkinButton(button)
-
-    -- 热键文字（跟着玩家的按键设置走）
-    AB.SetHotkey(button)
-
-    EnsureButtonTooltip(button, bar, index)
-
-    GetFFD(button).built = true
-    return button
-end
 
 -- 排版 / 锚点 / 收养判定 / 内容重画已搬到 Layout.lua（AB.LayoutBar 等）。
 
@@ -880,7 +511,7 @@ end
 
 --- 首次收养与二次收养共用：ReleaseAdoptedButton 已把暴雪字体还回去，第二次必须重新上 Monet 样式。
 local function ApplyAdoptedTextStyle(btn, data)
-    local tcol = ButtonTextColor()
+    local tcol = AB.ButtonTextColor()
     if btn.HotKey then
         RememberAdoptedText(btn.HotKey, data)
         pcall(Widget.SetFont, Widget, btn.HotKey, HOTKEY_SIZE, "pixel")
@@ -1188,7 +819,7 @@ function M:UpdateHotkeys()
         else
             -- 收养按钮的字体/颜色是我们在 SkinAdoptedButton 里直接写的（不在 themed 表里），
             -- 换主题不会自动重染，这里补一刀。
-            local tcol = ButtonTextColor()
+            local tcol = AB.ButtonTextColor()
             for _, btn in ipairs(bar.buttons) do
                 if btn.HotKey and btn.HotKey.SetTextColor then
                     pcall(btn.HotKey.SetTextColor, btn.HotKey, tcol.r, tcol.g, tcol.b, tcol.a)
@@ -1227,7 +858,7 @@ function M:RefreshLayout()
             for index, button in ipairs(bar.buttons) do
                 M.secure.InstallSecureInit(button)
                 M.secure.InstallPageChild(button, index)
-                InstallDrag(bar, button, index)
+                AB.InstallDrag(bar, button, index)
             end
             AB.LayoutBar(bar)
             M.secure.PushPageToChildren(bar)
@@ -1452,7 +1083,6 @@ AB.Toggle            = Toggle
 -- P4.5b：Create.lua 用的构建件，定义仍在原位；ResolveContainer 由 Create.lua 自己挂回 AB。
 AB.NewFrame          = NewFrame
 AB.CONTAINER_TEMPLATES = CONTAINER_TEMPLATES
-AB.BuildButton       = BuildButton
 AB.LayoutBar         = LayoutBar
 AB.PositionBar       = PositionBar
 AB.BORDER            = BORDER
@@ -1461,7 +1091,11 @@ AB.Anchor            = Anchor
 AB.StoredPosition    = StoredPosition
 AB.BUTTONS_PER_BAR   = BUTTONS_PER_BAR
 AB.BarCount          = BarCount
-AB.UpdateButtonContent = UpdateButtonContent
+-- P4.5c 第二步：Button.lua 接走以下常量并挂回 BuildButton / UpdateButtonContent / ButtonTextColor。
+AB.HOTKEY_SIZE       = HOTKEY_SIZE
+AB.COUNT_SIZE        = COUNT_SIZE
+AB.MACRO_SIZE        = MACRO_SIZE
+AB.BUTTON_TEMPLATES  = BUTTON_TEMPLATES
 
 -- probe 系列已搬到 Probes.lua，命令入口见下方 M:HandleCommand。
 

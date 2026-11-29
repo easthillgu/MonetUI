@@ -8,7 +8,9 @@
            PetBar.lua   —— 收养 PetActionButton1..10 + 自动施法像素环；
            DragDrop.lua —— 每条一只透明接住器（PlaceAction）。 -->
     <Script file="ActionBars.lua"/>
-    <!-- P4.5c：排版 / 锚点 / 内容重画。必须最先加载：Bindings/Range/Stance/Create/PetBar 都在加载期接走它们。 -->
+    <!-- P4.5c 第二步：按钮构建族（跨文件函数都走运行期转发，加载顺序不再敏感）。 -->
+    <Script file="Button.lua"/>
+    <!-- P4.5c 第一步：排版 / 锚点 / 内容重画。Bindings/Range/Stance/Create/PetBar 都在加载期接走它们。 -->
     <Script file="Layout.lua"/>
     <!-- P4.1：实机取证探针，靠 ActionBars.lua 建好的 ns.AB 工作。 -->
     <Script file="Probes.lua"/>
