@@ -524,16 +524,38 @@ MIGRATIONS[9] = function(db)
     end
 end
 
-local function Migrate(db)
-    local from = db.schema or 1
-    if from >= SCHEMA then return end
+--- 把老存档迁到 to（默认 SCHEMA）。每一步单独 pcall：任何一步失败就**不写 schema**，
+--- 下次登录从原版本重试，而不是带着半迁移的库继续跑。
+--- 全新库（schema 为 nil）直接写 SCHEMA：MergeDefaults 已经把当前默认填满，v2..v9 那些
+--- "把旧默认值推成新默认值"的步骤对它全是 no-op，跑一遍只是白担风险。
+function ns:Migrate(db, from, to)
+    db = db or self:DB()
+    from = from or db.schema
+    to = to or SCHEMA
 
-    for v = from + 1, SCHEMA do
+    if from == nil then
+        db.schema = to
+        return true
+    end
+    if from >= to then return true end
+
+    for v = from + 1, to do
         local step = MIGRATIONS[v]
-        if step then step(db) end
+        if step then
+            local ok, err = pcall(step, db)
+            if not ok then
+                self:Print("数据库迁移 v" .. tostring(v) .. " 失败：" .. tostring(err))
+                return false
+            end
+        end
     end
 
-    db.schema = SCHEMA
+    db.schema = to
+    return true
+end
+
+local function Migrate(db)
+    return ns:Migrate(db)
 end
 
 local function LoadDatabase()
