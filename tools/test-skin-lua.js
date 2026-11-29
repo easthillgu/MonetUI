@@ -317,7 +317,8 @@ check('RefreshUnit 调的是 M.auras.EnsureTargetAuras（拆文件后经模块�
 // B 方案的硬约束（每一条都是 EllesmereUI 在同一个客户端上踩出来的）
 const liveUf = aurLines.filter((_, i) => !(i > openAt && i < closeAt)).join('\n');
 for (const [label, re] of Object.entries({
-  '先 LoadAddOn Blizzard_AuraContainer': /LoadAddOn[\s\S]{0,40}Blizzard_AuraContainer/,
+  // 2026-11 起统一走 Compat 漏斗（里面才调 LoadAddOn）；两种写法都认。
+  '先加载 Blizzard_AuraContainer': /(?:LoadAddOn[\s\S]{0,40}Blizzard_AuraContainer|Compat:EnsureAddOnLoaded\("Blizzard_AuraContainer"\))/,
   'CreateFrame AuraContainer + CustomAuraContainerTemplate': /CreateFrame, "AuraContainer", nil, parent, "CustomAuraContainerTemplate"/,
   // 冒号写法与 pcall 写法等价；2026-11 收口后全仓统一走 pcall，两种都认。
   '建容器先给可渲染矩形 SetSize(1,1)': /(?:container:SetSize\(1, 1\)|pcall\(container\.SetSize, container, 1, 1\))/,
