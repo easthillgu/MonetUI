@@ -3,6 +3,18 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.13.18 (2026-11-29)
+
+- Refactor (no intended behaviour change): module list, config bindings and the 13-page settings
+  panel are now generated from single sources; ActionBars is split into nine files behind a shared
+  `ns.AB` table; database migrations run each step under `pcall`; slash commands use a registry.
+- Unit frames: the four unlabelled `C_Timer` tickers in party/raid and boss frames now run through
+  the labelled scheduler, so `/mui perf` reports them (failure count 0).
+- Tooling: new gates for config structure, secure-snippet byte fidelity, action-bar file layout and
+  scheduler migration; the stale AuraContainer assertion is fixed. All offline gates pass.
+- In-game verified across all stages: 23/23 modules, action-bar paging/casting/drag-drop, pet and
+  stance bars, config panel, and the four new perf labels.
+
 ## 0.13.17 (2026-11-28)
 
 - Character sheet: equipment slots now show the item quality border, item level and durability;
