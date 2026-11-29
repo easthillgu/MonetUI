@@ -215,6 +215,8 @@ for _, file in ipairs({
     "Modules/ActionBars/Range.lua",
     "Modules/ActionBars/Hotkey.lua",
     "Modules/ActionBars/Refresh.lua",
+    "Modules/ActionBars/Stance.lua",
+    "Modules/ActionBars/Create.lua",  -- PetBar.lua 要用 M.ResolveContainer
 }) do Load(file) end
 local M = assert(modules.ActionBars, "ActionBars did not register")
 M.own = true

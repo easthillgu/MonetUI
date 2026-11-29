@@ -20,6 +20,8 @@
     <Script file="Refresh.lua"/>
     <!-- P4.5a：姿态条收养与悬停透明度，靠 AB.GetFFD / ButtonSize / Spacing / SkinAdoptedButton / PositionBar。 -->
     <Script file="Stance.lua"/>
+    <!-- P4.5b：建条 / 显隐 / 退出载具 / 容器解析 / 释放；必须在 PetBar.lua 之前挂回 AB.ResolveContainer。 -->
+    <Script file="Create.lua"/>
     <Script file="Secure.lua"/>
     <Script file="Blizzard.lua"/>
     <Script file="PetBar.lua"/>

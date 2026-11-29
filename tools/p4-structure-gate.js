@@ -75,6 +75,30 @@ for (const name of ['SetupHoverOnly', 'StanceFormCount', 'BuildStanceBar', 'Ensu
 const bareStance = ab.split('\n').filter(l => /\b(SetupHoverOnly|StanceFormCount|BuildStanceBar|EnsureStanceAdoption|ReleaseStance|HOVER_IDLE_ALPHA|STANCE_VISIBILITY)\b/.test(l)
   && !/AB\./.test(l) && !/^\s*--/.test(l));
 if (bareStance.length) hard.push('ActionBars.lua 还有搬走后的姿态条引用：' + bareStance[0].trim());
+
+const crAt = xml.indexOf('<Script file="Create.lua"');
+const pbAt = xml.indexOf('<Script file="PetBar.lua"');
+if (stAt === -1 || crAt === -1 || pbAt === -1 || stAt > crAt || crAt > pbAt) {
+  hard.push('Create.lua 必须在 Stance.lua 之后、PetBar.lua 之前加载（PetBar 要 AB.ResolveContainer）');
+}
+const create = read('Modules/ActionBars/Create.lua');
+if (!/local AB = ns\.AB/.test(create) || !/if not AB then return end/.test(create)) {
+  hard.push('Create.lua 没有通过 ns.AB 取共享表并做加载序守卫');
+}
+for (const name of ['CreateBar', 'SetBarShown', 'CreateLeaveVehicle', 'ResolveContainer', 'ReleaseBar']) {
+  if (!new RegExp('AB\\.' + name + '\\s*=').test(create)) hard.push(`Create.lua 没有导出 AB.${name}`);
+}
+if (!/AB\.buildFailure/.test(create) || !/AB\.leaveVehicle/.test(create)) {
+  hard.push('Create.lua 没有通过 AB 桥接 buildFailure / leaveVehicle 模块状态');
+}
+const needed = ['NewFrame', 'CONTAINER_TEMPLATES', 'BuildButton', 'LayoutBar', 'PositionBar',
+  'BORDER', 'CROP', 'Anchor', 'StoredPosition'];
+for (const name of needed) {
+  if (!new RegExp('AB\\.' + name + '\\s*=').test(ab)) hard.push(`ActionBars.lua 没有把 ${name} 挂到 AB`);
+}
+const bareCreate = ab.split('\n').filter(l => /\b(CreateBar|SetBarShown|CreateLeaveVehicle|ResolveContainer|ReleaseBar|buildFailure|leaveVehicle)\b/.test(l)
+  && !/AB\./.test(l) && !/^\s*--/.test(l));
+if (bareCreate.length) hard.push('ActionBars.lua 还有搬走后的建条引用：' + bareCreate[0].trim());
 const range = read('Modules/ActionBars/Range.lua');
 if (!/local AB = ns\.AB/.test(range) || !/if not AB then return end/.test(range)) {
   hard.push('Range.lua 没有通过 ns.AB 取共享表并做加载序守卫');
@@ -95,7 +119,7 @@ if (!/"动作条:翻页看守"/.test(range)) hard.push('翻页看守的调度器
 
 // 旧导出必须在原地（兄弟文件靠它们，harness 也按名字取）
 for (const name of ['ButtonSize', 'Spacing', 'PositionBar', 'SkinAdoptedButton',
-  'ReleaseAdoptedButton', 'ProtectedLocked', 'ResolveContainer', 'bars', 'adopted', 'PET_DEF', 'SlotOf']) {
+  'ReleaseAdoptedButton', 'ProtectedLocked', 'bars', 'adopted', 'PET_DEF', 'SlotOf']) {
   if (!new RegExp('M\\.' + name + '\\s*=').test(ab)) hard.push(`M.${name} 导出丢了`);
 }
 // 命令入口只走 AB.Probes，不能留下裸的 Probe* 调用
