@@ -12,6 +12,8 @@
     <Script file="Probes.lua"/>
     <!-- P4.2：按键改道，靠 ActionBars.lua 导出的 AB.ProtectedLocked / BindingFor / IsAdopted。 -->
     <Script file="Bindings.lua"/>
+    <!-- P4.3：距离检测 + 翻页看守，靠 AB.GetFFD / RefreshBar / IsAdopted。 -->
+    <Script file="Range.lua"/>
     <Script file="Secure.lua"/>
     <Script file="Blizzard.lua"/>
     <Script file="PetBar.lua"/>

@@ -32,9 +32,27 @@ if (!/AB\.Probes = \{/.test(probes)) hard.push('Probes.lua 没有导出 AB.Probe
 const aAt = xml.indexOf('<Script file="ActionBars.lua"');
 const pAt = xml.indexOf('<Script file="Probes.lua"');
 const bAt = xml.indexOf('<Script file="Bindings.lua"');
-if (aAt === -1 || pAt === -1 || bAt === -1 || aAt > pAt || pAt > bAt) {
-  hard.push('ActionBars.xml 加载顺序必须是 ActionBars.lua → Probes.lua → Bindings.lua');
+const rAt = xml.indexOf('<Script file="Range.lua"');
+if (aAt === -1 || pAt === -1 || bAt === -1 || rAt === -1 || aAt > pAt || pAt > bAt || bAt > rAt) {
+  hard.push('ActionBars.xml 加载顺序必须是 ActionBars → Probes → Bindings → Range');
 }
+const range = read('Modules/ActionBars/Range.lua');
+if (!/local AB = ns\.AB/.test(range) || !/if not AB then return end/.test(range)) {
+  hard.push('Range.lua 没有通过 ns.AB 取共享表并做加载序守卫');
+}
+for (const name of ['QueueRanges', 'QueueRangeFor', 'WatchPages', 'ReleaseRangeChecks',
+  'RegisterRangeEvents', 'ClearRangeQueue']) {
+  if (!new RegExp('(function AB\\.' + name + '\\(|AB\\.' + name + '\\s*=)').test(range)) {
+    hard.push(`Range.lua 没有导出 AB.${name}`);
+  }
+}
+if (!/AB\.GetFFD\s*= GetFFD/.test(ab) || !/AB\.RefreshBar\s*= RefreshBar/.test(ab)) {
+  hard.push('ActionBars.lua 没有把 GetFFD / RefreshBar 挂到 AB');
+}
+const bareRange = ab.split('\n').filter(l => /(QueueRanges|QueueRangeFor|WatchPages|ReleaseRangeChecks|rangeCheckEnabled|rangeAll|rangeSlots)\b/.test(l)
+  && !/AB\./.test(l) && !/^\s*--/.test(l));
+if (bareRange.length) hard.push('ActionBars.lua 还有搬走后的距离状态引用：' + bareRange[0].trim());
+if (!/"动作条:翻页看守"/.test(range)) hard.push('翻页看守的调度器标签丢了');
 
 // 旧导出必须在原地（兄弟文件靠它们，harness 也按名字取）
 for (const name of ['ButtonSize', 'Spacing', 'PositionBar', 'SkinAdoptedButton',
