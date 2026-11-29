@@ -1303,7 +1303,7 @@ local MUTE_SLOW = 5
 local muteTicker
 
 local function StopMuteTicker()
-    if muteTicker then muteTicker:Cancel(); muteTicker = nil end
+    if muteTicker then ns.Scheduler:Unregister(muteTicker); muteTicker = nil end
 end
 
 local MUTE_ROOTS = { "CompactPartyFrame", "PartyFrame",
@@ -1311,9 +1311,9 @@ local MUTE_ROOTS = { "CompactPartyFrame", "PartyFrame",
 
 local function StartMuteTicker()
     StopMuteTicker()
-    if type(C_Timer) ~= "table" or type(C_Timer.NewTicker) ~= "function" then return end
+    if type(ns.Scheduler) ~= "table" or type(ns.Scheduler.Every) ~= "function" then return end
     local slow = 0
-    muteTicker = C_Timer.NewTicker(1, function()
+    muteTicker = ns.Scheduler:Every(1000, function()
         slow = slow + 1
         if not muteDirty and slow < MUTE_SLOW then return end
         -- 受限窗口里 SetAlpha / EnableMouse 都会被拒（受保护框），扫了也是白扫 + 刷日志。
@@ -1342,7 +1342,7 @@ local function StartMuteTicker()
                 end
             end
         end
-    end)
+    end, "团队框:暴雪压制轮询")
 end
 
 local function StylePartyHeader(header, cfg)
@@ -1460,19 +1460,19 @@ end
 
 local function StopTicker()
     if ticker then
-        ticker:Cancel()
+        ns.Scheduler:Unregister(ticker)
         ticker = nil
     end
 end
 
 local function StartTicker()
     StopTicker()
-    if type(C_Timer) ~= "table" or type(C_Timer.NewTicker) ~= "function" then return end
-    ticker = C_Timer.NewTicker(RANGE_INTERVAL, function()
+    if type(ns.Scheduler) ~= "table" or type(ns.Scheduler.Every) ~= "function" then return end
+    ticker = ns.Scheduler:Every(RANGE_INTERVAL * 1000, function()
         for _, button in pairs(byUnit) do
             if Secrets.Bool(button:IsShown(), false) then UpdateRange(button) end
         end
-    end)
+    end, "团队框:距离扫描")
 end
 
 -- ============================================================================

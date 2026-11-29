@@ -324,8 +324,8 @@ local function BuildBoss(cfg)
         end
     end
 
-    if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-        ticker = C_Timer.NewTicker(RANGE_INTERVAL, Tick)
+    if type(ns.Scheduler) == "table" and type(ns.Scheduler.Every) == "function" then
+        ticker = ns.Scheduler:Every(RANGE_INTERVAL * 1000, Tick, "首领框:距离扫描")
     end
 
     return bossButtons
@@ -360,7 +360,7 @@ local RestoreBlizzardBoss
 local restoreBlizzardPending = false
 
 local function TeardownBoss()
-    if ticker then ticker:Cancel(); ticker = nil end
+    if ticker then ns.Scheduler:Unregister(ticker); ticker = nil end
     if StopSuppressTicker then StopSuppressTicker() end
     -- 必须先归还暴雪框，再拆自绘框。恢复按节点独立 pcall；失败的节点留在账本里，
     -- 等限制解除事件重试，不会因某一颗失败而把其余已压制的框永久丢掉。
@@ -472,17 +472,17 @@ local suppressTicker
 
 local function StartSuppressTicker()
     if suppressTicker then return end
-    if type(C_Timer) ~= "table" or type(C_Timer.NewTicker) ~= "function" then return end
-    suppressTicker = C_Timer.NewTicker(2, function()
+    if type(ns.Scheduler) ~= "table" or type(ns.Scheduler.Every) ~= "function" then return end
+    suppressTicker = ns.Scheduler:Every(2000, function()
         if Restricted() then return end
         if type(ns.IsModuleEnabled) == "function"
            and ns:IsModuleEnabled("BossFrames") == false then return end
         SuppressBlizzardBoss()
-    end)
+    end, "首领框:暴雪压制轮询")
 end
 
 StopSuppressTicker = function()
-    if suppressTicker then suppressTicker:Cancel(); suppressTicker = nil end
+    if suppressTicker then ns.Scheduler:Unregister(suppressTicker); suppressTicker = nil end
 end
 -- ============================================================================
 -- 模块接口
