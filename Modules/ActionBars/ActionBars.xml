@@ -18,6 +18,8 @@
     <Script file="Hotkey.lua"/>
     <!-- P4.4b：美术重涂 / 冷却绘制，靠 AB 共享表与 ns.Color。 -->
     <Script file="Refresh.lua"/>
+    <!-- P4.5a：姿态条收养与悬停透明度，靠 AB.GetFFD / ButtonSize / Spacing / SkinAdoptedButton / PositionBar。 -->
+    <Script file="Stance.lua"/>
     <Script file="Secure.lua"/>
     <Script file="Blizzard.lua"/>
     <Script file="PetBar.lua"/>

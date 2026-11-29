@@ -62,6 +62,19 @@ for (const name of ['RINGS', 'ADOPTED_WELLS', 'RefreshRing', 'RefreshRings', 'Pa
 const bareRefresh = ab.split('\n').filter(l => /\b(RINGS|ADOPTED_WELLS|RefreshRing|RefreshRings|PaintCooldown)\b/.test(l)
   && !/AB\./.test(l) && !/^\s*--/.test(l));
 if (bareRefresh.length) hard.push('ActionBars.lua 还有搬走后的重涂引用：' + bareRefresh[0].trim());
+
+const stAt = xml.indexOf('<Script file="Stance.lua"');
+if (rfAt === -1 || stAt === -1 || rfAt > stAt) hard.push('Stance.lua 必须在 Refresh.lua 之后加载');
+const stance = read('Modules/ActionBars/Stance.lua');
+if (!/local AB = ns\.AB/.test(stance) || !/if not AB then return end/.test(stance)) {
+  hard.push('Stance.lua 没有通过 ns.AB 取共享表并做加载序守卫');
+}
+for (const name of ['SetupHoverOnly', 'StanceFormCount', 'BuildStanceBar', 'EnsureStanceAdoption', 'ReleaseStance']) {
+  if (!new RegExp('AB\\.' + name + '\\s*=').test(stance)) hard.push(`Stance.lua 没有导出 AB.${name}`);
+}
+const bareStance = ab.split('\n').filter(l => /\b(SetupHoverOnly|StanceFormCount|BuildStanceBar|EnsureStanceAdoption|ReleaseStance|HOVER_IDLE_ALPHA|STANCE_VISIBILITY)\b/.test(l)
+  && !/AB\./.test(l) && !/^\s*--/.test(l));
+if (bareStance.length) hard.push('ActionBars.lua 还有搬走后的姿态条引用：' + bareStance[0].trim());
 const range = read('Modules/ActionBars/Range.lua');
 if (!/local AB = ns\.AB/.test(range) || !/if not AB then return end/.test(range)) {
   hard.push('Range.lua 没有通过 ns.AB 取共享表并做加载序守卫');
