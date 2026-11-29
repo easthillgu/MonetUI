@@ -18,6 +18,7 @@ local BORDER = AB.BORDER
 local CROP = AB.CROP
 local Anchor = AB.Anchor
 local StoredPosition = AB.StoredPosition
+local BUTTONS_PER_BAR = AB.BUTTONS_PER_BAR
 local Widget = ns.Widget
 local Skin = ns.Skin
 local RegisterStateDriver = _G.RegisterStateDriver

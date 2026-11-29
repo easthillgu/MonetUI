@@ -93,8 +93,13 @@ if (!/AB\.buildFailure/.test(create) || !/AB\.leaveVehicle/.test(create)) {
 }
 const needed = ['NewFrame', 'CONTAINER_TEMPLATES', 'BuildButton', 'LayoutBar', 'PositionBar',
   'BORDER', 'CROP', 'Anchor', 'StoredPosition'];
-for (const name of needed) {
+for (const name of needed.concat('BUTTONS_PER_BAR')) {
   if (!new RegExp('AB\\.' + name + '\\s*=').test(ab)) hard.push(`ActionBars.lua 没有把 ${name} 挂到 AB`);
+}
+// BUTTONS_PER_BAR 是 ActionBars.lua 的局部常量：Create.lua 必须显式接走，
+// 否则实机 CreateBar 的 for 上限是 nil → buildFailure=template、8 条自绘条一个按钮都没有。
+if (!/local BUTTONS_PER_BAR = AB\.BUTTONS_PER_BAR/.test(create)) {
+  hard.push('Create.lua 没有接走 AB.BUTTONS_PER_BAR（for 上限会变 nil）');
 }
 const bareCreate = ab.split('\n').filter(l => /\b(CreateBar|SetBarShown|CreateLeaveVehicle|ResolveContainer|ReleaseBar|buildFailure|leaveVehicle)\b/.test(l)
   && !/AB\./.test(l) && !/^\s*--/.test(l));

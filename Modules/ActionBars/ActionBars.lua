@@ -1514,6 +1514,7 @@ AB.BORDER            = BORDER
 AB.CROP              = CROP
 AB.Anchor            = Anchor
 AB.StoredPosition    = StoredPosition
+AB.BUTTONS_PER_BAR   = BUTTONS_PER_BAR
 
 -- probe 系列已搬到 Probes.lua，命令入口见下方 M:HandleCommand。
 
