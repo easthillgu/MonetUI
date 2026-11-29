@@ -168,6 +168,10 @@ local function MakeCheckbox(parent, label, yOffset, getter, setter)
     cb:SetScript("OnClick", function(self)
         setter(self:GetChecked() and true or false)
     end)
+    -- 别处改过配置（/mui 命令、模块开关、reset）后，打开面板要重读一次，不能只信建面板那一刻的值。
+    checkBoxRefreshers[#checkBoxRefreshers + 1] = function()
+        cb:SetChecked(getter() and true or false)
+    end
     -- 自建复选框不加入 MonetUI 的回滚清单。
     SkinOwn(function() if ns.Skin then ns.Skin:CheckButton(cb) end end)
 
@@ -205,6 +209,7 @@ end
 -- 使用自绘列表，避免依赖不同客户端版本的暴雪下拉菜单框架。
 
 local dropdowns = {}   -- list of refreshers, run when the panel is shown
+local checkBoxRefreshers = {}   -- 与 dropdowns 并列：每次打开面板统一重读勾选状态
 local openList         -- the list currently on screen, if any
 local catcher          -- the click-anywhere-else closer
 
@@ -229,6 +234,12 @@ end
 local function RefreshDropdowns()
     for i = 1, #dropdowns do
         dropdowns[i]()
+    end
+end
+
+local function RefreshCheckboxes()
+    for i = 1, #checkBoxRefreshers do
+        checkBoxRefreshers[i]()
     end
 end
 
@@ -753,11 +764,7 @@ function SimpleConfig:Toggle()
         frame:Hide()
     else
         if refreshStatus then refreshStatus() end
-        for name, checkbox in pairs(moduleCheckboxes) do
-            if checkbox and checkbox.SetChecked then
-                checkbox:SetChecked(ns:IsModuleEnabled(name) and true or false)
-            end
-        end
+        RefreshCheckboxes()
         RefreshDropdowns()
         if setOffset then setOffset(0) end
         frame:Show()
@@ -766,6 +773,9 @@ end
 
 function SimpleConfig:Show()
     self:Build()
+    if refreshStatus then refreshStatus() end
+    RefreshCheckboxes()
+    RefreshDropdowns()
     if setOffset then setOffset(0) end
     panel:Show()
 end

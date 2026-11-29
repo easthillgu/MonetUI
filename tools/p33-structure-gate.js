@@ -54,6 +54,15 @@ if (!/for _, def in ipairs\(pageDefs\) do def\.build\(\) end/.test(all)) hard.pu
 // 否则关掉「界面美化」会把勾贴图 / 底衬 / 字体一起还原掉。
 const skinSrc = read('Utils/Skin.lua');
 if (!/function Skin:WithoutRecording/.test(skinSrc)) hard.push('Skin:WithoutRecording 不存在');
+// P3.4：每个 checkbox 都要登记 refresher，Toggle / Show 打开面板时统一重读
+const cfgSrc = read('Config/SimpleConfig.lua');
+if (!/checkBoxRefreshers\[#checkBoxRefreshers \+ 1\] = function\(\)/.test(cfgSrc)) {
+  hard.push('MakeCheckbox 没有登记 refresher');
+}
+if (!/local function RefreshCheckboxes\(\)/.test(cfgSrc)) hard.push('RefreshCheckboxes 不存在');
+const toggleShow = cfgSrc.slice(cfgSrc.indexOf('function SimpleConfig:Toggle()'));
+const refreshCalls = (toggleShow.match(/RefreshCheckboxes\(\)/g) || []).length;
+if (refreshCalls < 2) hard.push(`Toggle / Show 没有都调用 RefreshCheckboxes（实得 ${refreshCalls} 处）`);
 const bareSkin = all.split('\n').filter(l =>
   /ns\.Skin:(CheckButton|TextTier)\(/.test(l) && !/SkinOwn|WithoutRecording/.test(l));
 if (bareSkin.length) hard.push(`有 ${bareSkin.length} 处配置面板换肤没走 SkinOwn：${bareSkin[0].trim()}`);
