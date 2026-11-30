@@ -1491,6 +1491,21 @@ end
 --- screen at once.
 function Widget:ApplyBackdrop(frame, opts)
     if not frame or not frame.SetBackdrop then return end
+    -- 机密尺寸的框**不能**在这里建九宫格：Backdrop 的 `SetupTextureCoordinates` 会拿
+    -- 机密宽/高做 `width - edgeSize` 的算术，抛
+    -- "attempt to perform arithmetic on local 'width' (a secret number value, while execution tainted by 'MonetUI')"
+    -- （2026-11-30 实机判例：战斗里右键单位框弹的保护菜单，它的孩子底板尺寸就是机密的）。
+    -- 记一笔 pending 直接跳过，`Refresh` 下次碰到尺寸可读再补建。
+    local isSecret = _G.issecretvalue
+    if type(isSecret) == "function" then
+        local okW, w = pcall(frame.GetWidth, frame)
+        local okH, h = pcall(frame.GetHeight, frame)
+        if not (okW and okH) or isSecret(w) or isSecret(h) then
+            Mark(frame, "backdropPending", true)
+            return
+        end
+    end
+    Mark(frame, "backdropPending", nil)
     local bd = Marked(frame, "backdrop")
     if not bd then
         bd = {}
@@ -1525,6 +1540,11 @@ end
 
 function Widget:Refresh(frame, opts)
     opts = opts or themed[frame] or {}
+
+    -- 上一次因为尺寸机密跳过了建背板（见 ApplyBackdrop）：这里补一枪，尺寸可读了就补上。
+    if frame.SetBackdrop and Marked(frame, "backdropPending") then
+        Widget:ApplyBackdrop(frame, opts)
+    end
 
     if opts.kind == "pixelglow" then
         -- 像素环：颜色跟主题走，刷新只重新上色，不动几何。

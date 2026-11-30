@@ -299,11 +299,37 @@ local function RegionKind(rgn)
     if ok then return kind end
 end
 
+--- 尺寸能不能读：**这是挂九宫格底板的前置条件**。
+--- 战斗里右键单位框弹的 `UnitPopup` 是保护框，它的宽高是**机密数字**；我们一旦
+--- `plate:SetAllPoints(menu)` 再 `SetBackdrop`，Backdrop 的 `SetupTextureCoordinates`
+--- 就会拿这个机密宽去做 `width - edgeSize` 的算术，在我们名下抛
+--- `attempt to perform arithmetic on local 'width' (a secret number value, while execution tainted by 'MonetUI')`
+--- （2026-11-30 实机：Backdrop.lua:226 ← 191，Count 3，宿主帧就是本文件的 MenuPlate）。
+--- 读不出来就不建底板 —— 菜单退回暴雪默认外观，比刷红字安全得多。
+local function SizeReadable(frame)
+    if not frame then return false end
+    local okW, w = pcall(frame.GetWidth, frame)
+    if not (okW and type(w) == "number") then return false end
+    local okH, h = pcall(frame.GetHeight, frame)
+    if not (okH and type(h) == "number") then return false end
+    local Secrets = ns.Secrets
+    if Secrets then
+        if Secrets.IsSecret and (Secrets.IsSecret(w) or Secrets.IsSecret(h)) then return false end
+        if Secrets.CanRead and not (Secrets.CanRead(w) and Secrets.CanRead(h)) then return false end
+    else
+        local isSecret = _G.issecretvalue
+        if type(isSecret) == "function" and (isSecret(w) or isSecret(h)) then return false end
+    end
+    return true
+end
+
 --- 我们自己的底板：CreateFrame 是全局函数（不在 assertsafe 名单里），子框体可以建；
 --- 等级取 menu 自己的，于是它画在暴雪的底衬之上、元素按钮（521）之下 —— 实机截图验过。
 --- 建过一次就记住，池化复用同一帧时跟着 SetAllPoints 自己变大变小。
+--- **尺寸机密（战斗中的保护菜单）时不建**：见 `SizeReadable` 的注释。
 local function MenuPlate(menu, s)
     if s.plate then return s.plate end
+    if not SizeReadable(menu) then return nil end
     local plate = CreateFrame("Frame", nil, menu, "BackdropTemplate")
     plate:SetAllPoints(menu)
     plate:SetFrameLevel(menu:GetFrameLevel())
@@ -446,10 +472,12 @@ local function DressMenu(menu)
 
     HideMenuBody(s)
     if s.gen ~= menuThemeGen then
-        s.gen = menuThemeGen
-        MenuPlate(menu, s)     -- 建一次；换主题时回来重上色
-        if s.plate then
-            ns.Widget:Refresh(s.plate)
+        -- 只有**真的建出来**才把主题代次记下：尺寸机密（战斗中的保护菜单）时 MenuPlate 返回 nil，
+        -- 这一拍就当没做过，菜单关掉重开（尺寸可读）还有机会补建。
+        local plate = MenuPlate(menu, s)
+        if plate then
+            s.gen = menuThemeGen
+            ns.Widget:Refresh(plate)
             HideMenuBody(s)    -- 底板有了才敢把暴雪的圆角底衬藏掉
         end
     end
@@ -458,9 +486,10 @@ local function DressMenu(menu)
     -- 拿"子控件数 + 高度"当签名，变了才整轮重刷 —— 平时每拍只多一次比较。
     local ok, kids = ns.Widget:ChildrenOf(menu)
     if not ok then return end
+    -- 高度可能机密（保护菜单）：`math.floor(h + 0.5)` 对机密数字做算术一样会抛，
+    -- 读不出来就让签名只按子控件数走 —— 少一次精确比较，比一屏红字划算。
     local height = 0
-    local okH, h = pcall(menu.GetHeight, menu)
-    if okH and type(h) == "number" then height = math.floor(h + 0.5) end
+    if SizeReadable(menu) then height = math.floor(menu:GetHeight() + 0.5) end
     local sig = #kids .. "x" .. height
     if s.sig == sig then return end
     s.sig = sig
