@@ -3,6 +3,24 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.13.19 (2026-12-02)
+
+- Window surfaces: the glass hairline is snapped to a physical texel and repaints with the theme;
+  surface fill / border values now live in one place, and the border contrast check compares against
+  the composited window plate instead of the raw environment colour.
+- Depth: inset wells gain a second, inner hairline; the hover and disabled surface steps were
+  rebalanced so the panel -> hover -> disabled progression no longer jumps.
+- Diagonal weave is now the default on window backplates, inset wells and button slots. All three
+  paths share the theme weave colour, repaint on a theme change, and use additive blending for
+  decoration (health bars keep their original blend). No new textures were added.
+- Fix: `Backdrop.lua:226 ... a secret number value` when a window was skinned during combat
+  lockdown. Protected popup menus whose dimensions are secret no longer get a nine-slice backdrop,
+  and the remaining weave-texcoord / backdrop-sizing paths now gate on `Secrets.Number()` and
+  skip the API call when a protected frame's dimensions cannot be read.
+- Tooling: two executable probes (taint fix, weave unification) and six new static regression
+  assertions; all offline gates pass. Verified in-game after a real `/reload`: weave colours follow
+  the theme across windows and slots, and the skin path stays clean during combat lockdown.
+
 ## 0.13.18 (2026-11-29)
 
 - Refactor (no intended behaviour change): module list, config bindings and the 13-page settings
