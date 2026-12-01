@@ -633,5 +633,136 @@ check('诊断代码已清理', !/DIAG-REMOVE|__qTick|__qShown|__qUpdate|__qDura|
 check('等级数字取 GetItemInfo 第 4 返回（itemLevel），不是第 3 的 quality',
       /local ok, _, _, _, lv = pcall\(info, key\)/.test(skin));
 
+// 12-01：窗体的材质/线条/对比三项口径。
+console.log('\n[21] 玻璃边：1 物理像素 + 主题色 + 边框合成口径');
+const color = srcOf('Utils/Color.lua');
+const sheen = /function Skin:PanelSheen\(bg\)([\s\S]*?)\nend/.exec(skin);
+check('玻璃边线宽走 SnapUnit(1)，不再写裸 1px',
+      !!sheen && /Media:SnapUnit\(1\)/.test(sheen[1])
+      && /top:SetHeight\(px\)/.test(sheen[1]) && /bot:SetHeight\(px\)/.test(sheen[1]));
+check('玻璃边和 HeaderRule/Hairline 一样吸附 texel',
+      !!sheen && /if top\.SetSnapToPixelGrid/.test(sheen[1]) && /if bot\.SetSnapToPixelGrid/.test(sheen[1])
+      && /if top\.SetTexelSnappingBias/.test(sheen[1]) && /if bot\.SetTexelSnappingBias/.test(sheen[1]));
+check('玻璃边颜色来自 edge / panel 档，不写死白黑',
+      /local function PaintSheen\(/.test(skin) && /Color:GetEdge\(\)/.test(skin)
+      && /Color:GetSurface\("panel"\)/.test(skin)
+      && /PaintSheen\(bg, top, bot\)/.test(skin));
+check('主题切换会重涂玻璃边',
+      /function Skin:RefreshSheens\(\)/.test(skin)
+      && /Skin:RefreshThemes\(\)\s*\n\s*Skin:RefreshSheens\(\)/.test(skin));
+check('表面系数只有 Color.lua 一份真相，Widget 只读不定义',
+      /Color\.SURFACE_FILL = \{/.test(color) && /Color\.SURFACE_BORDER =/.test(color)
+      && /local SURFACE_FILL = Color\.SURFACE_FILL/.test(widget)
+      && /local SURFACE_BORDER = Color\.SURFACE_BORDER/.test(widget));
+check('边框对比判在合成后的窗底上，不再拿不透明 panel 糊弄',
+      /local windowPlate = env and composite\(s\.panel/.test(color)
+      && /crOf\(edge, windowPlate\) < CR_EDGE/.test(color)
+      && /s\.cr\.edgePanel\s+= windowPlate and/.test(color));
+
+// 12-01：窗体织纹默认档（零新增材质，挂在自己的背板上）。
+console.log('\n[22] 窗体织纹：大板 0.12 / 内容区 0.14 / 显式值优先');
+check('窗口大板走默认织纹档且不写回共享参数表',
+      /local WINDOW_WEAVE_ALPHA = 0\.12/.test(skins)
+      && /function M:SkinWindow\(frame, opts\)/.test(skins)
+      && /local panelOpts = opts\.panel/.test(skins)
+      && /elseif panelOpts\.weave == nil then/.test(skins)
+      && /for k, v in pairs\(panelOpts\) do copy\[k\] = v end/.test(skins)
+      && /Skin:Panel\(frame, panelOpts\)/.test(skins));
+check('内容区织纹默认档只作用于 Well，不碰小控件',
+      /local WELL_WEAVE_ALPHA = 0\.14/.test(skin)
+      && /function Skin:Well\(frame, region, opts\)/.test(skin)
+      && /weave\s+= opts\.weave == nil and WELL_WEAVE_ALPHA or opts\.weave/.test(skin));
+check('复用既有斜纹贴图，没有新增材质文件',
+      /Media\.texture\["monet_stripe_weave"\]/.test(widget)
+      && !/monet_panel_weave|monet_window_weave/.test(widget + skin + skins));
+check('已有显式 weave 的调用点未被默认档覆盖',
+      (srcOf('Modules/Skins/Collections.lua').match(/weave = 0\.08/g) || []).length >= 3
+      && /weave = 0\.14/.test(srcOf('Modules/Skins/Trade.lua'))
+      && /weave = 0\.10/.test(srcOf('Modules/Skins/Quest.lua')));
+check('织纹尺寸走安全数值门：机密尺寸不写 texcoord（12-01 Backdrop taint 判例）',
+      /function Widget:BarWeave\(bar, opts\)/.test(widget)
+      && /Secrets\.Number\(rawW\)/.test(widget)
+      && /Secrets\.Number\(rawH\)/.test(widget)
+      && /if width and height then/.test(widget)
+      && !/local width = opts\.width or \(bar:GetWidth\(\) or 1\)/.test(widget));
+check('九宫格尺寸门问 CanRead 而非只问 issecretvalue（同一判例的漏网路径）',
+      /function Widget:ApplyBackdrop\(frame, opts\)/.test(widget)
+      && /Secrets\.Number\(w\) ~= nil and Secrets\.Number\(h\) ~= nil/.test(widget)
+      && !/if not \(okW and okH\) or isSecret\(w\) or isSecret\(h\) then/.test(widget));
+
+// [23] 2026-12-01 层次感加强：发丝线层级 + 阶梯收窄 + 玻璃边均衡
+const wellRule = (/function Skin:WellInsetRule\(bg\)([\s\S]*?)\nend/.exec(skin) || [])[1] || '';
+check('凹槽内沿发丝线：两点锚定，绝不读尺寸（12-01 Backdrop taint 判例）',
+      /function Skin:WellInsetRule\(bg\)/.test(skin)
+      && /Media:SnapUnit\(1\)/.test(wellRule)
+      && /tex:SetPoint\(s\[1\], bg, s\[1\]/.test(wellRule)
+      && /Mark\(tex, "art", true\)/.test(wellRule)
+      && !/GetWidth|GetHeight|SetTexCoord/.test(wellRule));
+check('凹槽内沿发丝线随主题重涂，且只挂在 Well 背板上',
+      /function Skin:RefreshWellRules\(\)/.test(skin)
+      && /Skin:RefreshWellRules\(\)/.test(skin)
+      && /if bg then self:WellInsetRule\(bg\) end/.test(skin)
+      && /wellRules\[bg\] = lines/.test(skin));
+check('hover 层级靠 L* 而非拉齐 alpha（12-01 实测：拉齐反而更糊）',
+      /hover = 16,/.test(color)
+      && /Color\.SURFACE_FILL = \{ panel = 0\.60, lost = 0\.42, hover = 0\.55 \}/.test(color));
+check('lost 档从 28 收窄到 23，与 hover 断层 15→10 L*',
+      /lost  = 23,/.test(color) && !/lost  = 28,/.test(color));
+check('玻璃边下沿收到 0.11，上下沿从 3:1 收到约 2:1',
+      (skin.match(/0\.11/g) || []).length >= 2
+      && !/SetColorTexture\(0, 0, 0, 0\.16\)/.test(skin)
+      && !/bot, r, g, b, 0\.16/.test(skin));
+
+// [24] 2026-12-01 凹槽织纹可见度：面板装饰走 ADD，血条保持 BLEND。
+const barWeave = (/function Widget:BarWeave\(bar, opts\)([\s\S]*?)\nend/.exec(widget) || [])[1] || '';
+const panelFn = (/function Skin:Panel\(frame, opts\)([\s\S]*?)\nend/.exec(skin) || [])[1] || '';
+console.log('\n[24] 织纹混合模式：面板 ADD / 血条 BLEND，且主题重涂不回退');
+check('BarWeave 支持 blend 选项并写进 mark，重涂不回退默认 BLEND',
+      /local blend = opts\.blend or Marked\(bar, "weaveBlend"\) or "BLEND"/.test(barWeave)
+      && /weave:SetBlendMode\(blend\)/.test(barWeave)
+      && /Mark\(bar, "weaveBlend", blend\)/.test(barWeave));
+check('窗口大板与凹槽织纹都显式走 ADD（血条路径没传 blend）',
+      /blend = "ADD"/.test(panelFn)
+      && (skin.match(/blend = "ADD"/g) || []).length >= 2
+      && /Widget:BarWeave\(frame, \{ alpha = opts\.weaveAlpha \}\)/.test(widget));
+check('面板织纹 ADD 混合不新增材质/层，只写我们自己的 texture',
+      /weave:SetBlendMode\(blend\)/.test(barWeave)
+      && !/SetBlendMode\("ADD"\)/.test(barWeave.replace(/weave:SetBlendMode\(blend\)/g, '')));
+
+// [25] 2026-12-01 槽位织纹：统一主题 weave 色 + 机密尺寸门 + 独立重涂表。
+const materialFn = (/function Widget:ButtonMaterial\(frame, opts\)([\s\S]*?)\nend/.exec(widget) || [])[1] || '';
+console.log('\n[25] 槽位织纹：主题色 + 尺寸安全门 + 独立重涂');
+check('槽位织纹每次重涂都重取主题 weave 档（显式 r/g/b 仍优先），不写死白色也不缓存旧色',
+      /if opts\.r ~= nil then/.test(materialFn)
+      && /cr, cg, cb = Color:GetSurface\("weave"\)/.test(materialFn)
+      && /weave:SetVertexColor\(cr or 1, cg or 1, cb or 1, weaveAlpha\)/.test(materialFn)
+      && !/local wr, wg, wb = opts\.r, opts\.g, opts\.b/.test(widget)
+      && !/weave:SetVertexColor\(opts\.r or 1, opts\.g or 1, opts\.b or 1, opts\.weaveAlpha or 0\.25\)/.test(widget));
+check('FitWeave 与 PollWatch 尺寸比较都过 Secrets.Number（12-01 taint 判例）',
+      (materialFn.match(/Secrets\.Number\(raw[WH]\)/g) || []).length >= 4
+      && /if not fw or not fh then return end/.test(materialFn)
+      && /if w and h and \(w ~= lastW or h ~= lastH\) then/.test(materialFn)
+      && !/local w, h = frame:GetWidth\(\), frame:GetHeight\(\)/.test(materialFn));
+check('槽位重涂走独立弱表，不覆盖 themed[frame] 的边框/底色条目',
+      /local slotPaints = setmetatable\(\{\}, \{ __mode = "k" \}\)/.test(widget)
+      && /slotPaints\[frame\] = PaintWeave/.test(materialFn)
+      && !/themed\[frame\] = \{ kind = "slotweave"/.test(widget)
+      && /for frame, paint in pairs\(slotPaints\) do/.test(widget)
+      && /function Widget:RefreshThemes\(rescale\)/.test(widget));
+check('槽位织纹不新增材质/层，仍复用 monet_stripe_weave + ADD',
+      /weave:SetTexture\(Media\.texture\["monet_stripe_weave"\], "REPEAT", "REPEAT"\)/.test(materialFn)
+      && /weave:SetBlendMode\("ADD"\)/.test(materialFn));
+
+// [26] 2026-12-01 执行级抽样抓到的回归：重涂必须覆盖面板 / 凹槽织纹，且不能缓存旧主题色。
+const refreshFn = (/function Widget:Refresh\(frame, opts\)([\s\S]*?)\nend/.exec(widget) || [])[1] || '';
+console.log('\n[26] 主题重涂覆盖面板 / 凹槽织纹（执行级抽样回归）');
+check('Widget:Refresh 的 frame 分支在挂过织纹时补一次 BarWeave',
+      /if opts\.weave and opts\.weaveAlpha ~= nil then/.test(refreshFn)
+      && /Widget:BarWeave\(frame, \{ alpha = opts\.weaveAlpha \}\)/.test(refreshFn)
+      && /不传 blend/.test(refreshFn));
+check('槽位画笔不缓存主题色（换地图不会停在旧色）',
+      !/if wr == nil then wr, wg, wb = Color:GetSurface/.test(widget)
+      && /slotPaints\[frame\] = PaintWeave/.test(widget));
+
 console.log('\n' + (bad === 0 ? '全部通过' : bad + ' 项未通过'));
 process.exit(bad === 0 ? 0 : 1);

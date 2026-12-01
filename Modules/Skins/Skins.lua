@@ -241,6 +241,13 @@ function M:SweepChrome(frame)
     end
 end
 
+--- 窗口大板织纹默认档（2026-12-01 作者口径「全部纯色不好看」）：
+--- 面板织纹走 ADD 后 0.12 ≈ 12/255 核心线差、且暗底亮底一致（BLEND 在塔纳利斯只有 3/255）。
+--- 比内容凹槽（0.14）淡一档 —— 大板只在标题／边框那一圈露出，太浓会抢内容。
+--- 复用既有 monet_stripe_weave（零新增材质），挂在 Skin:Panel 自己的背板上（零新增层），
+--- 主题切换随 themed 表重涂。要关传 panel = { weave = false }。
+local WINDOW_WEAVE_ALPHA = 0.12
+
 --- The common window treatment: fade the frame's *own* chrome (not its children, so icons stay intact), hang a Monet backplate under it, restyle title and close button.
 -- @param opts { layer, inset, panel = Widget:Theme opts, titleSize, noTitle = true, noClose = true, inset = true|{opts} }
 function M:SkinWindow(frame, opts)
@@ -248,7 +255,20 @@ function M:SkinWindow(frame, opts)
     opts = opts or {}
 
     Skin:Strip(frame, opts.strip)
-    Skin:Panel(frame, opts.panel)
+    -- 织纹默认档只注入**窗口大板**这一入口，小控件 / 按钮底绝不受影响。
+    -- 浅拷贝：多扇窗共用同一张 panel 参数表时，不能把 weave 写回那张共享表。
+    local panelOpts = opts.panel
+    if panelOpts ~= false then
+        if panelOpts == nil then
+            panelOpts = { weave = WINDOW_WEAVE_ALPHA }
+        elseif panelOpts.weave == nil then
+            local copy = {}
+            for k, v in pairs(panelOpts) do copy[k] = v end
+            copy.weave = WINDOW_WEAVE_ALPHA
+            panelOpts = copy
+        end
+    end
+    Skin:Panel(frame, panelOpts)
 
     -- 正文凹槽那一档（insetFrame.bg）：窗口有 `.Inset` 就补 lost 底 + 我们的凹槽边框，没有就什么都不做
     -- （Skin:InsetWell 自带这层判断）。`inset = true` 用默认档；要调底色/边框传 `inset = { bgSurface=..., ... }`。

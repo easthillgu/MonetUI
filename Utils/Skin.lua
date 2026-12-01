@@ -139,6 +139,8 @@ end
 
 EventBus:Register("MONETUI_THEME_CHANGED", function()
     Skin:RefreshThemes()
+    Skin:RefreshSheens()
+    Skin:RefreshWellRules()
 end)
 
 -- ---------------------------------------------------------------------------
@@ -1343,9 +1345,12 @@ function Skin:Panel(frame, opts)
     -- 装饰斜纹底（可选，2026-11-20）：挂在**我们自己的**背板上，走 Widget:BarWeave 的
     -- 平铺口径（REPEAT + 1 texel/物理像素，45° 不歪）。数字 = alpha，true = 0.12。
     -- 只写我们自己的 region，不碰暴雪对象；重复调用幂等（Marked "weave" 去重）。
+    -- 2026-12-01：面板织纹走 ADD 而非血条的 BLEND —— BLEND 在亮地图上增益塌到 3/255，
+    -- ADD 的增益与底色无关（0.10 ≈ Δ10），任务窗的斜纹早就是这个混合模式。
     if opts.weave and Widget and Widget.BarWeave then
         pcall(Widget.BarWeave, Widget, bg, {
             alpha = type(opts.weave) == "number" and opts.weave or 0.12,
+            blend = "ADD",
         })
     end
 
@@ -1437,23 +1442,126 @@ end
 --- `SURFACE_FILL`）；**精细**靠这两条 1px —— 纯平涂的矩形永远像一块灰板，加上"上亮下暗"的
 --- 内沿就成了有厚度的一块玻璃。只加**我们自己的**贴图到我们自己的背板上，不碰暴雪对象。
 --- 幂等（`sheen` 标记）；只给 `Skin:Panel` 那种大面积底衬用，小控件不铺（会显脏）。
+---
+--- 两条口径（2026-12-01）：
+--- ① **1 物理像素**：`Widget:HeaderRule` / `Widget:Hairline` 都走 `Media:SnapUnit(1)` +
+---    texel snapping；这里以前写裸 `1`，在本客户端 1.2 有效缩放下是 1.2 物理像素，
+---    玻璃边反而是整块 UI 里唯一发虚的线。跟它们对齐。
+--- ② **颜色跟着环境走**（DESIGN-LANGUAGE §3）：以前是固定白 0.05 / 黑 0.16（现下沿 0.11，
+---    上亮下暗从 3:1 收到 ~2:1，避免头轻脚重），
+---    亮地图白线消失、暗地图黑线消失。改用 `edge`（顶）/ 表面 `panel`（底）同色相档，
+---    alpha 两档原样不动；主题切换由 `RefreshSheens` 重涂，不新增材质、不增层。
+local sheens = setmetatable({}, { __mode = "k" })
+
+local function PaintSheen(bg, top, bot)
+    local r, g, b = Color:GetEdge()
+    pcall(top.SetVertexColor, top, r, g, b, 0.05)
+    if bot then
+        r, g, b = Color:GetSurface("panel")
+        pcall(bot.SetVertexColor, bot, r, g, b, 0.11)
+    end
+    sheens[bg] = { top, bot }
+end
+
+--- 主题换了要重涂：和 Skin.tinters 分开一张弱表，背板被回收就自动消失，
+--- 不需要逐个登记 / 注销回调（玻璃边跟着背板活，关皮肤时背板本身会被 Track 收走）。
+function Skin:RefreshSheens()
+    for bg, pair in pairs(sheens) do
+        if bg and pair then PaintSheen(bg, pair[1], pair[2]) end
+    end
+end
+
 function Skin:PanelSheen(bg)
     if not bg or Marked(bg, "sheen") then return end
     Mark(bg, "sheen", true)
+    local px = Media and Media.SnapUnit and Media:SnapUnit(1) or 1
     local top = bg:CreateTexture(nil, "BORDER")
     if not top then return end
     top:SetColorTexture(1, 1, 1, 0.05)
-    top:SetPoint("TOPLEFT", bg, "TOPLEFT", 1, -1)
-    top:SetPoint("TOPRIGHT", bg, "TOPRIGHT", -1, -1)
-    top:SetHeight(1)
+    top:SetPoint("TOPLEFT", bg, "TOPLEFT", px, -px)
+    top:SetPoint("TOPRIGHT", bg, "TOPRIGHT", -px, -px)
+    top:SetHeight(px)
+    if top.SetSnapToPixelGrid then pcall(top.SetSnapToPixelGrid, top, true) end
+    if top.SetTexelSnappingBias then pcall(top.SetTexelSnappingBias, top, 0) end
     Mark(top, "art", true)
     local bot = bg:CreateTexture(nil, "BORDER")
     if bot then
-        bot:SetColorTexture(0, 0, 0, 0.16)
-        bot:SetPoint("BOTTOMLEFT", bg, "BOTTOMLEFT", 1, 1)
-        bot:SetPoint("BOTTOMRIGHT", bg, "BOTTOMRIGHT", -1, 1)
-        bot:SetHeight(1)
+        bot:SetColorTexture(0, 0, 0, 0.11)
+        bot:SetPoint("BOTTOMLEFT", bg, "BOTTOMLEFT", px, px)
+        bot:SetPoint("BOTTOMRIGHT", bg, "BOTTOMRIGHT", -px, px)
+        bot:SetHeight(px)
+        if bot.SetSnapToPixelGrid then pcall(bot.SetSnapToPixelGrid, bot, true) end
+        if bot.SetTexelSnappingBias then pcall(bot.SetTexelSnappingBias, bot, 0) end
         Mark(bot, "art", true)
+    end
+    PaintSheen(bg, top, bot)
+end
+
+--- 内容区织纹默认档（2026-12-01 作者口径「全部纯色不好看」）：
+--- 面板织纹走 ADD 混合后增益与底色无关：0.14 ≈ 14/255 的核心线差，读得出布纹又不脏。
+--- 0.18 是 BLEND 时代的补偿值（亮底实测只有 Δ1–5），切 ADD 后必须收回，否则偏亮。
+--- 已有显式 weave 的调用点（宠物日志 0.08 / 成就 0.08 / 银行 0.14 / 任务 0.10）原样保留；
+--- 要关掉某处传 weave = false，绝不在 Well 内部改调用方那份参数表。
+local WELL_WEAVE_ALPHA = 0.14
+
+--- 凹槽内沿发丝线（2026-12-01「层次感如何加强」第一条）：
+--- 背景分层靠**色阶差 + 发丝线**，不靠装饰件。凹槽的 Skin:Panel 已经有一圈主题边框
+--- （外沿、edge 色、0.65），这里在它**内侧**再压一圈更淡的同色细线（0.28），构成
+--- 「外沿强 / 内沿弱」的双线层次 —— 内容区与窗框的边界由线定义，不再全靠明度差。
+--- 这正是底层三档合成后只差 5–6/255、CR 1.06–1.09 时仍能把层级读出来的原因。
+--- 零新增材质（复用 monet_hairline）、零新增层（挂在背板自己的 ARTWORK 层）。
+--- **四边全部两点锚定，绝不读 frame 尺寸** —— 12-01 Backdrop taint 判例：拿保护框的
+--- 机密尺寸做算术 / 传 API 会污染执行环境。这里只用 parent 的相对锚点 + 固定偏移。
+local wellRules = setmetatable({}, { __mode = "k" })
+
+local function PaintWellRule(bg)
+    local lines = wellRules[bg]
+    if not lines then return end
+    local r, g, b = Color:GetEdge()
+    for i = 1, #lines do
+        pcall(lines[i].SetVertexColor, lines[i], r, g, b, 0.28)
+    end
+end
+
+function Skin:RefreshWellRules()
+    for bg in pairs(wellRules) do
+        PaintWellRule(bg)
+    end
+end
+
+--- @param bg 我们自己的凹槽背板（Marked skinPlate）
+function Skin:WellInsetRule(bg)
+    if not bg or Marked(bg, "wellRule") or type(bg.CreateTexture) ~= "function" then return end
+    local px = Media and Media.SnapUnit and Media:SnapUnit(1) or 1
+    local gap = px * 2   -- 与外沿主题边框之间留一条缝，双线才读得出是两笔
+    local lines = {}
+    -- { 起点, 终点, 起点偏移x, 起点偏移y, 终点偏移x, 终点偏移y, 是横线 }
+    local specs = {
+        { "TOPLEFT",     "TOPRIGHT",     gap,  -gap, -gap, -gap, true  },
+        { "BOTTOMLEFT",  "BOTTOMRIGHT",  gap,   gap, -gap,  gap, true  },
+        { "TOPLEFT",     "BOTTOMLEFT",   gap,  -gap,  gap,  gap, false },
+        { "TOPRIGHT",    "BOTTOMRIGHT", -gap,  -gap, -gap,  gap, false },
+    }
+    for i = 1, #specs do
+        local s = specs[i]
+        local tex = bg:CreateTexture(nil, "ARTWORK")
+        if tex then
+            tex:SetTexture(Media.texture["monet_hairline"])
+            tex:ClearAllPoints()
+            tex:SetPoint(s[1], bg, s[1], s[3], s[4])
+            tex:SetPoint(s[2], bg, s[2], s[5], s[6])
+            if s[7] then tex:SetHeight(px) else tex:SetWidth(px) end
+            if tex.SetSnapToPixelGrid then pcall(tex.SetSnapToPixelGrid, tex, true) end
+            if tex.SetTexelSnappingBias then pcall(tex.SetTexelSnappingBias, tex, 0) end
+            -- 不标 art 会被 SweepDeep 当暴雪美术压成 α0（HeaderRule 判例）
+            Mark(tex, "art", true)
+            lines[#lines + 1] = tex
+        end
+    end
+    if #lines > 0 then
+        wellRules[bg] = lines
+        Mark(bg, "wellRule", lines)
+        PaintWellRule(bg)
     end
 end
 
@@ -1549,23 +1657,27 @@ function Skin:Well(frame, region, opts)
         if opts.weave and Widget and Widget.BarWeave then
             local ok, weave = pcall(Widget.BarWeave, Widget, region, {
                 alpha = type(opts.weave) == "number" and opts.weave or 0.12,
+                blend = "ADD",   -- 面板装饰织纹与 Skin:Panel 同口径（血条仍 BLEND）
             })
             if ok and weave then Mark(weave, "art", true) end  -- 防后续的 Strip 把它当暴雪美术压掉
         end
         return region
     end
-    return self:Panel(region, {
+    local bg = self:Panel(region, {
         host        = frame,
         bgSurface   = opts.bgSurface or "lost",
         bgAlpha     = opts.bgAlpha or 0.96,
         borderKey   = opts.borderKey,
         borderAlpha = opts.borderAlpha,
         thickness   = opts.thickness or 1,
-        weave       = opts.weave,   -- 装饰斜纹底（可选，2026-11-20）：转给 Skin:Panel 挂在我们自己的背板上
+        -- 织纹：显式值（含 false 关闭）优先，没传走默认档；只写我们自己的背板上的 texture
+        weave       = opts.weave == nil and WELL_WEAVE_ALPHA or opts.weave,
         -- **留白**（作者口径 11-14）：凹槽的板往里退 2 —— 内容区与窗框之间留一条缝，
         -- 面板才有"呼吸"。只退我们自己的板，暴雪的布局一动不动。
         inset       = opts.inset or 4,
     })
+    if bg then self:WellInsetRule(bg) end
+    return bg
 end
 
 --- A backplate for a control that already sits inside a panel, drawn *under* the control (buttons / drop-downs / edit boxes).

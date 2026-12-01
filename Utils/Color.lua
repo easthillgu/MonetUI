@@ -23,6 +23,13 @@ end
 local Color = {}
 ns.Color = Color
 
+--- 表面系数（唯一真相）：Widget 画底衬 / 边框，本文件判对比，都读这两张表。
+--- 以前它们住在 Widget.lua 的 local 里，而 §8.123 的判定行在 Color.lua —— 判定口径
+--- 一变（11-14 通透化 bgAlpha 0.96 × panel 0.60）账本还按旧的不透明板算，蓝边在
+--- 沙漠底上实际只有 2.75 却报 4.86 全绿。收口到这里，两处再也漂不了。
+Color.SURFACE_FILL = { panel = 0.60, lost = 0.42, hover = 0.55 }
+Color.SURFACE_BORDER = 0.65
+
 -- Palette used when LibMonetColor is missing or the user turns the engine off.
 -- 2026-11-12 作者拍板：默认配色 = 河林（mapID 2548，h=137.6 s=0.305 l=0.269）。
 -- signature 3 + primary 的数值是**实机**把河林环境喂给引擎公共函数
@@ -54,8 +61,14 @@ local SURFACE_KEYS = { "disabled", "panel", "hover", "lost", "weave", "fill" }
 local SURFACE_STEPS = {
     disabled = 7,   -- 禁用控件底（美术提升 ⑥）：比 panel 低一档，靠明度读"不可用"，不靠压 alpha
     panel = 10,   -- 窗口底衬：近乎无光，只负责承托内容
-    hover = 13,   -- 悬停底衬：只比面板亮 3 L*，读作"亮了一点"而不是"换了一块板"
-    lost  = 28,   -- 掉血空槽：比面板亮一档，"少了的那截血"要看得出来
+    hover = 16,   -- 悬停底衬：12-01 从 13 提到 16 —— 原 +3 L* 在半透明合成后只差 6/255
+                  -- （河林）到 10/255（塔纳利斯），读作"没变化"；+6 后为 8–12/255、CR 1.12–1.18。
+                  -- 透明度仍保持 0.55：12-01 实测 alpha 拉齐到 0.60 反而让差异缩到 5/255
+                  -- （原本的 alpha 差让 hover 透出更亮的世界色，实际帮了忙，不能抹平）。
+    lost  = 23,   -- 掉血空槽：12-01 从 28 收窄到 23 —— 原值让 hover(13)→lost(28) 突跳 15 L*，
+                  -- 与挤成一团的底三档（CR 1.06–1.09）断开；23 把这段收到 10，同时把
+                  -- lost→fill(46) 从 18 拉到 23，空槽与血条填充更分明。凹槽另有内沿发丝线
+                  -- 定义边界（Skin:WellInsetRule），不再靠大色差硬撑层级。
     weave = 40,   -- 织纹发丝线：压在空槽之上、比填充暗，读作布纹而不抢血量
     fill  = 46,   -- 血条填充：整条里最亮的一档
 }
@@ -320,6 +333,9 @@ local CONTRACT_ROWS = {
 -- @param env Color:Environment() 的环境色，nil 表示拿不到
 local function enforceContrast(s, t, env, minCR)
     local adj = { applied = false, minContrast = minCR, fillHue = false, barFixed = false }
+    -- 玩家真正看到的那块窗底：0.96 是 DESIGN-LANGUAGE §2 的常规窗底档，乘上 Widget
+    -- 的通透系数才是画出来的颜色（河林 ≈0.576，正文凹槽另算）。边框判据和账本都用它。
+    local windowPlate = env and composite(s.panel, 0.96 * (Color.SURFACE_FILL.panel or 1), env) or nil
 
     -- 老 vendored 副本没有 1.2.0 工具函数：整层静默跳过，回到升级前观感（同 surfaceColor 的降级）。
     local toolsReady = LMC
@@ -383,12 +399,19 @@ local function enforceContrast(s, t, env, minCR)
         -- **注意顺序**：computeSurface 已经用旧的 theme.neutral 算过 lost / weave 两档。
         -- 这里只改文字色，不重算凹槽底色 —— 凹槽保持原样、文字提亮，正文/凹槽的对比反而更好。
 
-        -- ④ 边框：Atlas 17 区实测 4.86–8.11 全过线；只有 envL 极高的合成场景才掉到 3 以下。
-        --    真掉下去时只推 edge 的 L*（保色相/饱和），不动「边框 = 环境反色」这条色相准则。
+        -- ④ 边框：账本以前拿 edge 和**不透明 panel** 比（Atlas 4.86–8.11 全绿），
+        --    忽略了窗底是半透明的、世界会透上来。换成合成板后河林 6.07 仍达标（零改动），
+        --    但塔纳利斯 2.75、灰谷 2.61 等 5 张暖色地图连"画到全不透明"都过不了 3.0 ——
+        --    蓝边在沙漠底上糊成灰，就是作者报的"线条不够清楚"。
+        --    **按最实可达成色判**（alpha=1）：通透度是 Widget 的视觉决定，不该靠把线画死
+        --    来补对比；只在颜色本身扛不住时才推 edge 的 L*，保色相/饱和，
+        --    不动「边框 = 环境反色」这条准则，也不动河林默认。
         local edge = { r = t.edge.r, g = t.edge.g, b = t.edge.b }
-        if crOf(edge, s.panel) < CR_EDGE then
-            local fixed = solveCR(edge, { { against = s.panel, min = CR_EDGE } },
-                                  (lightnessOf(s.panel) or 0) < 50, CR_L_LO, CR_L_HI)
+        if windowPlate and crOf(edge, windowPlate) < CR_EDGE then
+            local plateL = lightnessOf(windowPlate) or 50
+            local bright = (lightnessOf(edge) or 0) > plateL
+            local fixed = solveCR(edge, { { against = windowPlate, min = CR_EDGE } },
+                                  bright, CR_L_LO, CR_L_HI)
             if fixed then
                 adj.edgeFrom = lightnessOf(edge)
                 t.edge.r, t.edge.g, t.edge.b = fixed.r, fixed.g, fixed.b
@@ -411,7 +434,8 @@ local function enforceContrast(s, t, env, minCR)
     s.cr.textPlate  = env and contrastOf(t.neutral, composite(s.panel, CR_PLATE_ALPHA, env)) or nil
     s.cr.textLost   = contrastOf(t.neutral, s.lost)
     s.cr.textFill   = contrastOf(t.neutral, s.fill)
-    s.cr.edgePanel  = contrastOf(t.edge, s.panel)
+    -- 边框↔底板改成"玩家看到的那一块"：半透明窗底合成世界后再判，和不透明 RGB 两两比不是一回事。
+    s.cr.edgePanel  = windowPlate and contrastOf(t.edge, windowPlate) or contrastOf(t.edge, s.panel)
     if s.levels then s.levels.fill = lightnessOf(s.fill) end
 
     s.minContrast = minCR

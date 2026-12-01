@@ -45,20 +45,15 @@ local WATCH_VIS_TTL = 0.3
 --- 驱动循环遇到暂停中的框时用它替下监听表：状态照常推进，但一个回调都不跑。
 local idleList = {}
 
---- 底衬"通透度"：按 `bgSurface` 档位乘在调用点 alpha 上（只作用于底衬，不碰条填充/织纹/文字）。
+--- 底衬"通透度"与边框收细系数：**真相在 Color.lua**（§8.123 的对比判定也读它们）。
 --- 作者口径 11-14：「很多大块的灰色，不够通透」—— 大面积面不再接近全不透明。
 ---   panel  0.60 → 窗底 0.96 落地 ≈0.58
 ---   lost   0.42 → 正文凹槽 0.96 落地 ≈0.40（**大块灰的主源**）
----   hover  0.55 → 悬停底：比常态亮一档，但不比常态更实
-local SURFACE_FILL = {
-    panel = 0.60,
-    lost  = 0.42,
-    hover = 0.55,
-}
-
---- 边框 alpha 的收细系数：1px 全不透明是"实心盒子"感的另一半来源。
---- 只乘 alpha，不改色相；显式 `borderAlpha = 0` 仍是 0（那些是"不要边"的调用点）。
-local SURFACE_BORDER = 0.65
+---   hover  0.55 → 悬停底：比常态更透一点（12-01 实测这档 alpha 差**不能**抹平：
+---           暗环境里它透出更亮的世界色，反而帮 hover 拉开；真正该改的是 L* 阶梯）
+--- 显式 `borderAlpha = 0` 仍是 0（那些是"不要边"的调用点）。
+local SURFACE_FILL = Color.SURFACE_FILL
+local SURFACE_BORDER = Color.SURFACE_BORDER
 
 --- 订阅表的**快照**：回调里可能自己 `Widget:Unwatch`（例如"凹槽显示时补铺"那种一次性的），
 --- 那会 `table.remove` 掉**正在遍历**的那张表 —— 后面 `list[i]` 就成了 nil
@@ -737,6 +732,9 @@ ns.Widget = Widget
 
 -- weak keys so hidden / discarded widgets do not leak
 local themed = setmetatable({}, { __mode = "k" })
+-- 槽位织纹的画笔单独存：ButtonMaterial 的框多半也在 themed 里（边框/底色重涂），
+-- 两者必须互不覆盖。弱键，按钮 GC 后自动清。
+local slotPaints = setmetatable({}, { __mode = "k" })
 
 -- Shading is geometry, not art: a StatusBar's texture is a flat tintable base colour and the volume
 -- comes from a gradient set at runtime, along the bar's own axis.  Baking the ramp into the texture
@@ -1152,6 +1150,13 @@ function Widget:BarWeave(bar, opts)
     if not bar then return nil end
     opts = opts or {}
 
+    -- 混合模式（2026-12-01 面板织纹判例）：血条沿用默认 BLEND（0.85 的灰布要盖住
+    -- 空槽色），窗口大板 / 内容凹槽走 ADD —— 任务窗 Quest.lua 的织纹早就是 ADD。
+    -- BLEND 在亮底上几近消失（塔纳利斯 0.18 只剩 Δ5），ADD 的增益与底色无关
+    -- （0.14 ≈ Δ14），才是「环境色驱动」该有的读感。写进 mark：主题重涂 /
+    -- SyncBarFill 再调本函数时即使没带 blend，也不会被悄悄切回 BLEND。
+    local blend = opts.blend or Marked(bar, "weaveBlend") or "BLEND"
+
     local weave = Marked(bar, "weave")
     if not weave then
         -- Same layer as the bar's other background textures (BACKGROUND, sublevel 0) and
@@ -1174,19 +1179,33 @@ function Widget:BarWeave(bar, opts)
     -- it while the horizontal span stays exact would sample x and y at different densities and
     -- tilt the 45° hatch on fractional scales.  With both axes on the same Mult(), the angle is
     -- 45° for every bar size, including a 1px power bar.
-    local mult = Media:Mult()
-    local width = opts.width or (bar:GetWidth() or 1)
-    local height = opts.height or (bar:GetHeight() or 2)
-    local cols = math.max(0, width / (mult * WEAVE_SIZE))
-    local v0 = 1 / WEAVE_SIZE
-    local v1 = v0 + height / (mult * WEAVE_SIZE)
-    weave:SetTexCoord(0, cols, v0, v1)
+    -- 尺寸机密时**不写 texcoord**（2026-12-01 实机判例，与 System.lua 的 SizeReadable 同源）：
+    -- 保护框（战斗中的单位菜单等）的 GetWidth()/GetHeight() 是机密数。以前这里直接拿它做除法、
+    -- 再把 cols 传给 SetTexCoord —— 那一步把执行环境污染成 tainted by MonetUI；随后暴雪自己的
+    -- Backdrop 布局回调在同一上下文里读机密 width 做 width - edgeSize，抛
+    -- `Backdrop.lua:226 … while execution tainted by 'MonetUI'`（宿主帧是 MenuPlate）。
+    -- 走 Secrets.Number 过一道门：读不出就不写 texcoord（贴图保留默认 0..1 铺满），
+    -- 主题色照涂、themed 登记照做，等尺寸可读那趟刷新再补上正确的平铺坐标。
+    local rawW = opts.width or (bar.GetWidth and bar:GetWidth())
+    local rawH = opts.height or (bar.GetHeight and bar:GetHeight())
+    local width  = Secrets and Secrets.Number and Secrets.Number(rawW) or nil
+    local height = Secrets and Secrets.Number and Secrets.Number(rawH) or nil
+    if width and height then
+        local mult = Media:Mult()
+        local cols = math.max(0, width / (mult * WEAVE_SIZE))
+        local v0 = 1 / WEAVE_SIZE
+        local v1 = v0 + height / (mult * WEAVE_SIZE)
+        weave:SetTexCoord(0, cols, v0, v1)
+    end
 
     local r, g, b = Color:GetSurface("weave")
     -- 浓度可以被调用方钉住（Widget:BarWeaveDensity）。留一个 mark 而不是每次传参：
     -- 主题刷新 / SyncBarFill 会反复调本函数，靠参数传会互相覆盖回默认值。
     local alpha = Marked(bar, "weaveDensity") or opts.alpha or 0.85
     weave:SetVertexColor(r, g, b, alpha)
+    -- 只写我们自己的 texture；幂等，theme 重涂带不带 blend 都保持同一模式。
+    weave:SetBlendMode(blend)
+    Mark(bar, "weaveBlend", blend)
 
     -- The ground follows the theme like the flat background does.
     local entry = themed[bar]
@@ -1496,14 +1515,29 @@ function Widget:ApplyBackdrop(frame, opts)
     -- "attempt to perform arithmetic on local 'width' (a secret number value, while execution tainted by 'MonetUI')"
     -- （2026-11-30 实机判例：战斗里右键单位框弹的保护菜单，它的孩子底板尺寸就是机密的）。
     -- 记一笔 pending 直接跳过，`Refresh` 下次碰到尺寸可读再补建。
-    local isSecret = _G.issecretvalue
-    if type(isSecret) == "function" then
+    -- 2026-12-01 复犯判例：这里以前只问 `issecretvalue`，但那只是"值是不是机密"，
+    -- 不是"此刻能不能拿它做算术"（`Secrets.lua` 的 CanRead 注释讲的就是这条区别）。
+    -- 保护菜单里存在 issecretvalue=false 而 canaccessvalue=false 的上下文 —— 旧门放过，
+    -- SetBackdrop 随后在 tainted by MonetUI 的栈里让 Backdrop.lua:226 拿机密宽做算术而抛错。
+    -- 统一走 Secrets.Number（内部先 CanRead 再 Add0，读不出返回 nil）；没有 Secrets 的老构建
+    -- 退回原来的 issecretvalue 判据，行为不变。
+    local readable
+    if Secrets then
         local okW, w = pcall(frame.GetWidth, frame)
         local okH, h = pcall(frame.GetHeight, frame)
-        if not (okW and okH) or isSecret(w) or isSecret(h) then
-            Mark(frame, "backdropPending", true)
-            return
+        readable = okW and okH and Secrets.Number(w) ~= nil and Secrets.Number(h) ~= nil
+    else
+        readable = true
+        local isSecret = _G.issecretvalue
+        if type(isSecret) == "function" then
+            local okW, w = pcall(frame.GetWidth, frame)
+            local okH, h = pcall(frame.GetHeight, frame)
+            readable = okW and okH and not isSecret(w) and not isSecret(h)
         end
+    end
+    if not readable then
+        Mark(frame, "backdropPending", true)
+        return
     end
     Mark(frame, "backdropPending", nil)
     local bd = Marked(frame, "backdrop")
@@ -1613,6 +1647,15 @@ function Widget:Refresh(frame, opts)
             if ba ~= 0 then ba = ba * SURFACE_BORDER end
             frame:SetBackdropBorderColor(r, g, b, ba)
         end
+
+        -- 面板 / 凹槽的装饰织纹也要跟着主题走（12-01 执行级抽样）：
+        -- Skin:Panel / Skin:Well 先 Widget:Theme(bg, ..) 登记（kind="frame"），之后才
+        -- BarWeave 把 weave 贴图与 alpha 记回 themed[frame]。上面的 "bar" 分支够不着
+        -- frame 类，以前换地图后大板 / 凹槽的斜纹会停在旧主题色，只有按钮在重涂。
+        -- 不传 blend：BarWeave 从 weaveBlend mark 读回 ADD，不会退回血条的 BLEND。
+        if opts.weave and opts.weaveAlpha ~= nil then
+            Widget:BarWeave(frame, { alpha = opts.weaveAlpha })
+        end
     end
 end
 
@@ -1720,6 +1763,10 @@ function Widget:RefreshThemes(rescale)
             end
             Widget:Refresh(frame, opts)
         end
+    end
+    -- 槽位织纹独立于 themed（按钮常同时登记了边框/底色），这里只重涂织纹顶点色。
+    for frame, paint in pairs(slotPaints) do
+        if frame and paint then pcall(paint) end
     end
 end
 
@@ -1880,9 +1927,13 @@ function Widget:Highlight(frame, alpha)
 end
 
 --- The Monet button/slot "material": a seamless weave tile laid UNDER the content (this is the Andromeda/NDui "tiled backdrop texture" step, drawn from scratch) plus an ADD-blended top-lit gradient sheen (monet_barfill) OVER the content.
--- Both layers are near-white and tintable, so one theme colour drives the whole material; purely additive -- two texture regions, the frame itself untouched, which keeps it safe on Blizzard secure buttons.
+-- Both layers are tintable, so one theme colour drives the whole material; purely additive -- two texture regions, the frame itself untouched, which keeps it safe on Blizzard secure buttons.
 -- Weave uses ADD blend (same as Andromeda's BackdropStripes): on a black 0.25 well it adds a faint cloth brightening instead of covering; the vertex alpha (default 0.25) is the strength.
 --   opts.weaveAlpha / opts.alpha  strength of weave / sheen (defaults 0.25 / 0 -- the通透 style: no white wash, faint cloth only);  opts.r,g,b tint;  opts.weaveLayer,Sublevel / layer,Sublevel draw layers (BACKGROUND/2, OVERLAY/1)
+-- 2026-12-01：织纹颜色从固定白改成 `Color:GetSurface("weave")`，与窗口大板 / 凹槽同色系；
+-- 画笔挂独立弱表 slotPaints，Widget:RefreshThemes 末尾遍历重涂，只写顶点色、不碰几何与脚本
+-- （AGENTS 禁用的全局 hooksecurefunc(SetPoint) 那套坚决不上）。opts.r/g/b 显式传入仍优先。
+-- 主题色每次重涂都重新取，不缓存进闭包 —— 缓存会让换地图后按钮停在旧色。
 function Widget:ButtonMaterial(frame, opts)
     if Marked(frame, "material") then return Marked(frame, "material") end
     opts = opts or {}
@@ -1896,10 +1947,17 @@ function Widget:ButtonMaterial(frame, opts)
     -- ADD blend (Andromeda style): the hatch brightens the black well instead of painting over it,
     -- so a low vertex alpha reads as faint cloth grain rather than a grey wash.
     weave:SetBlendMode("ADD")
+    -- 尺寸安全门（2026-12-01 Backdrop taint 判例，与 BarWeave 同源）：ButtonMaterial
+    -- 会套到暴雪的受保护按钮（收养的宠物条 / 姿态条），战斗中它们的 GetWidth()/GetHeight()
+    -- 是机密数。以前这里直接拿来做除法再传 SetTexCoord，会污染执行环境；改走 Secrets.Number，
+    -- 读不出就保留默认 0..1 铺满，等尺寸可读那趟再补正。同样不能在 PollWatch 里比较机密值。
     local function FitWeave()
+        local okW, rawW = pcall(frame.GetWidth, frame)
+        local okH, rawH = pcall(frame.GetHeight, frame)
+        local fw = okW and Secrets and Secrets.Number and Secrets.Number(rawW) or nil
+        local fh = okH and Secrets and Secrets.Number and Secrets.Number(rawH) or nil
+        if not fw or not fh then return end
         local mult = Media:Mult()
-        local fw = frame:GetWidth() or 0
-        local fh = frame:GetHeight() or 0
         weave:SetTexCoord(0, math.max(0, fw / (mult * WEAVE_SIZE)),
             0, math.max(0, fh / (mult * WEAVE_SIZE)))
     end
@@ -1919,14 +1977,36 @@ function Widget:ButtonMaterial(frame, opts)
         Widget:PollWatch(frame, function()
             -- 用闭包里的 frame（不用 self:）：test-skin-lua 会把 Widget.lua 里的 self:X
             -- 当成 Widget 自己的方法去校验，而 GetWidth 是框体方法。
-            local w, h = frame:GetWidth(), frame:GetHeight()
-            if w ~= lastW or h ~= lastH then
+            -- 同样先过 Secrets.Number 再比较：机密尺寸直接 ~= 比较也会污染执行环境。
+            local okW, rawW = pcall(frame.GetWidth, frame)
+            local okH, rawH = pcall(frame.GetHeight, frame)
+            local w = okW and Secrets and Secrets.Number and Secrets.Number(rawW) or nil
+            local h = okH and Secrets and Secrets.Number and Secrets.Number(rawH) or nil
+            if w and h and (w ~= lastW or h ~= lastH) then
                 lastW, lastH = w, h
                 FitWeave()
             end
         end, 0.5)
     end
-    weave:SetVertexColor(opts.r or 1, opts.g or 1, opts.b or 1, opts.weaveAlpha or 0.25)
+    local weaveAlpha = opts.weaveAlpha or 0.25
+    local function PaintWeave()
+        -- 主题色**每次重取**，绝不缓存进闭包：MONETUI_THEME_CHANGED 会回来重涂，
+        -- 把第一次的值存成 upvalue 就会永久停在旧主题（12-01 执行级抽样探针抓到：
+        -- vcCalls 递增但颜色不变 —— 重涂跑了，涂的还是旧色）。
+        -- 显式 opts.r/g/b 是调用方钉死的，优先且刷新时保持不变。
+        local cr, cg, cb
+        if opts.r ~= nil then
+            cr, cg, cb = opts.r, opts.g, opts.b
+        else
+            cr, cg, cb = Color:GetSurface("weave")
+        end
+        weave:SetVertexColor(cr or 1, cg or 1, cb or 1, weaveAlpha)
+    end
+    PaintWeave()
+    -- 主题重涂：单独挂在弱表上（**不写 themed[frame]** —— 这些按钮多半已被 Widget:Theme
+    -- 登记，覆盖会丢掉边框/底色的重涂条目）。只重涂我们自己的 texture 顶点色，
+    -- 不动暴雪按钮的几何 / 脚本 / hook。
+    slotPaints[frame] = PaintWeave
 
     local sheen = frame:CreateTexture(nil, opts.layer or "OVERLAY", nil, opts.sublevel or 1)
     sheen:SetTexture(Media.texture["monet_barfill"])
