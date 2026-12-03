@@ -74,6 +74,29 @@ local TWEAKS = {
     { key = "noFog",       cvar = "volumefog",                             value = "0", label = "去体积雾（远景不蒙灰）" },
 }
 
+-- 2026-12-03：把作者在本机点过 EllesmereUI「优化系统设置」后的**当前实机值**收成一套可选预设。
+-- 只做机制借鉴（CVar 名是客户端事实），不复制它的代码；本插件默认不自动套用，玩家显式命令才写。
+-- 与 TWEAKS 开关互不接管：这一套是整体图形档，带自己的一次性备份/还原。
+local PERF_PRESET = {
+    { "graphicsShadowQuality",      "1" },
+    { "graphicsLiquidDetail",       "0" },
+    { "graphicsParticleDensity",    "4" },
+    { "graphicsSSAO",              "0" },
+    { "graphicsDepthEffects",       "0" },
+    { "graphicsComputeEffects",     "0" },
+    { "graphicsOutlineMode",        "0" },
+    { "graphicsTextureResolution",  "2" },
+    { "graphicsSpellDensity",       "2" },
+    { "graphicsProjectedTextures",  "1" },
+    { "graphicsViewDistance",       "0" },
+    { "graphicsEnvironmentDetail",  "0" },
+    { "graphicsGroundClutter",      "0" },
+    { "RAIDsettingsEnabled",        "0" },
+    { "ResampleAlwaysSharpen",      "1" },
+    { "Sound_EnableReverb",         "0" },
+    { "contrast",                   "75" },
+}
+
 local function TweakByKey(key)
     for i = 1, #TWEAKS do
         if TWEAKS[i].key == key then return TWEAKS[i] end
@@ -112,7 +135,8 @@ local FACTORY_VISION = {
     gamma                 = "1",
     brightness            = "55",
     contrast              = "75",
-    ffxGlow               = "0",
+    -- 2026-12-03：原快照写 0 会让亮部不再溢光、整屏发闷发灰；回到客户端默认 1。
+    ffxGlow               = "1",
 }
 
 -- 出厂默认开关组合（2026-11-16 按作者实机存档对齐：9 条全部默认开）。
@@ -124,10 +148,11 @@ local FACTORY_VISION = {
 -- 在账本里落一行 ✗ 空转，对面板 / 玩家零价值。
 local DEFAULT_SWITCHES = {
     cameraZoom = true, combatText = true, questGlow = true,
-    noDeathGray = true, sharpen = true, noWeather = true,
-    fewParticles = true, noFog = true,
+    noDeathGray = true, sharpen = true,
     damageTextOnly = true,
     spellDensity = true, raidSpellDensity = true,
+    -- noWeather / fewParticles / noFog 已从默认关掉：三条把天气、空气粒子和体积雾全灭，
+    -- 实机表现就是"灰蒙蒙、发平"。开关本身保留，玩家想要极简画面仍可自己打开。
 }
 
 -- 出厂默认的「增量」版本号。新存档铺一遍 DEFAULT_SWITCHES 就记成当前版本；
@@ -137,13 +162,14 @@ local DEFAULT_SWITCHES = {
 -- （老存档早于这个开关），也可能是「玩家自己关掉了」。两者不能靠 `== nil` 区分，
 -- 所以**新增的默认开条目必须逐版本点名**：只有这里记过的键才允许被补成 true，
 -- 其余一个都不碰（否则玩家亲手关掉的开关会被每次登录重新打开）。
-local SEED_VERSION = 3
+local SEED_VERSION = 4
 
 local SEED_ADDITIONS = {
     -- 版本 2（2026-11-13）：浮动战斗文字只留伤害数字。配合 combatText 的目标值 2 → 0.5。
     [2] = { "damageTextOnly" },
     -- 版本 3（2026-11-22）：法术密度两档都拉到「所有」（团队/副本那条实机是 0）。
     [3] = { "spellDensity", "raidSpellDensity" },
+    -- 版本 4（2026-12-03）：三条"灭掉环境"的开关不再默认开；迁移在 MigrateClarityDefaults 里做。
 }
 
 -- 每个 CVar 一行账，`/mui tweaks status` 读的就是它。
@@ -292,6 +318,116 @@ local function WriteCVar(cvar, value)
     return true
 end
 
+--- 图形预设的写入：优先走客户端的 SetGfxCVar（它会让渲染器真正重算），没有时才退到 C_CVar。
+local function SetGfxCVar(cvar, value)
+    local setter = _G.SetGfxCVar
+    if type(setter) == "function" then
+        local ok = pcall(setter, cvar, value)
+        if not ok then return false end
+    else
+        C_CVar.SetCVar(cvar, value)
+    end
+    local after = ReadCVar(cvar)
+    return after ~= nil and not Secrets.IsSecret(after) and SameValue(after, value)
+end
+
+local function PresetOrigin()
+    local db = ns:DB()
+    if type(db) ~= "table" then return nil end
+    if type(db.tweakPresetOrigin) ~= "table" then db.tweakPresetOrigin = {} end
+    return db.tweakPresetOrigin
+end
+
+function M:ApplyPerfPreset()
+    if InCombatLockdown then
+        local ok, fighting = pcall(InCombatLockdown)
+        if ok and fighting then
+            ns:Print("控制台优化预设：战斗中不写图形 CVar，请脱战后再试。")
+            return false
+        end
+    end
+    local origin = PresetOrigin()
+    if not origin then return false end
+    local wrote, skipped = 0, 0
+    for i = 1, #PERF_PRESET do
+        local cvar, want = PERF_PRESET[i][1], PERF_PRESET[i][2]
+        if origin[cvar] == nil then
+            local cur = ReadCVar(cvar)
+            if cur ~= nil and not Secrets.IsSecret(cur) then origin[cvar] = cur end
+        end
+        local cur = ReadCVar(cvar)
+        if cur ~= nil and not Secrets.IsSecret(cur) and SameValue(cur, want) then
+            skipped = skipped + 1
+        elseif SetGfxCVar(cvar, want) then
+            wrote = wrote + 1
+        end
+    end
+    ns:Print(("控制台优化预设：已应用 %d 条图形设置（%d 条本来就是目标值）；原值已记入账本。"):format(wrote, skipped))
+    ns:Print("  查看 /mui tweaks preset status ｜ 还原 /mui tweaks preset restore")
+    return true
+end
+
+function M:RestorePerfPreset()
+    local origin = PresetOrigin()
+    if not origin then return false end
+    if InCombatLockdown then
+        local ok, fighting = pcall(InCombatLockdown)
+        if ok and fighting then
+            ns:Print("控制台优化预设：战斗中不还原图形 CVar，请脱战后再试。")
+            return false
+        end
+    end
+    local n = 0
+    for i = 1, #PERF_PRESET do
+        local cvar = PERF_PRESET[i][1]
+        local back = origin[cvar]
+        if back ~= nil and SetGfxCVar(cvar, back) then
+            origin[cvar] = nil
+            n = n + 1
+        end
+    end
+    ns:Print(("控制台优化预设：已还原 %d 条图形设置。"):format(n))
+    return true
+end
+
+function M:PresetStatus()
+    local origin = ns:DB() and ns:DB().tweakPresetOrigin or nil
+    local active = type(origin) == "table" and next(origin) ~= nil or false
+    local rows = {}
+    for i = 1, #PERF_PRESET do
+        local cvar, want = PERF_PRESET[i][1], PERF_PRESET[i][2]
+        local cur = ReadCVar(cvar)
+        rows[#rows + 1] = string.format("%s 当前 %s / 目标 %s%s", cvar,
+            tostring(cur), want, cur ~= nil and SameValue(cur, want) and " ✓" or "")
+    end
+    ns:Print("控制台优化预设（作者本机实机值快照）：" .. (active and "|cffffa940已生效|r" or "未生效"))
+    for i = 1, #rows do ns:Print("  " .. rows[i]) end
+end
+
+--- 老存档里这三条默认是开的，登录时会把 weatherDensity/particleDensity/volumefog 写成 0。
+--- 只在值**仍是我们的目标值**时恢复客户端默认并关掉开关；玩家自己改过的数值不碰。
+local CLARITY_SWITCHES = { "noWeather", "fewParticles", "noFog" }
+local function MigrateClarityDefaults(tweaks)
+    local done = 0
+    for i = 1, #CLARITY_SWITCHES do
+        local key = CLARITY_SWITCHES[i]
+        local t = TweakByKey(key)
+        if t then
+            local cur = ReadCVar(t.cvar)
+            if cur == nil or Secrets.IsSecret(cur) or not SameValue(cur, t.value) then
+                done = done + 1   -- 已不是我们的旧目标值，视为已处理
+            else
+                local back = DefaultOf(t.cvar)
+                if back and WriteCVar(t.cvar, back) then
+                    tweaks[key] = nil
+                    done = done + 1
+                end
+            end
+        end
+    end
+    return done
+end
+
 function M:Settings()
     local db = ns:DB()
     if type(db) ~= "table" then return {} end
@@ -302,6 +438,9 @@ function M:Settings()
             if v then db.tweaks[k] = true end
         end
         db.tweakSeed = SEED_VERSION
+        if not db.tweakClaritySeeded then
+            if MigrateClarityDefaults(db.tweaks) == #CLARITY_SWITCHES then db.tweakClaritySeeded = true end
+        end
         return db.tweaks
     end
     -- 老存档：只补「这个机制出现之后新增」的默认开条目，玩家自己拨过的一个键都不动。
@@ -318,6 +457,9 @@ function M:Settings()
             end
         end
         db.tweakSeed = SEED_VERSION
+    end
+    if not db.tweakClaritySeeded then
+        if MigrateClarityDefaults(db.tweaks) == #CLARITY_SWITCHES then db.tweakClaritySeeded = true end
     end
     return db.tweaks
 end
@@ -436,7 +578,18 @@ function M:RestoreToDefault()
     return n
 end
 
+--- ElvUI 同款口径：暴雪会在 reload / 进世界后重置部分 CVar，登录期的那次写入不算数。
+--- 在 PLAYER_ENTERING_WORLD 再断言一遍；顺序仍是 Apply（开关）→ AlignVision（快照）。
+function M:RegisterEvents()
+    if type(ns.EventBus) ~= "table" or type(ns.EventBus.Register) ~= "function" then return end
+    ns.EventBus:Register("PLAYER_ENTERING_WORLD", function()
+        self:Apply()
+        self:AlignVision()
+    end)
+end
+
 function M:Initialize()
+    self:RegisterEvents()
     self:Apply()
 
     -- 历史遗留检查（2026-11-07 判例）：开关是关的、账上没有原值，值却还是我们的目标值 ——
@@ -528,6 +681,14 @@ local function VisionStore()
     if type(store.vision) ~= "table" then
         store.vision = {}
         for k, v in pairs(FACTORY_VISION) do store.vision[k] = v end
+    end
+    -- 老快照里 ffxGlow=0 是旧出厂值（亮部不再溢光、画面发闷）。只在游戏里也还是 0 时改回
+    -- 新默认；玩家自己用 /mui tweaks snapshot 采过的其它值一律保留。
+    if SameValue(store.vision.ffxGlow or "", "0") then
+        local cur = ReadCVar("ffxGlow")
+        if cur ~= nil and not Secrets.IsSecret(cur) and SameValue(cur, "0") then
+            store.vision.ffxGlow = FACTORY_VISION.ffxGlow
+        end
     end
     if store.auto == nil then store.auto = true end  -- 作者拍板：登录自动对齐
     return store
@@ -694,6 +855,20 @@ end
 --- `/mui tweaks set <key> 1|0` —— 不开面板逐条换，方便对着截图点名。
 function M:HandleCommand(rest)
     local arg, value = string.match(rest or "", "^(%a+)%s*(.*)$")
+
+    if arg == "preset" then
+        local flag = string.match(value or "", "^(%S+)$")
+        if flag == "apply" then
+            self:ApplyPerfPreset()
+        elseif flag == "restore" then
+            self:RestorePerfPreset()
+        elseif flag == "status" or flag == nil then
+            self:PresetStatus()
+        else
+            ns:Print("用法：/mui tweaks preset apply|restore|status")
+        end
+        return true
+    end
 
     if arg == "restore" then
         local n = self:RestoreToDefault()

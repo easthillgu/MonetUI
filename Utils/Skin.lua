@@ -59,7 +59,9 @@ function Skin:Rollback()
 end
 
 -- Frames/textures we created: hidden on rollback, shown again on re-apply -- the skin code caches them on the Blizzard frame, so they are built once and merely toggled.
-Skin.added = {}
+-- 2026-12-03：改成**弱键集合** —— 暴雪换掉 LoD 窗口后，旧的子件不该继续把整棵子树钉在内存里；
+-- 也不再留数字键哨兵（数组下标曾堆到几万项，光键就占几 MB）。活着的框照常收得到 Show/Hide。
+Skin.added = setmetatable({}, { __mode = "k" })
 -- 同一个对象反复 Track 不能进两遍；撤销时按对象销账。弱键不拦住垃圾回收。
 local trackedFrames = setmetatable({}, { __mode = "k" })
 
@@ -67,31 +69,27 @@ local trackedFrames = setmetatable({}, { __mode = "k" })
 function Skin:Track(frame)
     if frame and self.recording and not trackedFrames[frame] then
         trackedFrames[frame] = true
-        self.added[#self.added + 1] = frame
+        self.added[frame] = true
     end
     return frame
 end
 
---- 从名册里摘掉一个对象（Rollback 的 undo 里用）。留 false 哨兵，保证 1..# 连续。
+--- 从名册里摘掉一个对象（Rollback 的 undo 里用）。
 function Skin:Untrack(frame)
     if not frame then return end
     trackedFrames[frame] = nil
-    for i = 1, #self.added do
-        if self.added[i] == frame then self.added[i] = false end
-    end
+    self.added[frame] = nil
 end
 
 function Skin:ShowAdded()
-    for i = 1, #self.added do
-        local frame = self.added[i]
-        if frame and frame.SetShown then pcall(frame.SetShown, frame, true) end
+    for frame in pairs(self.added) do
+        if frame.SetShown then pcall(frame.SetShown, frame, true) end
     end
 end
 
 function Skin:HideAdded()
-    for i = 1, #self.added do
-        local frame = self.added[i]
-        if frame and frame.SetShown then pcall(frame.SetShown, frame, false) end
+    for frame in pairs(self.added) do
+        if frame.SetShown then pcall(frame.SetShown, frame, false) end
     end
 end
 
@@ -4575,8 +4573,14 @@ end
 ---   装备格用 `dura = true` 额外画耐久百分比）。默认不开 —— 商人 / 邮件这些同一条扫描吃到的
 ---   窗口维持原样。已登记过的格子也能事后升级，谁先扫到都不影响结果。
 ---   两个新对象不入 Track 名单（`ShowAdded` 会把冷却遮罩强 Show 出来）。
+-- 2026-12-03 性能：品质边框要在每个格子上造一个 BackdropFrame + 四条边（实机 413 个格），
+-- 是本客户端最贵的一档皮肤小件。只给角色装备 / 银行 / 观察保留，商人 / 邮箱 / 交易等
+-- 阿猫阿狗窗口不再逐格造框 —— 那些格子的暴雪原边框本来就在，不影响点击与读物品。
+local QUALITY_SCOPE = { character = true, inspect = true, bank = true }
+
 function Skin:ItemQualityBorder(btn, withInfo)
     if not btn then return btn end
+    if not QUALITY_SCOPE[self.scope] then return btn end
     local entry = qualityBorders[btn]
     -- 只认"真的造出了背板"的条目：以前 `NewBackdropFrame` 返回 nil 时照样往下走，
     -- `Widget:Theme(nil, …)` 抛错被上层 `M:Controls` 的 pcall 吞掉 ⇒

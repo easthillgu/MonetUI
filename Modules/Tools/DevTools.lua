@@ -942,12 +942,85 @@ function DevTools:SkinsProbe(which)
     end
 end
 
+--- `/mui perf mem`：按顶层表估一遍 MonetUI 自己占的 Lua 堆，找内存大头。
+--- 只读、不建帧、不注册事件；估计值含表/字符串开销，不等于客户端的 AddOnMemoryUsage。
+local function EstimateSize(value, seen, depth)
+    local t = type(value)
+    if t == "string" then return #value + 24 end
+    if t == "number" then return 16 end
+    if t == "boolean" then return 8 end
+    if t ~= "table" then return 24 end
+    if seen[value] then return 0 end
+    seen[value] = true
+    if depth >= 8 then return 40 end
+    local bytes = 40
+    for k, v in pairs(value) do
+        bytes = bytes + EstimateSize(k, seen, depth + 1) + EstimateSize(v, seen, depth + 1) + 16
+    end
+    return bytes
+end
+
+function DevTools:Mem()
+    local seen = setmetatable({}, { __mode = "k" })
+    local rows = {}
+    for key, value in pairs(ns) do
+        rows[#rows + 1] = { tostring(key), EstimateSize(value, seen, 0) }
+    end
+    table.sort(rows, function(a, b) return a[2] > b[2] end)
+    local kb = GetAddOnMemoryUsage and GetAddOnMemoryUsage("MonetUI") or nil
+    local top = {}
+    for i = 1, math.min(20, #rows) do
+        top[i] = string.format("%s = %d KB", rows[i][1], math.floor(rows[i][2] / 1024))
+    end
+    if type(ns.DB) == "function" then
+        local db = ns:DB()
+        if type(db) == "table" then db.perfMem = { when = Stamp(), kb = kb, top = top } end
+    end
+    ns:Print(string.format("MonetUI 内存 %.1f MB · Lua 堆 %.0f KB（GC 后不降就是活数据）",
+        kb and kb / 1024 or -1, collectgarbage("count")))
+    ns:Print("顶层表占用：" .. table.concat(top, " · "))
+    for _, name in ipairs({ "Skin", "AB", "Skins", "InfoBar" }) do
+        local target = ns[name]
+        if type(target) == "table" then
+            local sub = {}
+            for key, value in pairs(target) do
+                sub[#sub + 1] = { tostring(key), EstimateSize(value, setmetatable({}, { __mode = "k" }), 0) }
+            end
+            table.sort(sub, function(a, b) return a[2] > b[2] end)
+            local line = {}
+            for i = 1, math.min(8, #sub) do
+                line[i] = string.format("%s=%dKB", sub[i][1], math.floor(sub[i][2] / 1024))
+            end
+            ns:Print(name .. " 二级：" .. table.concat(line, " · "))
+        end
+    end
+    local skin = ns.Skin
+    if type(skin) == "table" and type(skin.trackCounts) == "table" then
+        local sites = {}
+        local total = 0
+        for site, count in pairs(skin.trackCounts) do
+            sites[#sites + 1] = { site, count }
+            total = total + count
+        end
+        table.sort(sites, function(a, b) return a[2] > b[2] end)
+        local line = {}
+        for i = 1, math.min(12, #sites) do
+            line[i] = string.format(":%s=%d", sites[i][1], sites[i][2])
+        end
+        ns:Print(string.format("Skin.added 条目 %d · Track 来源：" .. table.concat(line, " · "), total))
+    end
+end
+
 --- Core 的模块名兜底走这里：`/mui devtools perf|closes|inset|arrows`，
 --- 和顶层 `/mui perf`、`/mui skins <探针>` 互为别名（本体只有一份）。
 function DevTools:HandleCommand(rest)
     local arg = string.lower(rest or "")
     if arg == "perf reset" then
         self:Perf("reset")
+        return true
+    end
+    if arg == "perf mem" then
+        self:Mem()
         return true
     end
     if arg == "perf" then
@@ -969,7 +1042,7 @@ function DevTools:OnSlash(command, rest)
     local c = string.lower(command or "")
     local r = string.lower(rest or "")
     if c == "perf" then
-        self:Perf()
+        if r == "mem" then self:Mem() else self:Perf() end
         return true
     end
     -- 顺路兼容 `/mui skins <探针>`（真正的注册在 Skins:HandleCommand，这里只是兜底直连）。

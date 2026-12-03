@@ -35,8 +35,9 @@ ns.Scheduler = Scheduler
 ---   3 = where 换成注册处显式传的 tag（本客户端无 debug 表，自动取源不可行，见下）
 Scheduler.diagRev = 3
 
-local masterFrame = nil
+local masterFrame, masterAnim = nil, nil
 local masterRunning = false
+local masterAnimLast = 0
 local subs = {}   -- id -> { intervalSec, fn, acc, active }
 local pending = {}   -- 本拍注册的订阅（下一拍才并入 subs）
 local nextSubId = 1
@@ -174,20 +175,59 @@ local function MasterTick(elapsed)
     ticking = false
 end
 
+local function HasFrameWork()
+    for _, sub in pairs(subs) do
+        if sub.active and sub.intervalSec <= 0 then return true end
+    end
+    for _, sub in pairs(pending) do
+        if sub.active and sub.intervalSec <= 0 then return true end
+    end
+    return false
+end
+
 local function GetMaster()
     if not masterFrame then
         masterFrame = CreateFrame("Frame")
         masterFrame:Hide()
         masterFrame:SetScript("OnUpdate", function(_, elapsed) MasterTick(elapsed) end)
+        -- 没有每帧订阅时，用 AnimationGroup 的 OnLoop 每 0.05s 驱动一次；
+        -- 客户端在两次回调之间不跑 Lua，比起 OnUpdate 每帧空转省一大截。
+        -- 有每帧订阅（光标拖尾 / 提示框跟随）时仍切回 OnUpdate，保住 60Hz 手感。
+        masterAnim = masterFrame:CreateAnimationGroup()
+        masterAnim:SetLooping("REPEAT")
+        local step = masterAnim:CreateAnimation()
+        step:SetDuration(0.05)
+        masterAnim:SetScript("OnLoop", function()
+            local now = Now() or 0
+            local dt = masterAnimLast > 0 and (now - masterAnimLast) or 0.05
+            masterAnimLast = now
+            MasterTick(dt > 0 and dt or 0.05)
+        end)
     end
     return masterFrame
 end
 
+local function ApplyMode()
+    if not masterRunning or not masterFrame then return end
+    if HasFrameWork() then
+        if masterAnim then pcall(masterAnim.Stop, masterAnim) end
+        masterFrame:SetScript("OnUpdate", function(_, elapsed) MasterTick(elapsed) end)
+    else
+        masterFrame:SetScript("OnUpdate", nil)
+        if masterAnim then pcall(masterAnim.Play, masterAnim) end
+    end
+end
+
 local function EnsureRunning()
     local f = GetMaster()
-    if masterRunning then return end
+    if masterRunning then
+        ApplyMode()
+        return
+    end
     masterRunning = true
+    masterAnimLast = 0
     f:Show()
+    ApplyMode()
 end
 
 --- 没事可做就收帧。pending 也算活：主帧藏了，攒着的订阅就永远并不进来。
@@ -196,6 +236,7 @@ local function SyncRunning()
         EnsureRunning()
         return
     end
+    if masterAnim then pcall(masterAnim.Stop, masterAnim) end
     if masterFrame and masterFrame:IsShown() then masterFrame:Hide() end
     masterRunning = false
 end

@@ -3,6 +3,22 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.13.20 (2026-12-03)
+
+- Nameplates: optional tank mode reverses threat colours (holding aggro green / losing it yellow /
+  not tanking red) and only paints when real threat data exists. Brighter health and danger colours
+  make low-health and target states easier to read at a glance.
+- Unit frames: brighter health fill against a deeper empty slot (lost/fill contrast ~3.8), and the
+  health text turns red at 30% with secret-safe caching.
+- Graphics defaults: weather, air particles and volumetric fog are no longer switched off by
+  default (they made the world look flat and grey). Old saves migrate once, and a PEW re-assert
+  restores our CVar choices after Blizzard resets them on reload.
+- New opt-in preset: `/mui tweaks preset status|apply|restore` captures the author's current
+  graphics settings (17 CVars), with a one-time backup and combat guard.
+- Performance: skin packs are built only when their frames exist and are visible, scheduler uses an
+  animation-group ticker at 20Hz when no every-frame subscribers are active, and skin/watch tables
+  use weak references so replaced frames can be collected. No new errors or blocked actions in-game.
+
 ## 0.13.19 (2026-12-02)
 
 - Window surfaces: the glass hairline is snapped to a physical texel and repaints with the theme;

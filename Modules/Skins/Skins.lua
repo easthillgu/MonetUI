@@ -141,6 +141,42 @@ function M:Apply(entry)
     if not self:IsApplicable(entry) then return end
     if not self:IsEnabled(entry.key) then return end
 
+    -- 2026-12-03 按需建档：声明了 frames 的档，在**一个都不存在**时先不跑。
+    -- 登录期 47 档里有大批 LoD 窗还没出生，以前钱全烧在 Need 查找与空转上；
+    -- ADDON_LOADED 突发与该窗自己的 ShowWatch 会在它真正出现时再跑这一档。
+    if type(entry.frames) == "table" and #entry.frames > 0 then
+        local objects = {}
+        pcall(Skin.With, entry.key, function()
+            for i = 1, #entry.frames do
+                local obj = Skin:Need(entry.frames[i])
+                if obj then objects[#objects + 1] = obj end
+            end
+        end)
+        if #objects == 0 then return end
+        -- 框在、但整档都还藏着：挂一次稳定回调，等它第一次显示再跑，别在登录期白扫。
+        local anyVisible = false
+        for i = 1, #objects do
+            local ok, shown = pcall(objects[i].IsShown, objects[i])
+            if ok and ns.Secrets and ns.Secrets.Bool(shown, false) then anyVisible = true break end
+        end
+        if not anyVisible then
+            if not entry.__showApply then
+                entry.__showApply = function()
+                    if entry.__appliedOnce then return end
+                    entry.__appliedOnce = true
+                    M:Apply(entry)
+                end
+            end
+            for i = 1, #objects do
+                -- forbidden 对象（被接管的受保护框）读 IsVisible 会抛，挂进 ShowWatch 等于永久空转。
+                if type(ns.Widget.Readable) ~= "function" or ns.Widget:Readable(objects[i]) then
+                    M:HookShow(objects[i], entry.__showApply)
+                end
+            end
+            return
+        end
+    end
+
     local ok, err = pcall(Skin.With, entry.key, entry.apply, entry)
     if not ok then
         -- Report a given panel once, not once per pass.  A pack that throws on this client is re-applied

@@ -82,6 +82,8 @@ end
 -- 而不是"这个单位现在对我什么威胁"（后者是仇恨色，优先级更高，见 UpdateBorder）。
 local TARGET_GOLD  = { 1.00, 0.84, 0.28 }
 local TARGET_SCALE = 1.1
+-- 坦克模式的"稳拉住"绿（沿用血量曲线的绿档；红/黄仍是 UpdateBorder 里那两档）。
+local THREAT_TANK_GREEN = { 0.30, 1.00, 0.45 }
 
 local function DB()
     local db = ns:DB()
@@ -1242,22 +1244,36 @@ function UpdateBorder(plate)
     -- 仇恨状态：UnitThreatSituation 受限时返回机密值。**机密就保留上一次的判定**
     -- （AGENTS：受限时保留上次状态）—— 以前走 Secrets.Number，机密时拿到 nil、status 变 nil，
     -- 边框落回默认色，战斗中就是"红边一直闪灭"（review 2026-10-29 H16）。
-    -- 脱战后它返回**普通 nil**（表示没有该信息），那不是机密，按 0 处理，红边才会正常消失。
-    local status
+    -- 脱战后它返回**普通 nil**（表示没有该信息），那不是机密：按 0 处理，但不算"有仇恨数据"
+    -- —— 坦克模式不能把满屏脱战怪都染成"没拉住"的红。
+    local status, threatKnown
     if Setting("showThreat") ~= false then
         local raw = Query(UnitThreatSituation, "player", unit)
         if Secrets.IsSecret(raw) then
-            status = plate.threatStatus   -- 保留上次
+            status = plate.threatStatus        -- 保留上次
+            threatKnown = plate.threatKnown
         else
-            status = Secrets.Number(raw) or 0
+            local num = Secrets.Number(raw)
+            status = num or 0
+            threatKnown = num ~= nil
         end
     end
     plate.threatStatus = status
+    plate.threatKnown = threatKnown
 
-    if status == 3 then
-        r, g, b = 0.90, 0.20, 0.20
-    elseif status == 2 or status == 1 then
-        r, g, b = 0.95, 0.70, 0.25
+    if threatKnown and Setting("tankMode") == true then
+        -- 坦克视角：你稳拉住 = 绿，正在被抢 = 黄，没拉住 = 红（与普通模式相反）。
+        if status == 3 then
+            r, g, b = THREAT_TANK_GREEN[1], THREAT_TANK_GREEN[2], THREAT_TANK_GREEN[3]
+        elseif status == 2 or status == 1 then
+            r, g, b = 1.00, 0.72, 0.20
+        else
+            r, g, b = 1.00, 0.24, 0.22
+        end
+    elseif threatKnown and status == 3 then
+        r, g, b = 1.00, 0.24, 0.22
+    elseif threatKnown and (status == 2 or status == 1) then
+        r, g, b = 1.00, 0.72, 0.20
     elseif isTarget then
         r, g, b = TARGET_GOLD[1], TARGET_GOLD[2], TARGET_GOLD[3]
     end
@@ -1725,6 +1741,7 @@ local function Added(unit)
     plate.isTarget = nil
     plate.targetScale = nil
     plate.threatStatus = nil
+    plate.threatKnown = nil
 
     for _, event in ipairs(UNIT_EVENTS) do
         plate:RegisterUnitEvent(event, unit)

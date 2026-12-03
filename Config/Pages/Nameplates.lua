@@ -57,6 +57,8 @@ SimpleConfig:AddPage({ key = "nameplates", title = "姓名板", build = function
         Bind("nameplates.classColor", { apply = RefreshNameplates }))
     MakeCheckbox(content, "仇恨描边", row(T.rowH),
         Bind("nameplates.showThreat", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "坦克模式（拉住绿 / 被抢黄 / 丢失红）", row(T.rowH),
+        Bind("nameplates.tankMode", { apply = RefreshNameplates }))
     MakeCheckbox(content, "当前目标：金色描边 + 放大 1.1 倍", row(T.rowH),
         Bind("nameplates.highlightTarget", { apply = RefreshNameplates }))
     MakeCheckbox(content, "数值平滑过渡", row(T.rowH),

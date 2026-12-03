@@ -81,7 +81,8 @@ local function BumpKeys() keyVersion = keyVersion + 1 end
 local function Keys(map)
     local c = keyCache[map]
     if c and c.version == keyVersion then return c.list end
-    local out = {}
+    -- 弱值：订阅表本身已经是弱键，键快照不能反过来强引用同一个框。
+    local out = setmetatable({}, { __mode = "v" })
     for k in pairs(map) do out[#out + 1] = k end
     if not c then
         c = {}
@@ -322,7 +323,7 @@ local function EnsureHoverDriver()
     hoverId = Scheduler:Every(100, function()
         local down = _G.IsMouseButtonDown and _G.IsMouseButtonDown("LeftButton")
         local now = GetTime()
-        for _, frame in ipairs(Keys(hoverWatch)) do
+        for _, frame in pairs(Keys(hoverWatch)) do
             local st = hoverWatch[frame]
             if st then
             -- 可见性缓存 0.3 秒（实机这一路每次 1.07ms，几乎全是 VisibilityOf 的两次 pcall）。
@@ -430,7 +431,7 @@ local function EnsureShowDriver()
     if showId then return end
     showId = Scheduler:Every(200, function()
         local now = GetTime()
-        for _, frame in ipairs(Keys(showWatch)) do
+        for _, frame in pairs(Keys(showWatch)) do
             local st = showWatch[frame]
             if st then
             -- 与 HoverWatch 同一口径：可见性读有 0.3s 缓存（实机这一路 0.2s 一拍、
@@ -478,7 +479,8 @@ end
 --- 通用轮询：默认每 0.2 秒对登记的框体调一次 fn(frame)；第三个参数可给每个回调
 --- **自己的间隔**（秒）—— 以前这里是全局 0.2 秒，调用处写的 "2 秒" 其实没生效。
 --- 用在"暴雪改了状态但没有任何 Lua 钩子"的场合（按钮 enabled、皮肤需要复检的东西…）。
-local pollWatch, pollId = {}, nil
+-- 2026-12-03：与 hoverWatch / showWatch 对齐成弱键 —— 一次性的补扫框不该被订阅表钉住。
+local pollWatch, pollId = setmetatable({}, { __mode = "k" }), nil
 local POLL_INTERVAL = 0.2
 --- 驱动帧自己的门。以前它**每帧**走一遍 pollWatch，而每拍对每个框都要问两次
 --- `CanBeAccessedInContext` + `IsVisible`（各带一次 pcall）——21 处登记、30 个 deep=true
@@ -523,7 +525,7 @@ function Widget:PollWatch(frame, fn, interval)
     if pollId then return entry end
     pollId = Scheduler:Every(POLL_TICK * 1000, function()
         local now = GetTime()
-        for _, f in ipairs(Keys(pollWatch)) do
+        for _, f in pairs(Keys(pollWatch)) do
             local cbs = pollWatch[f]
             -- 回调里可能把这一整个框的订阅都摘掉（`Unwatch(f)` 不带 fn）⇒ 下一拍再说。
             if cbs then

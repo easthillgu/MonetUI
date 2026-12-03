@@ -258,6 +258,9 @@ local DEFAULTS = {
         showAuras    = true,
 
         showThreat      = true,
+        -- 坦克模式：仇恨色反转成"你稳拉住=绿 / 正在被抢=黄 / 没拉住=红"。
+        -- 只在有真实仇恨数据时上色（脱战 nil 不当作"没拉住"），默认关。
+        tankMode        = false,
         highlightTarget = true,
         classColor      = true,
         smooth          = true,

@@ -239,7 +239,7 @@ local function StyleHealthBars(button, inner, healthHeight)
     button.health:SetSize(inner, healthHeight)
     button.health:ClearAllPoints()
     button.health:SetPoint("TOPLEFT", button, "TOPLEFT", BORDER, -BORDER)
-    Widget:BarWeave(button.health, { height = healthHeight })
+    Widget:BarWeave(button.health, { height = healthHeight, alpha = 0.35 })
 
     -- 治疗预估 / 吸收盾：两条 StatusBar 都从血条填充的右缘往外叠，超出部分由血条裁掉
     --（Pawprint modules/Frames.lua:811-822 的手法）。值全程不做算术，秘密值直接进

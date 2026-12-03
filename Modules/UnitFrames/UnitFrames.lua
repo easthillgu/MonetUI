@@ -298,6 +298,33 @@ local function LostColor(unit)
     return LostColorFor(Setting(unit, "lostColor"))
 end
 
+--- 12-03 方案 B：血量 ≤30% 时填充转危险红，让危险一眼跳出来。
+--- 血量在受限窗口可能是机密数：Secrets.Number 读不出来就保留上一次的判定（AGENTS 口径），
+--- 不拿机密值做比较。判定结果记在旁表，只在跨越阈值时重涂一次。
+local LOW_HEALTH_AT = 0.30
+
+local function ApplyHealthFill(frame)
+    if GetFFD(frame).lowHealth then
+        local r, g, b = Color:GetDanger()
+        frame.health:SetStatusBarColor(r, g, b, 1)
+    else
+        frame.health:SetStatusBarColor(FillColor(frame.unit))
+    end
+end
+
+local function RefreshLowHealth(frame, current, maximum)
+    local c, m = Secrets.Number(current), Secrets.Number(maximum)
+    local low
+    if c and m and m > 0 then
+        low = (c / m) <= LOW_HEALTH_AT
+    else
+        low = GetFFD(frame).lowHealth == true
+    end
+    if GetFFD(frame).lowHealth == low then return end
+    GetFFD(frame).lowHealth = low
+    ApplyHealthFill(frame)
+end
+
 --- 配置面板的小色块用：**和真正上色走同一套函数**，所以面板上看到的颜色就是条上的颜色。
 --- kind = "fill" | "lost"；unit 只影响"职业色"那一支（预览用 player 作参考）。
 function M:PreviewColor(kind, value, unit)
@@ -319,14 +346,16 @@ end
 --- 只挂在建框那一次上，玩家改完设置会一直是 0.85（实机就是这么复现的）。
 local function ApplyWeaveDensity(frame)
     if not frame.health then return end
-    local alpha = Setting(frame.unit, "lostColor") == "weave" and 0.85 or 0.15
+    -- 12-03 方案 B：暗织纹空槽的布纹压到 0.35（原 0.85 把 lost(16) 抬回灰褐），
+    -- 实色空槽仍然 0.15 只留一点质感。
+    local alpha = Setting(frame.unit, "lostColor") == "weave" and 0.35 or 0.15
     if GetFFD(frame).weaveAlpha == alpha then return end
     GetFFD(frame).weaveAlpha = alpha
     ns.Widget:BarWeaveDensity(frame.health, alpha)
 end
 
 local function UpdateHealthColor(frame)
-    frame.health:SetStatusBarColor(FillColor(frame.unit))
+    ApplyHealthFill(frame)
 
     local lost = frame.healthLost
     if lost then
@@ -607,7 +636,9 @@ local function UpdateHealth(frame)
     local unit = frame.unit
     if not UnitExists(unit) then return end
 
-    Secrets.SetBar(frame.health, UnitHealth(unit), UnitHealthMax(unit), Smoothing())
+    local current, maximum = UnitHealth(unit), UnitHealthMax(unit)
+    Secrets.SetBar(frame.health, current, maximum, Smoothing())
+    RefreshLowHealth(frame, current, maximum)
     UpdateDesaturation(frame)
 
     local healthText = frame.healthText
@@ -616,7 +647,6 @@ local function UpdateHealth(frame)
     -- **不要拿 Secrets.CanMeasureHealth 当门**：它问的是 C_Secrets 的答案，实测会和真实值不一致
     -- （2026-11-01 副本内：CanMeasureHealth("player")=true 但 UnitHealth 是机密），
     -- 结果玩家框 / 目标框的血量文字整段空白。改成"先试算，算不出来再交给客户端的百分比曲线"。
-    local current, maximum = UnitHealth(unit), UnitHealthMax(unit)
     local c, m = Secrets.Number(current), Secrets.Number(maximum)
 
     local shown
@@ -824,7 +854,7 @@ local function BuildUnitBars(frame, border, width, healthHeight, powerHeight, sh
     -- The ground the bar sits on: the Monet canvas weave, so the empty part of the bar reads
     -- as cloth instead of a flat hole.  Created after `lost` (so it draws over it) and still
     -- under the fill -- the filled part stays flat colour.
-    Widget:BarWeave(health)
+    Widget:BarWeave(health, { alpha = 0.35 })
 
     -- 1px separator line between health and power.  It is tinted
     -- with the border colour rather than black: a black line vanishes against the
