@@ -1732,12 +1732,21 @@ function Skin:UpdateTabState(tab)
 end
 
 --- 页签选中态的跟随：**不 hooksecurefunc(PanelTemplates_SelectTab/DeselectTab)** —— 全局函数钩子会让切页签的调用链被记成 "tainted by MonetUI"（实机：进编辑模式时暴雪小队框 setup 抛 compare 'oldR' (secret)）。
+--- 2026-12-04 起补一条**对象方法**通道（照 EUI 的 `SetTabVisuallySelected` 钩法，但收窄到每颗 tab 自己）：
+--- `tab:SetTabVisuallySelected(selected)` 一变就重涂这一颗；轮询驱动保留但降频到 1 秒当兜底
+--- （有些模板没有这个方法，或选中态由别处（Selected 贴图淡出）驱动）。
 local tabWatch = setmetatable({}, { __mode = "k" })
+local tabHooked = setmetatable({}, { __mode = "k" })
 local tabId
+
+local function RepaintTab(tab)
+    local S = ns.Skin
+    if S then pcall(S.UpdateTabState, S, tab) end
+end
 
 local function EnsureTabDriver(Skin)
     if tabId then return end
-    tabId = Scheduler:Every(500, function()
+    tabId = Scheduler:Every(1000, function()
         for tab in pairs(tabWatch) do
             pcall(Skin.UpdateTabState, Skin, tab)
         end
@@ -1747,6 +1756,10 @@ end
 local function WatchTab(Skin, tab)
     if not tab then return end
     tabWatch[tab] = true
+    if not tabHooked[tab] and type(tab.SetTabVisuallySelected) == "function" then
+        local ok = pcall(_G.hooksecurefunc, tab, "SetTabVisuallySelected", RepaintTab)
+        if ok then tabHooked[tab] = true end
+    end
     EnsureTabDriver(Skin)
 end
 
