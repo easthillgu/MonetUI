@@ -522,13 +522,37 @@ local EnsureWatchDriver   -- 前置声明：三路登记函数都在它前面定
 --- 仍保留 TTL 兜底：`IsVisible` 含父链，父框隐藏时子框**收不到** OnHide ⇒ 事件只能当加速器。
 local visHooked = setmetatable({}, { __mode = "k" })
 
-local function InvalidateVis(frame)
-    local st = hoverWatch[frame]
-    if st then st.visUntil = 0 end
+--- **不要在这里"置过期"**（2026-12-04 第二轮实机判例）：打开地图 / 背包那一下，暴雪会给几百个
+--- 子框批量 Show，每个都发 OnShow ⇒ 每个都把缓存置过期 ⇒ 下一拍集中真读，`poll段` 单拍 30ms。
+--- 事件自己就带着答案：OnShow ⇒ 这个框的自身标志已经是 true；OnHide ⇒ 一定是 false。
+--- 所以直接**写值**，一个框一次表写，O(1)，风暴消失。父链隐藏的例外交给 TTL（15/30 秒）兜底纠正。
+local function PollMarkShown(frame, shown)
+    local now = GetTime() or 0
+    local ttl = shown and POLL_VIS_TTL_HOOKED or POLL_VIS_TTL_HIDDEN_HOOKED
+    local v = pollVis[frame]
+    if v then
+        v.shown, v.readable, v.untilTime = shown, true, now + ttl
+    else
+        pollVis[frame] = { shown = shown, readable = true, untilTime = now + ttl }
+    end
+end
+
+--- show / hover 两路仍置过期：show 要判"从隐藏变显示"的上升沿、hover 要判光标，两者都不能拿事件当答案。
+local function VisOnShow(frame)
+    PollMarkShown(frame, true)
     local sw = showWatch and showWatch[frame]
     if sw then sw.visUntil = 0 end
-    local v = pollVis[frame]
-    if v then v.untilTime = 0 end
+    local st = hoverWatch[frame]
+    if st then st.visUntil = 0 end
+    hoverDirty = true
+end
+
+local function VisOnHide(frame)
+    PollMarkShown(frame, false)
+    local sw = showWatch and showWatch[frame]
+    if sw then sw.visUntil = 0 end
+    local st = hoverWatch[frame]
+    if st then st.visUntil = 0 end
     hoverDirty = true
 end
 
@@ -563,8 +587,8 @@ local function InstallVisHook(frame)
     if visHooked[frame] then return true end
     if type(frame) ~= "table" or type(frame.HookScript) ~= "function" then return false end
     if not HookAllowed(frame) then return false end
-    local ok1 = pcall(frame.HookScript, frame, "OnShow", InvalidateVis)
-    local ok2 = pcall(frame.HookScript, frame, "OnHide", InvalidateVis)
+    local ok1 = pcall(frame.HookScript, frame, "OnShow", VisOnShow)
+    local ok2 = pcall(frame.HookScript, frame, "OnHide", VisOnHide)
     if ok1 and ok2 then
         visHooked[frame] = true
         return true
