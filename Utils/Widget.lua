@@ -898,8 +898,16 @@ function Widget:PollWatch(frame, fn, interval)
 end
 
 --- poll 段（每 100ms）：只对"有到期回调"的框读可见性，再按各自 `due` 跑。
+--- dev 版带慢拍探针（2026-12-04 账本：`控件:poll段` 峰值 49.8ms / 471 框，平均只 1.16ms/拍）：
+--- 单拍超过 8ms 就打一行"遍历 N · 真读 M"，定位是"框太多"还是"真读太贵"。
+local POLL_SLOW_SEC = 0.008
+local pollSlowReportAt = 0
 local function PollPass(now)
+    local probeT0 = ns.dev and GetTime() or nil
+    local probedReads = 0
+    local probedTotal = 0
     for _, f in pairs(Keys(pollWatch)) do
+        probedTotal = probedTotal + 1
         local cbs = pollWatch[f]
         -- 回调里可能把这一整个框的订阅都摘掉（`Unwatch(f)` 不带 fn）⇒ 下一拍再说。
         if cbs then
@@ -914,6 +922,7 @@ local function PollPass(now)
                 if vis and now < vis.untilTime then
                     shown, readable = vis.shown, vis.readable
                 else
+                    probedReads = probedReads + 1
                     if type(f) == "table" and f.IsVisible then shown, readable = VisibilityOf(f, "poll") end
                     if not vis then vis = {}; pollVis[f] = vis end
                     -- 挂上显隐事件的框走长 TTL（变化会由 OnShow/OnHide 置过期）；其余维持 2 秒 / 8 秒的懒查。
@@ -944,6 +953,13 @@ local function PollPass(now)
                     end
                 end
             end
+        end
+    end
+    if probeT0 then
+        local dur = (GetTime() or 0) - probeT0
+        if dur >= POLL_SLOW_SEC and now >= pollSlowReportAt then
+            pollSlowReportAt = now + 10
+            ns:Print(("  [poll 慢拍] %.0fms · 遍历 %d 框 · 真读 %d 框"):format(dur * 1000, probedTotal, probedReads))
         end
     end
 end
