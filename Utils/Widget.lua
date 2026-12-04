@@ -153,12 +153,23 @@ end
 local function captureChildren(frame)
     return { frame:GetChildren() }
 end
+local function captureRegions(frame)
+    return { frame:GetRegions() }
+end
 
 function Widget:ChildrenOf(frame)
     if not frame or type(frame.GetChildren) ~= "function" then return false, nil end
     local ok, kids = pcall(captureChildren, frame)
     if not ok then return false, nil end
     return true, kids
+end
+
+--- 同 ChildrenOf：返回 `ok, regions`。forbidden 对象 / 方法缺失时给 `false, nil`，调用方自己决定兜底。
+function Widget:RegionsOf(frame)
+    if not frame or type(frame.GetRegions) ~= "function" then return false, nil end
+    local ok, regions = pcall(captureRegions, frame)
+    if not ok then return false, nil end
+    return true, regions
 end
 
 --- "谁把这个框交给了我们轮询"：只能在**登记那一刻**记下来（驱动每拍都是同一个 OnUpdate，栈里没线索；框一旦 forbidden

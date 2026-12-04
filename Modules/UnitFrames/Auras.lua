@@ -430,17 +430,7 @@ end
 
 --- 把按钮子树里**所有**冷却帧上的字体串按图标宽度上字体（含引擎自带那些）。引擎给自己光环按钮配的是
 --- **它自己的**冷却帧，我们 CreateFrame 的那个往往不是屏幕上显示的那个（实机：字体仍是 ARKai_T@17）。
---- GetRegions()/GetChildren() 返回**变长返回值**（不是表），必须收进表；但收表不该每次新建闭包 ——
---- 提成模块级函数，pcall 直接打（每秒对几百个按钮跑，每节点一个闭包就是纯分配）。
-local function RegionsOf(frame)
-    return { frame:GetRegions() }
-end
-
-local function ChildrenOf(frame)
-    local _, kids = ns.Widget:ChildrenOf(frame)
-    return kids
-end
-
+--- GetRegions()/GetChildren() 返回**变长返回值**（不是表），收表统一走 Widget 的捕获函数。
 local function StyleAuraCooldownTexts(button, fontKey, basePx, outline, depth)
     if not button or type(button.GetChildren) ~= "function" then return end
     depth = depth or 0

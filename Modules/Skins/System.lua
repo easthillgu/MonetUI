@@ -242,25 +242,16 @@ local function OpenMenu()
 end
 
 --- `GetRegions` / `GetChildren` 返回的是**多返回值**不是表：必须包成表，否则 `#list` 恒为 0 或直接抛。
---- 包表的闭包提到模块级：这两条都挂在 0.5 秒的下拉轮询上，逐节点新建闭包是白花的。
-local function RawRegions(obj)
-    return { obj:GetRegions() }
-end
-
-local function RawKids(obj)
-    local _, kids = ns.Widget:ChildrenOf(obj)
-    return kids
-end
-
+--- 收表统一走 Utils/Widget.lua 的捕获函数（模块级，逐节点不新建闭包）。
 local function RegionsOf(obj)
     if type(obj.GetRegions) ~= "function" then return nil end
-    local ok, list = pcall(RawRegions, obj)
-    if ok then return list end
+    local ok, list = ns.Widget:RegionsOf(obj)
+    if ok and type(list) == "table" then return list end
 end
 
 local function KidsOf(obj)
     if type(obj.GetChildren) ~= "function" then return nil end
-    local ok, list = pcall(RawKids, obj)
+    local ok, list = ns.Widget:ChildrenOf(obj)
     if ok and type(list) == "table" then return list end
 end
 

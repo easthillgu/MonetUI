@@ -169,7 +169,7 @@ local function Num(obj, method, fallback)
 end
 local function RegionsOf(obj)
     if not obj or type(obj.GetRegions) ~= "function" then return nil end
-    local ok, r = pcall(function() return { obj:GetRegions() } end)
+    local ok, r = ns.Widget:RegionsOf(obj)
     return (ok and type(r) == "table") and r or nil
 end
 local function ChildrenOf(obj)

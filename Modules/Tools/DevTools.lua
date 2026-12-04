@@ -494,10 +494,10 @@ local function DirHint(text)
     return nil
 end
 
---- `frame:GetRegions()` 返回**多返回值**，必须包成 table（照 Utils/Skin.lua:1132 的同一条坑）。
+--- `frame:GetRegions()` 返回**多返回值**，必须包成 table（统一走 Widget:RegionsOf 的捕获函数）。
 local function RegionsOf(frame)
     if type(frame) ~= "table" or type(frame.GetRegions) ~= "function" then return nil end
-    local ok, list = pcall(function() return { frame:GetRegions() } end)
+    local ok, list = ns.Widget:RegionsOf(frame)
     if ok and type(list) == "table" then return list end
     return nil
 end
