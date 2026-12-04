@@ -1,22 +1,20 @@
 -- Modules/Skins/System.lua
--- System windows: the loot window and group-loot rolls, static pop-ups, the game menu, the settings panel, the add-on list, and -- opt-in -- the drop-down menus and the tooltip.  Item buttons keep their icons.
+-- System windows: loot / group-loot rolls, static pop-ups, the game menu, settings, the add-on list and --
+-- opt-in -- drop-down menus and the tooltip.  Item buttons keep their icons.
 
 local ADDON_NAME, ns = ...
 
 local M    = ns.Skins
 
--- 旁表标记：**绝不往暴雪的框体 / 贴图 / 字体串上写字段**。
--- 本客户端把“插件写过字段的对象”判成脏的（实机：issecurevariable 在 NamePlate1UnitFrame 上唯一为 false 的键就是我们的
--- 标记，随后暴雪自己的 OnUpdate 就报 secret value / anchor family），所以标记一律走
--- Core.lua 的 ns:Mark / ns:Marked（以对象为弱键的旁表）。
+-- 旁表标记：**绝不往暴雪的框体 / 贴图 / 字体串上写字段**。本客户端把"插件写过字段的对象"判成脏的
+-- （issecurevariable 唯一为 false 的键就是我们的标记，随后暴雪 OnUpdate 就报 secret value）⇒ 一律走 ns:Mark。
 local Mark   = function(o, k, v) return ns:Mark(o, k, v) end
 local Marked = function(o, k) return ns:Marked(o, k) end
 
 local Skin = ns.Skin
 
--- **11-05 实机（拾取窗开过）**：`LootFramePrevPageButton` / `LootFrameNextPageButton` 与两种
--- `…LootFrameScrollFrame` 拼法都没有实名 —— 拾取列表在 1.60 是 `ScrollBox` + `MinimalScrollBar`，
--- 翻页挂在 `LootFrame` 的 `parentKey` 下 ⇒ 点名摘掉，窗口侧改走 `deep`（§8.40 ②）。
+-- `LootFramePrevPageButton` / `LootFrameNextPageButton` 与两种 `…LootFrameScrollFrame` 拼法都没有实名 ——
+-- 拾取列表在 1.60 是 `ScrollBox` + `MinimalScrollBar` ⇒ 窗口侧走 `deep`。
 local GROUP_LOOT_FRAMES = { "GroupLootFrame1", "GroupLootFrame2", "GroupLootFrame3", "GroupLootFrame4" }
 
 local function SkinLoot()
@@ -28,7 +26,7 @@ local function SkinLoot()
     M:Dress("GroupLootHistoryFrame", { window = true, inset = true, panel = { bgAlpha = 0.96 }, deep = true })
 end
 
--- 11-14 实机核对：`LFGListInviteDialog` 在本客户端不存在（只剩 `LFGInvitePopup`）⇒ 摘掉。
+-- `LFGListInviteDialog` 在本客户端不存在（只剩 `LFGInvitePopup`）⇒ 摘掉。
 local POPUP_FRAMES = { "LFGInvitePopup" }
 local READYCHECK_FRAMES = { "ReadyCheckFrame", "ReadyCheckListenerFrame" }
 local NOTICE_FRAMES = { "QueueStatusFrame", "BNToastFrame" }
@@ -44,8 +42,8 @@ local function SkinPopups()
                     "StaticPopup" .. index .. "Button1",
                     "StaticPopup" .. index .. "Button2",
                     "StaticPopup" .. index .. "Button3",
-                    -- 死亡弹窗的「摘要」是 button4（GameDialogDefs DEATH.dialog.button4），
-                    -- 以前只列到 3，于是它是满屏唯一的暴雪红按钮。
+                    -- 死亡弹窗的「摘要」是 button4（GameDialogDefs DEATH.dialog.button4）：以前只列到 3，
+                    -- 于是它是满屏唯一的暴雪红按钮。
                     "StaticPopup" .. index .. "Button4",
                 },
                 control = { bgAlpha = 0.9 },
@@ -65,18 +63,11 @@ local function SkinPopups()
     M:Dress(NOTICE_FRAMES, { panel = { bgAlpha = 0.96 } })
 end
 
--- 老版本客户端（12.1.5 之前）的主菜单按钮还带这些全局名，本客户端已改成匿名按钮：
--- GameMenuButtonContinue / Settings / Macros / Addons / Logout / Quit / Exit / Store。
--- 只写在注释里作对照，**不进 frames 名单** —— 名单的语义是"这个皮肤会取用的对象"，
--- 取用走下面 DressMenuButtons 的子控件遍历；闸门 tools/check-frame-list.js 会把名单里每个
--- 名字对回代码取用路径（名单里有而代码不取 = 缺陷，这几条以前正是被漏掉的）。
+-- 老客户端的主菜单按钮曾带 `GameMenuButtonContinue` / `Settings` / `Macros` / `Logout` 等全局名，本客户端已改成匿名按钮
+-- ⇒ 这些名字**不进 frames 名单**（名单语义 = 本皮肤取用的对象）。
 
--- 12.x 的主菜单按钮是**匿名 + 按需创建**的（`GameMenuButtonSettings` 这类全局名已经没有了）：
--- 名单式 `buttons` 一个都命中不了，而且这些按钮要等菜单打开时才建出来。所以：
---   1) 按子控件遍历（幂等，重复 Apply 只是一次查表）；
---   2) 再挂一个"每次显示补一遍"（M:HookShow 走轮询，不写暴雪脚本槽）。
--- 实机对照：改之前 11 个按钮全是 `128-RedButton-*` 三件套 atlas、alpha 1；改之后是
--- 我们的 1px 底板 + neutral 文字。
+-- 12.x 的主菜单按钮是**匿名 + 按需创建**的（`GameMenuButtonSettings` 这类全局名已没有）：名单式 `buttons`
+-- 一个都命中不了，按钮要等菜单打开才建 ⇒ ① 按子控件遍历（幂等）；② 挂"每次显示补一遍"（轮询，不写暴雪脚本槽）。
 local function DressMenuButtons(frame)
     local ok, kids = ns.Widget:ChildrenOf(frame)
     if not ok then return end
@@ -84,8 +75,7 @@ local function DressMenuButtons(frame)
         local child = kids[i]
         local okT, kind = pcall(child.GetObjectType, child)
         if okT and kind == "Button" then
-            -- 主菜单按钮是大号（200×36）深底：文字用 "bright"（neutral 往白推的**中性**亮色），
-            -- 默认的 neutral 在这一档尺寸上会读成"禁用"（实机：一眼看不出能不能点）。
+            -- 主菜单按钮是大号（200×36）深底：文字用 "bright"（中性亮色），默认 neutral 在这一档读成"禁用"。
             M:Dress(child, { as = "button", control = { textKey = "bright" } })
         end
     end
@@ -109,13 +99,8 @@ local function SkinSettings()
     M:Dress("SettingsPanel", { window = true, inset = true, panel = { bgAlpha = 0.96 }, deep = true })
 end
 
--- Edit Mode: the manager bar plus the three dialogs it opens.  Without this, moving a bar leaves you
--- staring at stock Blizzard chrome with no indication of what the click did.
--- **11-05 实机（编辑模式进出去过）**：这 10 个按钮名**一个都不存在** —— 两种拼法
--- （`…Accept` / `…AcceptChanges`）都是照参考件猜的，没有一条有实名 ⇒ 整组删掉。
--- 按钮是各对话框 `parentKey` 下的运行期件，改由下面三块对话框走 `deep` 扫接住（§8.40 ②）。
--- 原来那段注释写的"两份参考各说一种、两份都列进名单"就是问题的根源：
--- 没有实名证据的名字进了名单，台账于是长期挂十行假"缺失"。
+-- Edit Mode: the manager bar plus the three dialogs it opens.  实机：那 10 个按钮名（`…Accept` / `…AcceptChanges`
+-- 两种拼法）**一个都不存在** ⇒ 整组删掉 —— 按钮是各对话框 `parentKey` 下的运行期件，改由下面三块走 `deep`。
 local EDITMODE_DIALOGS = {
     "EditModeManagerFrame", "EditModeUnsavedChangesDialog", "EditModeLayoutDialog",
 }
@@ -127,8 +112,7 @@ local function SkinEditMode()
 end
 
 local function SkinAddonList()
-    -- **11-05 实机（插件列表开过）**：四颗 Enable/Disable All（两种拼法）、两颗 Filter（两种拼法）与
-    -- 两种滚动区名**都没有实名** ⇒ 点名整组摘掉，列表行与按钮由窗口侧 deep 扫接住（§8.40 ②）。
+    -- 四颗 Enable/Disable All、两颗 Filter 与两种滚动区名**都没有实名** ⇒ 点名整组摘掉，行与按钮由窗口侧 `deep` 接住。
     M:Dress("AddonList", {
         window = true,
         inset = true,
@@ -137,13 +121,10 @@ local function SkinAddonList()
     })
 end
 
---- NineSlice 面板（本客户端的 GameTooltip / ItemRefTooltip 都是这种）：边框和底色不是 backdrop，
---- 而是子框架 NineSlice 上各片贴图的顶点色 —— 对它们调 SetBackdropBorderColor 一点反应都没有，
---- 所以「鼠标提示边框」以前在这个客户端是空转的。返回 true 表示这个框架走的是这条线。
+--- NineSlice 面板（本客户端的 GameTooltip / ItemRefTooltip）：边框和底色是子框架 NineSlice 上各片贴图的顶点色，
+--- 对它们调 SetBackdropBorderColor 毫无反应 ⇒ 「鼠标提示边框」在这个客户端只能是空转。
 local function PaintNine(frame, nine)
-    -- 提示框走了自绘 1px 背板（PlateTooltip）：暴雪这层只留**透明壳**，
-    -- 尺寸/排版仍由它算，但视觉全交给我们的细边（它的边是厚贴图，改不了粗细）。
-    -- 颜色和 frame alpha 一起归零：只清顶点色在某些情况下还会漏出贴图本身的边。
+    -- 提示框走了自绘 1px 背板（PlateTooltip）：暴雪这层只留**透明壳**（颜色和 frame alpha 一起归零）。
     if Marked(frame, "tooltipPlate") then
         nine:SetBorderColor(0, 0, 0, 0)
         nine:SetCenterColor(0, 0, 0, 0)
@@ -188,7 +169,7 @@ local function TintNineSlice(frame)
     return true
 end
 
---- Recolour a frame's existing backdrop.  Menus and the tooltip already own a backdrop, so no backplate child is added; originals are recorded for rollback.
+--- Recolour a frame's existing backdrop (menus / tooltip already own one); originals are recorded for rollback.
 local function TintBackdrop(frame)
     if not frame or type(frame.SetBackdropBorderColor) ~= "function" then return end
 
@@ -238,25 +219,16 @@ local function TintPanel(frame)
     TintBackdrop(frame)
 end
 
---- 现代 UIMenu：右键菜单（UnitPopup）/ 各种 CreateContextMenu / 下拉菜单本体。
+--- 现代 UIMenu：右键菜单（UnitPopup）/ CreateContextMenu / 下拉菜单本体。这套菜单**没有具名框体，也没有
+--- "打开"事件**：MenuUtil 现场拼一个 Menu 帧，关掉进池子复用。本仓不碰 MenuManager 的方法槽（会被
+--- audit-taint 判成 HOOK-PROTECTED）⇒ 轮询 + 旁表，每 0.1 秒补一遍。
 ---
---- 这套菜单**没有具名框体，也没有"打开"事件**：MenuUtil 现场拼一个 Menu 帧，关掉进池子复用。
---- 本仓不碰 MenuManager 的方法槽（hooksecurefunc 会被 tools/audit-taint.js 判成 HOOK-PROTECTED），
---- 所以照老规矩"轮询 + 旁表"：每 0.1 秒问一次当前打开的菜单，把没涂过的补一遍。
----
---- **12.x 的菜单是 assertsafe 包起来的（实机验证，2026-10-31）**：
----   `menu:CreateTexture()` / `menu:CreateFontString()` 直接被拒（**返回 nil**，同时把
----   "Use of function 'CreateTexture' is disallowed" 打到屏幕上）；菜单里 FontString 的
----   `SetFont` 同样被拒。所以**不能**给菜单加自己的 region、也**不用**换字体 ——
----   菜单文字挂的是 GameFontHighlight 这类 font object，早被"统一字体"面板换过了
----   （实机读到的是 LXGWWenKai 15px）。
---- 能做的只有两件事：改**已有 region 的颜色**，以及挂一个**我们自己的子框体**当底板。
----
---- 12.1.5 实机结构：
----   menu 自身只有一个 region = 底衬贴图（atlas `common-dropdown-bg`，ARTWORK，alpha 0.93）
----   子级：0x0 的内容锚、MinimalScrollBar（`minimal-scrollbar-*` 系列 atlas）、标题 Frame、元素 Button
----   元素 Button：一块 BACKGROUND 贴图（白）+ 一个 FontString（GameFontHighlight）
----   层级：menu 501，元素按钮 521 —— 子框体取 menu 的等级时**画在按钮下面**（实测）。
+--- **菜单是 assertsafe 包起来的**：`menu:CreateTexture()` / `CreateFontString()` 直接返回 nil（并把
+--- "Use of function 'CreateTexture' is disallowed" 打到屏幕上），`SetFont` 同样被拒 ⇒ **不能**加自己的
+--- region、也**不用**换字体。能做的只有：改已有 region 的颜色，以及挂一个我们自己的子框体当底板。
+--- 结构：menu 自身只有一个 region = 底衬贴图（atlas `common-dropdown-bg`，ARTWORK，alpha 0.93）；子级是
+--- 0x0 内容锚 / MinimalScrollBar / 标题 Frame / 元素 Button。层级 menu 501、元素按钮 521 —— 子框体取
+--- menu 的等级时**画在按钮下面**（实测）。
 local MENU_POLL = 0.1
 local menuThemeGen = 0
 Skin:OnTheme(function() menuThemeGen = menuThemeGen + 1 end)
@@ -269,9 +241,7 @@ local function OpenMenu()
     if ok then return menu end
 end
 
---- `GetRegions` / `GetChildren` 返回的都是**多返回值**不是表：必须包成表。直接
---- `pcall(obj.GetRegions, obj)` 只接到第一个 region，随后 `#list` 要么恒为 0（空转）
---- 要么直接抛（本仓 `c2b6b2b` 修过同款，Groups / Compat / BossFrames 各留了注释）。
+--- `GetRegions` / `GetChildren` 返回的是**多返回值**不是表：必须包成表，否则 `#list` 恒为 0 或直接抛。
 --- 包表的闭包提到模块级：这两条都挂在 0.5 秒的下拉轮询上，逐节点新建闭包是白花的。
 local function RawRegions(obj)
     return { obj:GetRegions() }
@@ -299,13 +269,9 @@ local function RegionKind(rgn)
     if ok then return kind end
 end
 
---- 尺寸能不能读：**这是挂九宫格底板的前置条件**。
---- 战斗里右键单位框弹的 `UnitPopup` 是保护框，它的宽高是**机密数字**；我们一旦
---- `plate:SetAllPoints(menu)` 再 `SetBackdrop`，Backdrop 的 `SetupTextureCoordinates`
---- 就会拿这个机密宽去做 `width - edgeSize` 的算术，在我们名下抛
---- `attempt to perform arithmetic on local 'width' (a secret number value, while execution tainted by 'MonetUI')`
---- （2026-11-30 实机：Backdrop.lua:226 ← 191，Count 3，宿主帧就是本文件的 MenuPlate）。
---- 读不出来就不建底板 —— 菜单退回暴雪默认外观，比刷红字安全得多。
+--- 尺寸能不能读：**这是挂九宫格底板的前置条件**。战斗里右键单位框弹的 `UnitPopup` 是保护框，宽高是**机密数字**；
+--- 一旦 `plate:SetAllPoints(menu)` 再 `SetBackdrop`，Backdrop 的 `SetupTextureCoordinates` 就会拿这个机密宽做
+--- `width - edgeSize` 的算术，在我们名下抛错。读不出来就不建底板 —— 退回暴雪默认外观，比刷红字安全得多。
 local function SizeReadable(frame)
     if not frame then return false end
     local okW, w = pcall(frame.GetWidth, frame)
@@ -323,10 +289,8 @@ local function SizeReadable(frame)
     return true
 end
 
---- 我们自己的底板：CreateFrame 是全局函数（不在 assertsafe 名单里），子框体可以建；
---- 等级取 menu 自己的，于是它画在暴雪的底衬之上、元素按钮（521）之下 —— 实机截图验过。
---- 建过一次就记住，池化复用同一帧时跟着 SetAllPoints 自己变大变小。
---- **尺寸机密（战斗中的保护菜单）时不建**：见 `SizeReadable` 的注释。
+--- 我们自己的底板：等级取 menu 自己的，于是画在暴雪底衬之上、元素按钮（521）之下。建过一次就记住。
+--- **尺寸机密（战斗中的保护菜单）时不建**：见 `SizeReadable`。
 local function MenuPlate(menu, s)
     if s.plate then return s.plate end
     if not SizeReadable(menu) then return nil end
@@ -339,9 +303,7 @@ local function MenuPlate(menu, s)
     return plate
 end
 
---- 暴雪底衬是圆角 atlas 图：藏掉它（SetAlpha 允许），让我们的方角底板露出来。
---- 它每次打开会重贴一次 atlas，所以每拍比一次 alpha（一次读，平时零成本）。
---- **只在底板真的建起来之后才藏**，否则菜单会整体透明（看不见任何东西）。
+--- 暴雪底衬是圆角 atlas 图：藏掉它让我们的方角底板露出来。**只在底板真的建起来之后才藏**，否则菜单会整体透明。
 local function HideMenuBody(s)
     local tex = s.body
     if not tex or not s.plate then return end
@@ -362,10 +324,9 @@ local function MenuButtonTint(btn, hovered)
     pcall(s.bg.SetVertexColor, s.bg, r, g, b, hovered and 0.9 or 0.45)
 end
 
--- 菜单里的勾选 / 单选记号：白色模具（实测 vcolor=1,1,1），染我们的主题色。
--- 1.60（Camelot 走 Mainline 变体）的两张图：未选中方框 `common-dropdown-ticksquare`、
--- 选中勾 `common-dropdown-icon-checkmark-yellow`；单选另有 `-tickradial` / `-radialtick-yellow`。
--- 暴雪只在选中时才建第二张，且每次开关菜单重新拼元素 ⇒ 每趟按 atlas 认脸重染（幂等）。
+-- 菜单里的勾选 / 单选记号：白色模具，染主题色。1.60 是 `common-dropdown-ticksquare`（未选中）与
+-- `common-dropdown-icon-checkmark-yellow`（选中勾），单选另有 `-tickradial` / `-radialtick-yellow`。暴雪只在选中时
+-- 才建第二张且每次开关重新拼元素 ⇒ 每趟按 atlas 认脸重染（幂等）。
 local MENU_CHECK_ATLAS = {
     "common%-dropdown%-ticksquare", "common%-dropdown%-icon%-checkmark%-yellow",
     "common%-dropdown%-tickradial", "common%-dropdown%-icon%-radialtick%-yellow",
@@ -388,8 +349,7 @@ local function TintMenuChecks(btn)
     end
 end
 
---- 一个菜单元素按钮：底衬贴图（本来就是白的）染我们的按钮色。
---- 悬停走 Widget:HoverWatch（**绝不挂 OnEnter**：那是往暴雪框的脚本槽写我们的函数）。
+--- 一个菜单元素按钮：底衬贴图（本来就是白的）染我们的按钮色。悬停走 Widget:HoverWatch（**绝不挂 OnEnter**）。
 local function StyleMenuButton(btn, force)
     local s = Marked(btn, "menuButton")
     if s and not force then return s end
@@ -472,8 +432,7 @@ local function DressMenu(menu)
 
     HideMenuBody(s)
     if s.gen ~= menuThemeGen then
-        -- 只有**真的建出来**才把主题代次记下：尺寸机密（战斗中的保护菜单）时 MenuPlate 返回 nil，
-        -- 这一拍就当没做过，菜单关掉重开（尺寸可读）还有机会补建。
+        -- 只有**真的建出来**才记主题代次：尺寸机密时 MenuPlate 返回 nil，这一拍当没做过，菜单重开还有机会补建。
         local plate = MenuPlate(menu, s)
         if plate then
             s.gen = menuThemeGen
@@ -482,12 +441,10 @@ local function DressMenu(menu)
         end
     end
 
-    -- 菜单是池化复用的：同一帧重新打开会换一批元素（数量/高度都变）。
-    -- 拿"子控件数 + 高度"当签名，变了才整轮重刷 —— 平时每拍只多一次比较。
+    -- 菜单是池化复用的：同一帧重新打开会换一批元素（数量/高度都变）。拿"子控件数 + 高度"当签名，变了才整轮重刷。
     local ok, kids = ns.Widget:ChildrenOf(menu)
     if not ok then return end
-    -- 高度可能机密（保护菜单）：`math.floor(h + 0.5)` 对机密数字做算术一样会抛，
-    -- 读不出来就让签名只按子控件数走 —— 少一次精确比较，比一屏红字划算。
+    -- 高度可能机密（保护菜单）：`math.floor(h + 0.5)` 一样会抛 ⇒ 读不出来就让签名只按子控件数走。
     local height = 0
     if SizeReadable(menu) then height = math.floor(menu:GetHeight() + 0.5) end
     local sig = #kids .. "x" .. height
@@ -506,9 +463,8 @@ local function DressMenu(menu)
     end
 end
 
---- 菜单打开期间每拍重染勾选记号：选中态的勾是暴雪**选中那一刻**新建的第二张 region，
---- `DressMenu` 的签名守卫只在元素数量/高度变化时重刷，池化复用时新冒出的勾会漏。
---- 这里只扫菜单的直接 Button 子级（成本可忽略），按 atlas 认脸重染（TintMenuChecks 自带幂等）。
+--- 菜单打开期间每拍重染勾选记号：选中态的勾是暴雪**选中那一刻**新建的，`DressMenu` 的签名守卫抓不到 ⇒
+--- 只扫直接 Button 子级，按 atlas 认脸重染（自带幂等）。
 local function RetintMenuChecks(menu)
     local ok, kids = ns.Widget:ChildrenOf(menu)
     if not ok then return end
@@ -531,15 +487,10 @@ local function WatchModernMenus(anchor)
     end, MENU_POLL)
 end
 
---- 老式下拉的子菜单箭头（`DropDownList*ExpandArrow`）：认脸账本（§8.48）里这批一直是
---- "无我们的图" —— 暴雪原生三角。做法照 ScrollArrowButton 那一套"压原图 + 另建自己的"：
---- 按钮进池复用、暴雪重建列表时可能重设原图，SwapArt 的一次性换图扛不住，
---- 自建贴图 + `art` 标记才既认得出脸也盖不掉。幂等守卫记在按钮上（旁表）。
+--- 老式下拉的子菜单箭头（`DropDownList*ExpandArrow`）：按钮进池复用、暴雪重建列表时会重设原图，`SwapArt` 的
+--- 一次性换图扛不住 ⇒ 自建贴图 + `art` 标记。幂等守卫记在按钮上（旁表）。
 local function DressDropdownArrows(list)
-    -- 以前这里是 `pcall(list.GetChildren, list)` + `for i = 1, #kids`：`kids` 拿到的是**第一个
-    -- 子框**（userdata），`#kids` 直接抛"attempt to get length of a userdata value"，而这一抛
-    -- 发生在下面那个逐按钮 pcall **之外** —— 整段箭头换装从来没跑过一行。这就是 §8.48
-    -- 认脸账本里这批一直是"无我们的图"（暴雪原生三角）的真正原因，不是换装做法不行。
+    -- 老写法 `pcall(list.GetChildren, list)` + `#kids` 拿到的是第一个子框（userdata），`#` 直接抛且在逐按钮 pcall 外⇒从没跑过。
     local kids = KidsOf(list)
     if not kids then return end
     local Widget, Color, Media = ns.Widget, ns.Color, ns.Media
@@ -551,9 +502,7 @@ local function DressDropdownArrows(list)
             if not (okT and isBtn) or not Widget:Readable(button) then return end
             local arrow = button.expandArrow
             if type(arrow) ~= "table" then
-                -- 老命名法：箭头是按钮名下的 region，只认名字结尾 ExpandArrow
-                -- （同样多返回值：`pcall(button.GetRegions, button)` + `#regions` 会抛，
-                --  只是这一处抛在逐按钮 pcall 里面，被吞掉了，表现是"老命名法一个都认不出"。）
+                -- 老命名法：箭头是按钮名下的 region，只认名字结尾 ExpandArrow（同样多返回值，必须包表）。
                 local regions = RegionsOf(button)
                 if regions then
                     for j = 1, #regions do
@@ -567,8 +516,7 @@ local function DressDropdownArrows(list)
                 end
             end
             if type(arrow) ~= "table" then return end
-            -- 池复用的按钮可能带着**藏起来**的箭头（该行没有子菜单）：只在它真显示时上色，
-            -- 否则会给没有子菜单的行画出一个假箭头。没标记，下一拍显示了还能补。
+            -- 池复用的按钮可能带着**藏起来**的箭头（该行没有子菜单）：只在真显示时上色，否则会画出假箭头。
             if arrow.IsShown and not arrow:IsShown() then return end
             Mark(button, "muiExpandArrow", true)
             Skin:Fade(arrow)
@@ -599,8 +547,7 @@ local function SkinMenus()
     local up = Skin:Need("UIParent")
     if not up or Marked(up, "menuPoll") then return end
     Mark(up, "menuPoll", true)
-    -- 不再 hooksecurefunc("UIDropDownMenu_CreateFrames")（全局函数钩子 = 污染，见 AGENTS）。
-    -- 改成轮询：每 0.5 秒把可见的下拉列表重新染一遍（只染显示中的，成本可忽略）。
+    -- 不再 hooksecurefunc("UIDropDownMenu_CreateFrames")（全局函数钩子 = 污染）：改成每 0.5 秒轮询可见的下拉列表。
     ns.Widget:PollWatch(up, function()
         for level = 1, 8 do
             local list = _G["DropDownList" .. level]
@@ -622,41 +569,30 @@ end
 
 local PaintTooltipPlate      -- 前向声明：下面的轮询要用它（定义在本文件后面）
 
---- 提示框的九宫格颜色每次隐藏都会被 GameTooltip_ClearStyle 刷回暴雪默认值
---- （GameTooltipDataMixin:OnHide → SharedTooltip_SetBackdropStyle(self, nil)），只在登录时染一次等于没染。
---- 挂到那个函数上补一刀：只补「默认样式」；暴雪自己的特殊样式（符文锻造金、腐化紫、Azerite）保留原样。
+--- 提示框色每次隐藏都会被 GameTooltip_ClearStyle 刷回默认（GameTooltipDataMixin:OnHide →
+--- SharedTooltip_SetBackdropStyle），只在登录染一次等于没染；暴雪的特殊样式（符文锻造金 / 腐化紫 / Azerite）保留。
 local tooltipStyleWatched = false
 local function WatchTooltipStyle()
     if tooltipStyleWatched or type(Skin:Need("SharedTooltip_SetBackdropStyle")) ~= "function" then return end
     tooltipStyleWatched = true
 
-    -- 不再 hooksecurefunc("SharedTooltip_SetBackdropStyle")（全局函数钩子 = 污染）：
-    -- 改成轮询——提示框显示期间每 0.2 秒补一次九宫格染色。暴雪自己换特殊样式
-    -- （符文锻造金 / 腐化紫 / Azerite）时，Mark 里的 nineTint 仍在，但颜色会被它覆盖，
-    -- 所以这里只在"还是我们标记过的那个框"时补色。
+    -- 不 hooksecurefunc("SharedTooltip_SetBackdropStyle")（全局函数钩子 = 污染）：改成显示期间每 0.2 秒补染。
     local tip = Skin:Need("GameTooltip")
     if tip then
         ns.Widget:PollWatch(tip, function(self)
             if not self:IsShown() then return end
             if Marked(self, "nineTint") then TintNineSlice(self) end
-            -- **背板也要补**：那个"刷回默认"是遍历 regions 染顶点色的，我们自己画的底和
-            -- 四条边一起被刷成纯白（实机 2026-11-01 探针：our.bg = 1,1,1,1，而九宫格是透明的），
-            -- 于是光环提示的边框看起来完全是暴雪样式。
+            -- **背板也要补**：那个"刷回默认"是遍历 regions 染顶点色的，我们画的底和四条边会被一起刷成纯白。
             if Marked(self, "tooltipPlate") then PaintTooltipPlate(self, true) end
         end)
     end
 end
 
---- 提示框的 1px 边：**直接画在提示框自己的贴图槽上**（4 条边 + 一块底），
---- 不走 SetBackdrop 的 edgeFile —— 这台客户端的 edgeFile 只吃 BLP，TGA/WHITE8X8 那条路
---- 在子框上有时整条不显示（实机就发生过"边框还是没有"）。画成提示框自己的 region 最稳：
---- BACKGROUND(-8) 的底 + BORDER 层的四条线，都在文字下面，也不吃鼠标。
---- 这里是给上面 `local PaintTooltipPlate` 那条**前向声明**赋值（`function Name(...)`
---- 等价于 `Name = function(...)`，Name 是作用域里的 local）—— 上面的 WatchTooltipStyle
---- 已经引用了它，顺序不能反：写成全局同名会让那个 local 永远是 nil，轮询里每拍抛错、
---- 被 pcall 吞掉，表面现象就是"背板不补色"。
---- @param colorsOnly 只重染颜色、不动锚点（轮询路径用：每 0.2 秒 ClearAllPoints+SetPoint 没必要，
----                    还可能和暴雪自己的排版抢一帧）。
+--- 提示框的 1px 边：**直接画在提示框自己的贴图槽上**（4 条边 + 一块底），不走 SetBackdrop 的 edgeFile ——
+--- 这台客户端的 edgeFile 只吃 BLP，TGA/WHITE8X8 那条路在子框上有时整条不显示。BACKGROUND(-8) 的底 +
+--- BORDER 层四条线都在文字下面，也不吃鼠标。
+--- 这是给上面 `local PaintTooltipPlate` 那条**前向声明**赋值：写成全局同名会让那个 local 永远是 nil。
+--- @param colorsOnly 只重染颜色、不动锚点（轮询路径用：每 0.2 秒 SetPoint 没必要，还可能和暴雪排版抢帧）。
 function PaintTooltipPlate(tip, colorsOnly)
     local s = Marked(tip, "tooltipEdges")
     if not s then return end
@@ -731,9 +667,7 @@ local function SkinTooltip()
     TintPanel(tip)
     WatchTooltipStyle()
 
-    -- ItemRefTooltip is the *separate* frame a ctrl-clicked item link opens in.  It has its own
-    -- chrome and its own close button and nothing in the game touches either, so every item link the
-    -- player inspects shows stock Blizzard chrome even when the tooltip option is on.
+    -- ItemRefTooltip is the *separate* frame a ctrl-clicked link opens in; nothing in the game touches its chrome.
     local ref = Skin:Need("ItemRefTooltip")
     if ref then
         PlateTooltip(ref)
@@ -742,13 +676,10 @@ local function SkinTooltip()
     end
 end
 
--- 下面这些面板的 frames 名单一律直接引用代码里那份表（M:Panel 会展平嵌套表），不再手抄第二遍：
--- 抄一遍就会漂（本轮就抓到 EditModeManager / AcceptChanges / MacroEditBox 三处名单和代码不一致）。
--- 闸门 tools/check-frame-list.js 会把表名解析回具体字符串再核对取用路径。
+-- frames 名单一律直接引用代码里那份表（M:Panel 会展平嵌套表），手抄第二遍就会漂；闸门 check-frame-list.js 会核对取用路径。
 M:Panel("loot", { label = "拾取 / 掷骰", group = "系统", apply = SkinLoot,
     frames = {
-        -- 11-14 实机核对：`LootFrameCloseButton` 本客户端不存在（关闭钮是匿名件，
-        -- 由 `Skin:FindAnonClose` 按 RedButton-Exit 签名认脸）⇒ 摘掉。
+        -- `LootFrameCloseButton` 本客户端不存在（关闭钮由 `Skin:FindAnonClose` 按 RedButton-Exit 签名认脸）⇒ 摘掉。
         "LootFrame",
         GROUP_LOOT_FRAMES, "GroupLootHistoryFrame",
     } })
@@ -776,17 +707,15 @@ M:Panel("addonlist", { label = "插件列表", group = "系统", apply = SkinAdd
     frames = { "AddonList" } })
 
 M:Panel("menus", { label = "菜单 / 右键菜单", group = "系统", apply = SkinMenus, default = true,
-    -- 老式下拉：DropDownList1..8 / DropDownListNMenu1..8 全在轮询回调里由 level、menu 两个循环变量
-    -- 拼出来；现代 UIMenu（右键菜单 / 上下文菜单）没有名字，从 Menu.GetManager():GetOpenMenu() 拿。
-    -- 静态列得出来的只有承载轮询的 UIParent。
+    -- 老式下拉 DropDownList1..8 / DropDownListNMenu1..8 由 level、menu 循环变量拼出；现代 UIMenu 没有名字，
+    -- 从 Menu.GetManager():GetOpenMenu() 拿；静态列得出来的只有承载轮询的 UIParent。
     frames = { "UIParent" } })
 
 M:Panel("tooltip", { label = "鼠标提示边框", group = "系统", apply = SkinTooltip, default = true,
     -- Same for ItemRefTooltipCloseButton: reached as ref.CloseButton (a member), not a global.
     frames = { "GameTooltip", "ItemRefTooltip" } })
 
--- 宏编辑器：Blizzard_MacroUI 无 game-type 门控（wow-ui-source forever 分支），本客户端存在。
--- 图标选择弹窗（MacroPopupFrame）是独立的 LoD 窗口，名字/图标网格是内容，不动。
+-- 宏编辑器：Blizzard_MacroUI 无 game-type 门控。图标选择弹窗（MacroPopupFrame）是独立 LoD 窗，名字/网格是内容。
 local function SkinMacroPopup()
     local popup = Skin:Need("MacroPopupFrame")
     if not popup or Marked(popup, "macroPopupSkinned") then return end
@@ -809,12 +738,9 @@ local function SkinMacros()
         deep = true,
         tabs = { "MacroFrameTab1", "MacroFrameTab2" },
     })
-    -- **11-05 实机（宏编辑器开过）**：`MacroFrameEditBox` / `MacroEditBox` 都没有实名
-    -- （编辑区是 MacroPopupFrame 一侧的运行期件）⇒ 摘掉，主窗口已 deep 扫。
+    -- `MacroFrameEditBox` / `MacroEditBox` 都没有实名（编辑区是 MacroPopupFrame 一侧的运行期件）⇒ 摘掉。
 
-    -- MacroPopupFrame 是点"选图标"时才创建的：那时主窗口一定开着，所以挂在主窗口的
-    -- PollWatch 上等它出现（主窗口关着时轮询不跑，零成本）。
-    -- 轮询回调跑在 Apply 之外，作用域得自己带上，否则账目会落到 "_" 名下。
+    -- MacroPopupFrame 点"选图标"时才创建 ⇒ 挂在主窗口 PollWatch 上等它出现（主窗口关着时轮询不跑）。
     MacroPopupPass()
     ns.Widget:PollWatch(frame, MacroPopupPass)
 end
@@ -825,17 +751,12 @@ M:Panel("macros", { label = "宏编辑器", group = "系统", apply = SkinMacros
         "MacroFrame", "MacroFrameTab1", "MacroFrameTab2", "MacroPopupFrame",
     } })
 
--- 时钟 / 秒表：Blizzard_TimeManager 带 camelot 专属覆写文件（Camelot\Blizzard_TimeManagerOverrides.lua）。
--- 秒表是独立小窗（StopwatchFrame）。两者的关闭按钮都挂在帧自己身上（成员，不是全局名），
--- M:Dress 的 window 档会依次试 frame.CloseButton → BorderFrame.CloseButton → name.."CloseButton"。
+-- 时钟 / 秒表：Blizzard_TimeManager 带 camelot 专属覆写。两者的关闭按钮都挂在帧自己身上（成员，不是全局名）。
 local function SkinTimeManager()
-    -- 标题线：这个窗口的 TitleText 矩形比字形小（按底边锚会穿过"时钟"两个字），所以用固定偏移。
-    -- 2026-10-31 实机确认：ruleTop = 26 时线正好落在标题下方。
+    -- 标题线：这个窗口的 TitleText 矩形比字形小（按底边锚会穿过"时钟"两个字）⇒ 用固定偏移，ruleTop = 26 实测正好。
     M:Dress({ "TimeManagerFrame", "StopwatchFrame" },
         { window = true, panel = { bgAlpha = 0.96 }, deep = true, rule = true, ruleTop = 26 })
-    -- 全局名不带 Frame 后缀，M:SkinWindow 的 name.."CloseButton" 推导够不到，显式接一次。
-    -- **11-05 实机（时钟窗开过）**：`TimeManagerCloseButton` 没有实名，摘掉；
-    -- `StopwatchCloseButton` 是 1.60 真存在的那个 ⇒ 只接这一条（§8.40 ②）。
+    -- 全局名不带 Frame 后缀，name.."CloseButton" 推导够不到 ⇒ 显式接（`TimeManagerCloseButton` 无实名）。
     for _, closeName in ipairs({ "StopwatchCloseButton" }) do
         Skin:CloseButton(Skin:Need(closeName))
     end
@@ -855,10 +776,8 @@ M:Panel("help", { label = "帮助", group = "系统", apply = SkinHelp,
     addons = { Blizzard_HelpFrame = true },
     frames = { "HelpFrame", "HelpFrame.CloseButton" } })
 
--- 拾色器：设置面板等处弹出，无门控。
--- 11-14 实机核对：`ColorPickerFrameOkay/Cancel`、`ColorPickerOkayButton/CancelButton`
--- **四套全局名在本客户端全都不存在**（只剩 `ColorPickerFrame.Footer.*` 那一套）⇒ 摘掉，
--- 别再让 `/mui skins diagnose` 为它们常年挂 ✗。按钮走 Footer 成员。
+-- 拾色器：`ColorPickerFrameOkay/Cancel` 与 `ColorPickerOkayButton/CancelButton` **四套全局名全都不存在**
+-- （只剩 `ColorPickerFrame.Footer.*`）⇒ 摘掉，按钮走 Footer 成员。
 local function SkinColorPicker()
     M:Dress("ColorPickerFrame", {
         window = true,
@@ -873,12 +792,9 @@ M:Panel("colorpicker", { label = "拾色器", group = "系统", apply = SkinColo
     frames = { "ColorPickerFrame",
         "ColorPickerFrame.Footer.OkayButton", "ColorPickerFrame.Footer.CancelButton" } })
 
--- 呼吸 / 疲劳 / 溺水条：暴雪自建的三条（MirrorTimerContainer.mirrorTimers[1..3]），
--- 每条的结构是 .StatusBar（真 StatusBar）+ .Border（美术边框）+ .Text —— 字段名按本客户端
--- 校准（Aurora 的 Blizzard_MirrorTimer 皮肤走的就是 `.StatusBar`，它是 isRetail 分支）。
--- 只换填充和边框，尺寸 / 位置一概不动（它在编辑模式里有自己的位置）。
--- 颜色**保留暴雪自己的**（呼吸=蓝、疲劳=紫、火=橙）：那是语义，不是装饰。
--- 复检是必须的：每次计时启动暴雪都会重设填充，静态换肤会被顶掉（Widget:StatusBar 内置轮询）。
+-- 呼吸 / 疲劳 / 溺水条：暴雪自建的 `MirrorTimerContainer.mirrorTimers[1..3]`，每条是 `.StatusBar`（真 StatusBar）
+-- + `.Border`（美术边框）+ `.Text`。只换填充和边框，尺寸 / 位置不动；颜色**保留暴雪自己的**（呼吸=蓝、疲劳=紫、
+-- 火=橙），那是语义不是装饰。每次计时启动暴雪都会重设填充 ⇒ 静态换肤会被顶掉（Widget:StatusBar 内置轮询）。
 local function MirrorTimerOnShow(timer)
     if timer and timer.StatusBar then
         ns.Widget:ReapplyBar(timer.StatusBar)
@@ -895,8 +811,7 @@ local function SkinMirrorTimer()
             Skin:Fade(timer.Border)
             if timer.StatusBar then
                 ns.Widget:StatusBar(timer.StatusBar)
-                -- 计时框平时是隐藏的，而轮询对隐藏框不跑：暴雪在启动计时时会把填充换回去，
-                -- 那一刻没人看得见，等它显示出来又是一条暴雪的填充。用"显示"这个跳变补一次。
+                -- 计时框平时隐藏，而轮询对隐藏框不跑：暴雪在启动计时时会换回填充，用"显示"这个跳变补一次。
                 ns.Widget:ShowWatch(timer, MirrorTimerOnShow)
             end
         end
@@ -906,10 +821,8 @@ end
 M:Panel("mirrortimer", { label = "呼吸 / 疲劳条", group = "系统", apply = SkinMirrorTimer,
     frames = { "MirrorTimerContainer" } })
 
--- **A 档覆盖率补（11-05 skin-coverage 实机核对：客户端真存在、没美化）**：商店 / 付费 / 战网点一族。
--- StoreFrame 主体是网页内容（商店商品），只收拾窗口壳 + 深扫子控件；几个确认弹窗走同一档。
--- 注意：这些是 Blizzard_AccountStore / Blizzard_CatalogShop* / Blizzard_WowTokenUI / Blizzard_StoreUI，
--- 多数玩家很少进，但既然客户端有、又没做，就补上（漏一扇 = 玩家一进就看到整块暴雪原样）。
+-- **A 档覆盖率补**：商店 / 付费 / 战网点一族（Blizzard_AccountStore / Blizzard_CatalogShop* / Blizzard_WowTokenUI）。
+-- StoreFrame 主体是网页内容 ⇒ 只收拾窗口壳 + 深扫子控件；漏一扇 = 玩家一进就看到整块暴雪原样。
 local STORE_WINDOWS = {
     "StoreFrame", "StoreDialog",
     "CatalogShopFrame", "CatalogShopRefundFrame", "CatalogShopTopUpFrame",
@@ -925,13 +838,8 @@ end
 M:Panel("store", { label = "商店 / 付费", group = "系统", apply = SkinStore,
     frames = { STORE_WINDOWS } })
 
--- **A 档覆盖率补（11-05 skin-coverage 实机核对：客户端真存在、没美化）**：日常会弹到的杂项小窗。
--- ~~飞行点 TaxiFrame~~（**11-06 移出本名单**：通用 `window + deep` 档把它的 `InsetBg` —— 也就是
--- **航线图本体** —— 一起剥黑，玩家报「飞行地图全是黑的」；改由 `WorldMap.lua` 的 `flightmap` 档
--- 单独处理，带 `strip.keep` 豁免，见该文件注释）。
--- 拾色透明度 OpacityFrame（拾色器的伴生窗）、邮寄金币确认 SecureTransferDialog、
--- 举报 ReportFrame/ReportCheatingDialog、宠物栏 PetStableFrame、试穿 SideDressUpFrame、
--- 幻化套装编辑 WardrobeCustomSetEditFrame、银行清理确认 BankCleanUpConfirmationPopup。
+-- **A 档覆盖率补**：日常会弹到的杂项小窗。飞行点 TaxiFrame **不在本名单**：通用 `window + deep` 会把它的
+-- `InsetBg`（航线图本体）一起剥黑，改由 `WorldMap.lua` 的 `flightmap` 档单独处理（带 `strip.keep` 豁免）。
 local MISC_WINDOWS = {
     "OpacityFrame", "SecureTransferDialog",
     "ReportFrame", "ReportCheatingDialog", "PetStableFrame",

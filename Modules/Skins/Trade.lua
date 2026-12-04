@@ -9,25 +9,22 @@ local Skin   = ns.Skin
 local Widget = ns.Widget
 local Color  = ns.Color
 
--- 交易窗口 plus the two money frames that pop up beside it.  Both are separate frames that
--- stay on screen while the trade is open, so they need their own treatment, not the main frame's.
--- 12.1.5 实机取到的真名：判定 / 取消是 `TradeFrameTradeButton` / `TradeFrameCancelButton` ——
--- `AcceptTradeButton` / `CancelTradeButton` / `AcceptAllTradesButton` / `TradeFrameToggleReciprocate`
--- 在本客户端一个都不存在（那些只会让 `Skin:Need` 记 miss，按钮保持原样）。
+-- 交易窗口 plus the two money frames that pop up beside it: both are separate frames that stay on screen
+-- while the trade is open. 12.1.5 实机真名：判定 / 取消是 `TradeFrameTradeButton` / `TradeFrameCancelButton`
+-- —— `AcceptTradeButton` / `CancelTradeButton` / `AcceptAllTradesButton` 在本客户端一个都不存在。
 local TRADE_BUTTONS = { "TradeFrameTradeButton", "TradeFrameCancelButton" }
 
--- 金额输入：接受方那个叫 `TradeRecipientMoneyFrame`（不是 `...InputMoneyFrame`）；
--- 旁边那组 Okay / Cancel 小按钮整组不存在（金额是内联输入框），所以只收拾两个 money frame。
+-- 金额输入：接受方那个叫 `TradeRecipientMoneyFrame`（不是 `...InputMoneyFrame`）；Okay / Cancel 那组
+-- 小按钮整组不存在（金额是内联输入框），所以只收拾两个 money frame。
 local TRADE_MONEY_FRAMES = { "TradePlayerInputMoneyFrame", "TradeRecipientMoneyFrame" }
 
---- 物品格按钮铺平 + 方形描边已上移为 Dress 引擎的**默认档**（Skins.lua 的
---- IconWidgetsIn：压圆角 IconMask / 原生槽框 + 8% 裁切 + 1px 主题方边），这里不再本地实现。
+--- 物品格铺平 + 方形描边已上移为 Dress 引擎的**默认档**（`IconWidgetsIn`：压圆角 IconMask / 原生槽框 +
+--- 8% 裁切 + 1px 方边），这里不再本地实现。
 
 local function SkinTrade()
     M:Dress("TradeFrame", {
         window = true, inset = true, panel = { bgAlpha = 0.96 }, deep = true, buttons = TRADE_BUTTONS,
-        -- 交易窗是多内容窗口（实机 2026-11-02 枚举）：对方/我方物品区、附魔区、金额输入区
-        -- 各是独立的 Inset 框；金钱两件是控件底语义（不上签名色边）。
+        -- 交易窗是多内容窗口：对方/我方物品区、附魔区、金额输入区各是独立 Inset 框（金钱两件是控件底语义）。
         wells = {
             TradeRecipientItemsInset = true,
             TradePlayerItemsInset = true,
@@ -39,8 +36,7 @@ local function SkinTrade()
         },
         -- 物品格铺平裁切走引擎默认档（双方物品 6+6 + 附魔格，认 .icon 指纹不点名）。
     })
-    -- 金额输入框：以前把 `panel` 塞进 Skin:Panel 的参数里（它读的是 opts.bgAlpha），
-    -- 底衬一直是默认的 0.85 而不是 0.96；走 Dress 之后参数只有一层，不会再套错。
+    -- 金额输入框走 Dress：以前把 `panel` 塞进 `Skin:Panel` 的参数里（它读 opts.bgAlpha），底衬一直是 0.85。
     M:Dress(TRADE_MONEY_FRAMES, { panel = { bgAlpha = 0.96 }, deep = true })
 end
 
