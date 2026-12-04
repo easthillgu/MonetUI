@@ -23,6 +23,35 @@ local Marked = function(o, k) return ns:Marked(o, k) end
 local FFD, GetFFD = ns:NewFrameData()
 
 local M = { name = "Skins" }
+
+-- 补扫热路径（每秒一趟、每趟过几十上百个格子）里 pcall 不带内联闭包：
+-- `pcall(function() return o[k] end)` 每个键现造一张闭包，一秒就是几百张垃圾。
+-- 提成稳定函数后 `pcall(FieldOf, o, k)` 语义完全不变（保护 + 同样的返回值）。
+local function FieldOf(o, k) return o[k] end
+
+--- 子件类型只问一次就缓存：`GetObjectType` 与 `IsObjectType` 都是**不可变**属性
+--- （池化复用换的是内容，不是控件类型），而补扫每秒要对同一批子件各问两遍。
+--- 读不出来（forbidden）不落缓存 —— 下次再试，别把"暂时读不到"记成永久的 nil。
+local function SubKind(child)
+    local fd = GetFFD(child)
+    local kind = fd.subKind
+    if kind == nil then
+        local ok, got = pcall(child.GetObjectType, child)
+        if not ok then return nil, nil, false end
+        kind = got
+        fd.subKind = kind
+        local isBtn = false
+        if type(child.IsObjectType) == "function" then
+            local okB, v = pcall(child.IsObjectType, child, "Button")
+            isBtn = (okB and v) or false
+        else
+            isBtn = (kind == "Button")
+        end
+        fd.subIsButton = isBtn
+        return kind, isBtn, true
+    end
+    return kind, fd.subIsButton or false, true
+end
 ns.Skins = M
 
 M.registry = {}   -- ordered list of panel entries
@@ -469,7 +498,11 @@ function M:SweepDeep(frame, controlOpts, withInfo, rowDepth)
     local fd = GetFFD(frame)
     if fd.deepSweep then return end
     fd.deepSweep = true
-    Widget:PollWatch(frame, sweep)
+    -- 0.5 秒一趟，不是 PollWatch 的 0.2 默认：深扫要递归子树 + 每格两次 pcall，
+    -- 是美化侧最贵的一条（旧账本「控件:自定轮询 14.21s」的大头）。
+    -- 窗口第一次显示有 ShowWatch 的 WindowShowPass 立即补（滚动条 / 肖像 / 图标），
+    -- 这里只管"显示着的时候懒建出来的行"—— 这些行晚半秒穿上皮肤，不值得 5Hz 递归。
+    Widget:PollWatch(frame, sweep, 0.5)
 
     -- 清单#4：深扫补上下拉 chevron 与输入框（以前只有三处窗口显式补扫，其余一直是暴雪原样箭头）。
     --   * 下拉走 `Skin:DropdownsIn`（atlas 认脸，自带幂等 + Readable 守卫），只扫直接子层；
@@ -724,16 +757,10 @@ function M:SkinButtonsIn(frame, opts, depth)
     local maxDepth = tonumber(depth) or 1
     ns.Widget:WalkChildren(frame, maxDepth, function(child)
         -- 受保护窗口的子控件在零售服上是 forbidden object：连 GetObjectType 都可能抛，整段走 pcall。
-        local okKind, kind = pcall(child.GetObjectType, child)
-        if not okKind then return end
-        -- 类型判断走 IsObjectType：`EventButton` 的 GetObjectType 回的是最派生名，精确比较会整批漏掉。
-        local isButton = false
-        if child.IsObjectType then
-            local okB, v = pcall(child.IsObjectType, child, "Button")
-            isButton = (okB and v) or false
-        else
-            isButton = (kind == "Button")
-        end
+        -- 类型与 `IsObjectType("Button")` 走 SubKind 的**一次性缓存**（每拍对同一批子件重问两遍是纯浪费）。
+        -- 类型判断仍走 IsObjectType：`EventButton` 的 GetObjectType 回的是最派生名，精确比较会整批漏掉。
+        local kind, isButton = SubKind(child)
+        if kind == nil then return end
         if kind == "RadioButton" then
             pcall(Skin.RadioButton, Skin, child, opts)
         elseif kind == "CheckButton" then
@@ -772,15 +799,15 @@ function M:IconWidgetsIn(frame, depth, withInfo)
     if not okKids or type(children) ~= "table" then return end
     for i = 1, #children do
         local child = children[i]
-        -- forbidden 对象上连 GetObjectType 都会抛（见 SkinButtonsIn 同款注释），全程 pcall。
-        local okKind, kind = pcall(child.GetObjectType, child)
-        if okKind then
+        -- forbidden 对象上连 GetObjectType 都会抛（见 SkinButtonsIn 同款注释）：SubKind 内部挡住并缓存成功结果。
+        local kind = SubKind(child)
+        if kind ~= nil then
             if kind == "Button" then
                 if not Marked(child, "iconFlat") then
                     -- `.itemButton / .ItemButton` 指纹：真正的格子按钮挂在字段上（容器框包一格）。
                     local target = child
                     for _, key in ipairs({ "itemButton", "ItemButton" }) do
-                        local okInner, inner = pcall(function() return child[key] end)
+                        local okInner, inner = pcall(FieldOf, child, key)
                         if okInner and type(inner) == "table" and inner.GetObjectType
                             and pcall(inner.GetObjectType, inner) == "Button" then
                             target = inner
@@ -806,7 +833,7 @@ function M:IconWidgetsIn(frame, depth, withInfo)
                     -- 物品格图标是文件贴图（SetTexture fileID，GetAtlas 为 nil），不受影响。
                     local hasAtlas = false
                     for _, key in ipairs({ "icon", "Icon", "iconTexture", "IconTexture" }) do
-                        local okIcon, tex = pcall(function() return target[key] end)
+                        local okIcon, tex = pcall(FieldOf, target, key)
                         if okIcon and type(tex) == "table" and type(tex.GetAtlas) == "function" then
                             local okA, atlas = pcall(tex.GetAtlas, tex)
                             if okA and type(atlas) == "string" then
@@ -828,7 +855,7 @@ function M:IconWidgetsIn(frame, depth, withInfo)
                     Mark(child, "iconFlat", true)
                     pcall(Skin.FlattenSlotArt, Skin, target)
                     for _, key in ipairs({ "icon", "Icon", "iconTexture", "IconTexture" }) do
-                        local okIcon, tex = pcall(function() return target[key] end)
+                        local okIcon, tex = pcall(FieldOf, target, key)
                         local okTex, texKind
                         if okIcon and type(tex) == "table" then
                             okTex, texKind = pcall(tex.GetObjectType, tex)
@@ -842,7 +869,7 @@ function M:IconWidgetsIn(frame, depth, withInfo)
                     pcall(Skin.ItemQualityBorder, Skin, target, withInfo)
                     -- 模板计数抬层（图标 OVERLAY 7 会盖住模板 count）。`.count` 不一定是字体串
                     -- （商人窗实测是数字），先验 type(table) 再索引。
-                    local okCount, count = pcall(function() return target.count end)
+                    local okCount, count = pcall(FieldOf, target, "count")
                     if okCount and type(count) == "table" and type(count.SetDrawLayer) == "function" then
                         pcall(count.SetDrawLayer, count, "OVERLAY", 8)
                         pcall(count.ClearAllPoints, count)
@@ -859,7 +886,7 @@ function M:IconWidgetsIn(frame, depth, withInfo)
                     if withInfo then
                         local target = child
                         for _, key in ipairs({ "itemButton", "ItemButton" }) do
-                            local okInner, inner = pcall(function() return child[key] end)
+                            local okInner, inner = pcall(FieldOf, child, key)
                             if okInner and type(inner) == "table" and inner.GetObjectType
                                 and pcall(inner.GetObjectType, inner) == "Button" then
                                 target = inner
@@ -886,9 +913,9 @@ function M:SkinScrollsIn(frame, depth)
     if not okKids or type(children) ~= "table" then return end
     for i = 1, #children do
         local child = children[i]
-        -- forbidden object 上连 GetObjectType 都会抛（见 SkinButtonsIn 的注释），一律 pcall。
-        local okKind, kind = pcall(child.GetObjectType, child)
-        if okKind then
+        -- forbidden object 上连 GetObjectType 都会抛（见 SkinButtonsIn 的注释）：走缓存版本的守门。
+        local kind = SubKind(child)
+        if kind ~= nil then
             if kind == "ScrollFrame" then
                 pcall(Skin.ScrollFrame, Skin, child)
             elseif kind == "Button" then
@@ -912,8 +939,8 @@ function M:SkinSlidersIn(frame)
     if not okKids or type(children) ~= "table" then return end
     for i = 1, #children do
         local child = children[i]
-        local okKind, kind = pcall(child.GetObjectType, child)
-        if okKind and kind == "Slider" then
+        local kind = SubKind(child)
+        if kind == "Slider" then
             pcall(Skin.Slider, Skin, child)
         end
     end
