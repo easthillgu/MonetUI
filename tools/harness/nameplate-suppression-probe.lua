@@ -58,6 +58,19 @@ local ns = {
         Number = function(value) return value end,
     },
 }
+-- Nameplates 的本地 ChildrenOf/RegionsOf 是 Widget 同名方法的薄壳（R2），桩要提供同样的收表语义。
+function ns.Widget:ChildrenOf(frame)
+    if not frame or type(frame.GetChildren) ~= "function" then return false, nil end
+    local ok, kids = pcall(function() return { frame:GetChildren() } end)
+    if not ok then return false, nil end
+    return true, kids
+end
+function ns.Widget:RegionsOf(frame)
+    if not frame or type(frame.GetRegions) ~= "function" then return false, nil end
+    local ok, regions = pcall(function() return { frame:GetRegions() } end)
+    if not ok then return false, nil end
+    return true, regions
+end
 function ns:InCombat() return false end
 function ns:Mark(object, key, value)
     local data = marks[object]
