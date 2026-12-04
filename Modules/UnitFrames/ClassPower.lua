@@ -1,9 +1,7 @@
 -- Modules/UnitFrames/ClassPower.lua
--- 单位框的职业资源小格（P5 拆分，2026-10-26）：一格一点的细条，仅玩家框、只服务于有"点数"资源的职业
--- （盗贼/德鲁伊连击点；DK 符文是冷却驱动、不是点数，故不在表里）。
--- 接口面：
---   * 输入：M.Setting（单位设置）/ M.Shared（共享设置）/ M.POWER_COLOR（资源色 token 表）；
---   * 输出：M.classpower.{CreateClassPower, ClassPowerIn, UpdateClassPower}。
+-- 单位框的职业资源小格：一格一点的细条，仅玩家框、只服务有"点数"资源的职业（盗贼/德鲁伊连击点；
+-- DK 符文是冷却驱动、不是点数，故不在表里）。输入 M.Setting / M.Shared / M.POWER_COLOR。
+-- 输出：M.classpower.{CreateClassPower, ClassPowerIn, UpdateClassPower}。
 
 local ADDON_NAME, ns = ...
 
@@ -18,14 +16,13 @@ local Setting     = M.Setting
 local Shared      = M.Shared
 local POWER_COLOR = M.POWER_COLOR
 
--- Replacement for PlayerFrame.classPowerBar / powerBarAlt (children of the frame we hide): one
--- slim pip per combo point, a StatusBar fed the raw count so the client clamps and lights it.
+-- Replaces PlayerFrame.classPowerBar (a child of the frame we hide): one slim pip per combo point,
+-- a StatusBar fed the raw count so the client clamps and lights it.
 local POWER = (_G.Enum and _G.Enum.PowerType) or {}
 local COMBO_POINTS = POWER.ComboPoints or 4
 local ENERGY       = POWER.Energy      or 3
 
--- Per class: power, POWER_COLOR token, default pip count, optional gate on the primary power
--- (a druid only has combo points as a cat). DK runes are cooldown-driven, not points, so absent.
+-- Per class: power, colour token, max pips, optional gate (a druid has combo points only as a cat).
 local CLASS_POWER = {
     ROGUE = { power = COMBO_POINTS, token = "COMBO_POINTS", max = 5 },
     DRUID = { power = COMBO_POINTS, token = "COMBO_POINTS", max = 5,
@@ -35,9 +32,7 @@ local CLASS_POWER = {
 -- Defensive ceiling: a garbage maximum must not build a hundred bars.
 local MAX_PIPS = 10
 
---- The player's class file name ("ROGUE", ...), cached only after a value-level
---- readability guard. A secret class token must never reach a truth test or table key;
---- an unreadable refresh leaves an earlier normal cache untouched.
+--- 玩家职业文件名（"ROGUE"…），值级守卫通过后才缓存：机密 class token 绝不能进真值判断或表键。
 local playerClass
 local function PlayerClass()
     if playerClass then return playerClass end
@@ -62,8 +57,7 @@ local function PlayerClass()
     return playerClass
 end
 
---- Does this power event concern the frame's class resource?  A missing,
---- non-string or unreadable token (UNIT_MAXPOWER, a full refresh) always refreshes.
+--- 该 power 事件是否涉及本框的职业资源？token 缺失/非字符串/不可读（UNIT_MAXPOWER、全量刷新）一律刷新。
 local function ClassPowerIn(frame, powerType)
     if not frame.classPower then return false end
     if type(powerType) ~= "string" or not Secrets.CanRead(powerType) or Secrets.IsSecret(powerType) then
@@ -75,7 +69,6 @@ local function ClassPowerIn(frame, powerType)
     return (not def) or powerType == def.token
 end
 
---- Build the pip holder: an invisible strip under the player frame.
 local function CreateClassPower(frame)
     local holder = CreateFrame("Frame", nil, frame)
     holder:SetSize(Setting(frame.unit, "width") or 160, Shared("classPowerHeight") or 3)
@@ -86,7 +79,6 @@ local function CreateClassPower(frame)
     return holder
 end
 
---- (Re)build the pips so that `count` of them fill the holder.
 local function LayoutClassPower(holder, count)
     local gap = Shared("classPowerGap") or 3
     local pipWidth = (holder:GetWidth() - (count - 1) * gap) / count
@@ -95,8 +87,8 @@ local function LayoutClassPower(holder, count)
     for i = 1, count do
         local pip = holder.pips[i]
         if not pip then
-            -- Widget:Bar already brings the dim "empty" background along.
-            -- 资源点：纯高亮平涂（显式材质 = 不叠渐变、也不按高度换剖面）。
+            -- Widget:Bar already brings the dim "empty" background along; the fill is flat
+            -- (显式材质 = 不叠渐变、也不按高度换剖面)。
             pip = Widget:Bar(holder, nil, nil, "monet_barfill")
             pip:SetHeight(holder:GetHeight())
             holder.pips[i] = pip
@@ -119,7 +111,6 @@ local function LayoutClassPower(holder, count)
     holder.count = count
 end
 
---- Refresh the player's class resource pips.
 local function UpdateClassPower(frame)
     local holder = frame.classPower
     if not holder then return end
@@ -133,8 +124,7 @@ local function UpdateClassPower(frame)
 
     local unit = frame.unit
 
-    -- Shapeshifters only have the resource in one form; UnitPowerType reports the
-    -- primary power and is never secret, so it is a safe gate.
+    -- Shapeshifters only have the resource in one form; UnitPowerType is never secret, so it is a safe gate.
     if def.requirePower and UnitPowerType(unit) ~= def.requirePower then
         holder:Hide()
         return
@@ -146,8 +136,7 @@ local function UpdateClassPower(frame)
         return
     end
 
-    -- A hidden maximum must not re-layout: keep the last readable count, else the
-    -- class default.
+    -- A hidden maximum must not re-layout: keep the last readable count, else the class default.
     local count = maximum or holder.count or def.max
     if count > MAX_PIPS then count = MAX_PIPS end
     if count ~= holder.count then

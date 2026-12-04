@@ -1,13 +1,11 @@
 -- Modules/UnitFrames/UnitFrames.lua
--- Player / target / focus / pet unit frames, slim-bar style.
--- Bars are fed raw values via Secrets.SetBar; numeric text only once the client
--- confirms the values are readable (see Utils/Secrets.lua).
+-- Player / target / focus / pet unit frames, slim-bar style.  Bars are fed raw values via Secrets.SetBar;
+-- numeric text only once the client confirms the values are readable (see Utils/Secrets.lua).
 
 local ADDON_NAME, ns = ...
 
 
--- 旁表标记（见 Core.lua 的 ns:Mark）：不往暴雪的框体上写字段，
--- 否则那个框体之后跑的暴雪代码会被判成“被 MonetUI 污染”。
+-- 旁表标记（见 Core.lua 的 ns:Mark）：不往暴雪的框体上写字段，否则那个框体之后跑的暴雪代码会被判成"被 MonetUI 污染"。
 local Mark   = function(o, k, v) return ns:Mark(o, k, v) end
 local Marked = function(o, k) return ns:Marked(o, k) end
 -- 模块私有的幂等守卫键走 per-module 弱旁表（ns:NewFrameData）；跨文件共享键（weave 等）仍走 Mark/Marked。
@@ -34,10 +32,8 @@ local UNIT_LABEL = {
 -- Build order matters: every frame anchors to one earlier in the list.
 local UNITS = { "player", "target", "targettarget", "focus", "pet" }
 
--- 可见性交给安全环境：这些框是 SecureUnitButtonTemplate，战斗中不能由我们 Show/Hide
--- （日志里 MonetUITargetFrame:Show()/Hide() 攒了两百多次的根因）。用 state driver 描述
--- "有这个单位就显示"，由客户端的受限环境在战斗中自己切换，我们只负责内容。
--- player 永远存在，所以是无条件 show；其余按 @unit 判断。
+-- 可见性交给安全环境：这些框是 SecureUnitButtonTemplate，战斗中不能由我们 Show/Hide。
+-- 用 state driver 描述"有这个单位就显示"，由客户端受限环境在战斗中自己切换；player 永远存在，所以无条件 show。
 local VISIBILITY = {
     player       = "show",
     target       = "[@target,exists] show; hide",
@@ -53,14 +49,12 @@ local function ApplyVisibility(frame, enabled)
     pcall(_G.RegisterStateDriver, frame, "visibility", condition or "hide")
 end
 
--- Name caps, in CHARACTERS and per locale: a Chinese glyph is about twice as
--- wide as a Latin one at the same size, so the same line holds roughly half as many.
+-- Name caps, in CHARACTERS and per locale: a Chinese glyph is ~2x as wide as a Latin one at the same size.
 local ZH          = GetLocale() == "zhCN"
 local NAME_CAP    = ZH and 8 or 10   -- player / target
 local NAME_CAP_SM = ZH and 5 or 8    -- targettarget / focus (half-width frames)
 
--- Text sits above the bar: name "LEFT"|"RIGHT"|"CENTER",
--- level true = drawn beside the name, healthText "LEFT"|"RIGHT". Pet frames carry no text.
+-- Text sits above the bar: name "LEFT"|"RIGHT"|"CENTER", level true = beside the name, healthText "LEFT"|"RIGHT".
 local TEXT_LAYOUT = {
     player       = { name = "LEFT",   level = true,  healthText = "RIGHT", cap = NAME_CAP    },
     target       = { name = "LEFT",   level = true,  healthText = "RIGHT", cap = NAME_CAP    },
@@ -72,13 +66,11 @@ local TEXT_LAYOUT = {
 local TEXT_GAP   = Widget.TEXT_GAP   -- gap between the frame's top edge and the text row
 local NAME_SIZE  = 10
 local SMALL_SIZE = 10
--- 团队标记：暴雪自带的 4×4 图标表，索引原样交给 SetSpriteSheetCell（允许机密值）。
--- 格子数 4 由 `Compat:SetRaidTargetIcon` 自己持有，别在这里再抄一份。
+-- 团队标记：暴雪自带的 4×4 图标表，索引原样交给 SetSpriteSheetCell（允许机密值）；格子数 4 由 `Compat:SetRaidTargetIcon` 自己持有。
 local RAID_ICON_SIZE   = 14
 local RAID_ICON_SHEET  = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
 
--- 暴雪单位框的压制/归还已拆到 Modules/UnitFrames/Blizzard.lua（P5）：
--- 对外仍是 M:SuppressBlizzard(enable) / M:HideBlizzardCastBars(enable)，调用点不变。
+-- 暴雪单位框 / 施法条的压制已拆到 Modules/UnitFrames/Blizzard.lua（P5），对外接口 M:SuppressBlizzard / M:HideBlizzardCastBars 与调用点不变。
 
 local function Shared(key)
     local stored = (ns:DB().unitFrames or {})[key]
@@ -86,7 +78,6 @@ local function Shared(key)
     return (ns.DEFAULTS.unitFrames or {})[key]
 end
 
--- 暴雪施法条的压制/归还已随 Blizzard.lua 一起搬走（P5）。
 
 --- One setting for one unit: stored value, then per-unit default, then the shared block.
 local function Setting(unit, key)
@@ -105,23 +96,15 @@ local function UnitGeometry(unit)
            Setting(unit, "power")  or 1
 end
 
--- ---------------------------------------------------------------------------
--- 宠物框"悬停 / 选中才显示"（玩家 2026-10-26 要求）。
---
--- 显隐本身仍归 visibility 状态驱动（SecureUnitButton 战斗里不能 Show/Hide），这里只动 alpha：
--- alpha 0 的帧在客户端眼里照样是"显示着"的，鼠标进得来，所以"移上去才浮现"不会把自己锁死。
--- "选中" = 宠物是当前目标或焦点 —— 这两件事不会给我们任何脚本回调，只能轮询。
--- 判定一律走轮询：绝不往受保护的单位按钮上挂脚本。这个框只在 PollWatch 里登记**一条**
--- 稳定回调（悬停和选中同一个算式，0.1 秒一拍），不再叠一条 HoverWatch 挨两遍问。
--- ---------------------------------------------------------------------------
+-- ---- 宠物框"悬停 / 选中才显示" ----
+-- 显隐仍归 visibility 驱动（SecureUnitButton 战斗里不能 Show/Hide），这里只动 alpha：alpha 0 的帧在客户端眼里照样"显示着"，
+-- 鼠标进得来，所以"移上去才浮现"不会把自己锁死；判定一律轮询（绝不往受保护按钮挂脚本），一个框只登记一条稳定回调。
 local PET_IDLE_ALPHA = 0
 
 local function Truthy(value) return value and true or false end
 
---- 宠物是不是"被选中"（当前目标 / 焦点）。
---- `UnitIsUnit` 标着 SecretWhenUnitComparisonRestricted：受限时拿它的返回值做布尔测试会被客户端
---- 直接拦成错误（`ADDON_ACTION_BLOCKED UNKNOWN()`）。**读不出来时按"选中"处理** —— 宁可多显示
---- 一条框，也不要凭空把宠物血条藏掉（藏掉等于看不见血量，代价更大）。
+--- 宠物是不是"被选中"（当前目标 / 焦点）：`UnitIsUnit` 标着 SecretWhenUnitComparisonRestricted，真值测试会被拦成 UNKNOWN()。
+--- **读不出来时按"选中"处理** —— 宁可多显示一条框，也不要凭空把宠物血条藏掉（藏掉等于看不见血量）。
 local function PetSelected()
     if not UnitIsUnit then return false end
     local units = { "target", "focus" }
@@ -142,14 +125,8 @@ local function SetPetAlpha(frame, shown)
     if pcall(frame.SetAlpha, frame, value) then GetFFD(frame).petAlpha = value end
 end
 
---- 宠物框的"悬停 / 选中才显示"只有**一个回调、一个驱动**。
---- 以前同一个安全框登记了**两遍**轮询：HoverWatch 的 enter/leave 只管 alpha，PollWatch 每拍
---- 又把 over 和选中一起算完 —— 后者已经覆盖前者的全部职责，于是这个框在两个驱动里各挨一次
---- 可见性问、各读一次 IsMouseOver。现在合成一条，间隔取 0.1 秒（和原悬停驱动同拍，
---- 浮现照样跟手；选中本来就没有事件可挂）。
---- 回调必须是**模块级稳定引用**（AGENTS：在 Apply 里现造闭包 = 每触发一次多挂一条轮询；
---- PollWatch 的登记按函数身份去重，现造的闭包每回都不相等，去重形同虚设）。
---- 宠物框是 SecureUnitButton：一个字段都不写，状态全走旁表（Mark / Marked）。
+--- 宠物框的"悬停 / 选中才显示"只有**一个回调、一个驱动**：以前同一个安全框登记了两遍轮询（HoverWatch 管 alpha，PollWatch 每拍
+--- 又把 over 和选中一起算完），现在合成一条、间隔 0.1 秒。回调必须是**模块级稳定引用**（PollWatch 按函数身份去重，现造闭包每回都不相等）。
 local PET_HOVER_TICK = 0.1
 local petWatchPending = false    -- 登记那一刻读不出来，等限制换边再补装
 
@@ -161,10 +138,8 @@ local function PetHoverPoll(frame)
     SetPetAlpha(frame, over or PetSelected())
 end
 
---- 把宠物框装进轮询（一个框只装一次）。读不出来就**先不挂**：AGENTS 的口径是"根本读不出来
---- 的框不要挂进轮询"（实机一个 `ScrollFrame（无名）` 全程占着账本、5 秒复检一次永远检不回来）。
---- 不抛错也不记错，降级就是原来那条：下面的"立刻定一次"照做（SetAlpha 自己 pcall，被拒就按
---- 失败处理），等限制换边那一拍再补装。
+--- 把宠物框装进轮询（一个框只装一次）。读不出来就**先不挂**（AGENTS：根本读不出来的框不要挂进轮询，
+--- 实机一个无名 `ScrollFrame` 全程占着账本、5 秒复检永远检不回来）；等限制换边那一拍再补装。
 local function InstallPetWatch(frame)
     if GetFFD(frame).petHoverWatched then
         petWatchPending = false
@@ -185,8 +160,7 @@ local function InstallPetWatch(frame)
 end
 
 --- 受限窗口换边（脱战 / 出地图 / 解聊天锁…）时补装一次：登记那一刻读不出来不等于永远读不出来。
---- 走 Core 在 `ADDON_RESTRICTION_STATE_CHANGED` 里推的内部事件（和 Utils/Widget.lua 那本
---- "被暂停的框"账同一个入口，见 AGENTS）；pending 旗不落时一个表都不查。
+--- 走 Core 在 `ADDON_RESTRICTION_STATE_CHANGED` 里推的内部事件（与 Utils/Widget.lua 那本"被暂停的框"账同一入口）。
 EventBus:Register("MONETUI_RESTRICTION_CHANGED", function()
     if not petWatchPending then return end
     local frame = frames.pet
@@ -214,12 +188,11 @@ local function ApplyPetHover(frame, enabled)
 end
 
 local function FrameChrome()
-    -- 血条与能量条之间用 1px 独立分隔线（早先的双段拆分已删，不再需要第二个返回值）。
+    -- 血条与能量条之间用 1px 独立分隔线。
     return Shared("border") or 1
 end
 
---- 把颜色向白提亮（factor>1）。对每个分量独立 pcall：秘密值乘法会抛错，失败就原样返回，
---- 保证受限环境下能量/血条仍能上色、只是不提亮。
+--- 把颜色向白提亮（factor>1）：对每个分量独立 pcall —— 秘密值乘法会抛错，失败就原样返回（照样能上色，只是不提亮）。
 local function Brighten(r, g, b, factor)
     if factor <= 1 then return r, g, b end
     local function bump(c)
@@ -230,16 +203,11 @@ local function Brighten(r, g, b, factor)
 end
 
 --- The "current" part of a health bar。样式看设置（fillColor）：
----   "inverse" = edge 的 RGB 反相，亮度吃 Color 的四级阶梯（fill 档）——玩家 / 目标的目标的默认，
----               和小队/团队格同款（Groups.lua）；
----   "class"   = 职业 / 敌我色；"health" = 生命绿；"dark" = 近黑（反相风）；
----   其余（含 "highlight"）= Monet 奶油压暗 20%。
---- 2026-10-25 那版是在函数开头给 player / targettarget 硬顶一份反相，把用户设置整个盖掉
---- （HANDOFF 8.14.4③）；现在它只是一种可选样式 + 默认值，玩家改过就一直生效。
+---   "inverse" = edge 的 RGB 反相，亮度吃 Color 的四级阶梯（fill 档）—— 玩家 / 目标的目标的默认，与小队/团队格同款；
+---   "class" = 职业 / 敌我色；"health" = 生命绿；"dark" = 近黑（反相风）；其余（含 "highlight"）= Monet 奶油压暗 20%。
 local function FillColorFor(style, unit)
     if style == "inverse" then
-        -- edge 由 LibMonetColor 从环境色推出（HSL 反相 + 亮度镜像）；这里再取一次 RGB 反相
-        -- 得到"edge 的反色"。GetEdge 无机密值（纯主题色），不用守卫；亮度不自己算，交给阶梯。
+        -- edge 由 LibMonetColor 从环境色推出；这里再取一次 RGB 反相得到"edge 的反色"。GetEdge 无机密值，亮度交给阶梯。
         local r, g, b = Color:GetSurface("fill")
         return r, g, b, 1
     elseif style == "class" then
@@ -259,24 +227,19 @@ local function FillColorFor(style, unit)
     elseif style == "health" then
         return Color:GetHealth()
     elseif style == "dark" then
-        -- 反相风（Andromeda 默认的 style 1）：填充近黑，剩下的血量靠"暗块面积"读。
-        -- 要配 lostColor 的 "light" / "theme25" 才有意义，否则暗填充压在黑底上什么都看不到。
+        -- 反相风：填充近黑，剩下的血量靠"暗块面积"读；要配 lostColor 的 "light" / "theme25" 才有意义。
         return 0.10, 0.10, 0.10, 1
     end
-    -- highlight（player / pet）是 Monet 招牌奶油色，但原色 {0.95,0.93,0.84} 太接近白，
-    -- 铺满整条血条会发灰发白、看不出"血量"。压暗 20% 变成有分量的暖奶油，仍读得出来是 highlight。
+    -- highlight（player / pet）是 Monet 招牌奶油色，原色太接近白、铺满会发灰：压暗 20% 变成有分量的暖奶油。
     local r, g, b = Color:GetHighlight()
     return r * 0.8, g * 0.8, b * 0.8, 1
 end
 
---- 取"这个单位当前该用的填充色"（= FillColorFor 读库版）。
 local function FillColor(unit)
     return FillColorFor(Setting(unit, "fillColor"), unit)
 end
 
---- The *missing* part of a health bar: pure background, needs no unit value.
---- "weave" = 暗色织纹底（阶梯的 lost 档，BarWeave 的发丝线叠在其上）——玩家 / 目标的目标的默认，
---- 队伍格同款；"danger" / "light" / "theme25" / 其余（黑）照旧。
+--- The *missing* part of a health bar: pure background。"weave" = 暗色织纹底（阶梯 lost 档，发丝线叠其上，玩家 / 目标的目标 / 队伍格默认）。
 local function LostColorFor(style)
     if style == "weave" then
         local r, g, b = Color:GetSurface("lost")
@@ -298,9 +261,7 @@ local function LostColor(unit)
     return LostColorFor(Setting(unit, "lostColor"))
 end
 
---- 12-03 方案 B：血量 ≤30% 时填充转危险红，让危险一眼跳出来。
---- 血量在受限窗口可能是机密数：Secrets.Number 读不出来就保留上一次的判定（AGENTS 口径），
---- 不拿机密值做比较。判定结果记在旁表，只在跨越阈值时重涂一次。
+--- 血量 ≤30% 时填充转危险红。血量在受限窗口可能是机密数：Secrets.Number 读不出来就保留上一次的判定（不拿机密值做比较），判定记在旁表、只在跨越阈值时重涂。
 local LOW_HEALTH_AT = 0.30
 
 local function ApplyHealthFill(frame)
@@ -325,8 +286,7 @@ local function RefreshLowHealth(frame, current, maximum)
     ApplyHealthFill(frame)
 end
 
---- 配置面板的小色块用：**和真正上色走同一套函数**，所以面板上看到的颜色就是条上的颜色。
---- kind = "fill" | "lost"；unit 只影响"职业色"那一支（预览用 player 作参考）。
+--- 配置面板的小色块用：**和真正上色走同一套函数**（面板上看到的就是条上的颜色）；unit 只影响"职业色"那一支。
 function M:PreviewColor(kind, value, unit)
     if kind == "lost" then
         return LostColorFor(value)
@@ -334,20 +294,11 @@ function M:PreviewColor(kind, value, unit)
     return FillColorFor(value, unit or "player")
 end
 
---- 织纹浓度跟着"空槽样式"走（2026-10-31 玩家实机反馈："损失血量设置成高亮红，是无效的"）。
---- 这层 45° 布纹（Widget:BarWeave 的 monet_stripe_weave）画在 BACKGROUND、创建在空槽色之后，
---- 所以它是**盖在空槽上面**的，alpha 0.85：实机逐层读出来是
----   填充 ARTWORK(-474) / 空槽色 BACKGROUND(nil) / 织纹 BACKGROUND(-501, alpha 0.85)。
---- 空槽选实色（高亮红 / 浅灰 / 黑 / 主题 25%）时，红被这层灰布纹压成灰褐，看着就像"没生效"。
---- 所以只有"暗织纹"样式保留 0.85，实色样式压到 0.15 —— 留一点布面质感，但颜色读得出来。
----
---- **必须两个入口都调**：建框那一次（UpdateHealthColor）读到的可能是默认值（库还没合并完），
---- 之后真正每次都跑的是 UpdateDesaturation（血量事件 + Apply + 主题刷新都过它）。
---- 只挂在建框那一次上，玩家改完设置会一直是 0.85（实机就是这么复现的）。
+--- 织纹浓度跟着"空槽样式"走：这层 45° 布纹（monet_stripe_weave）画在 BACKGROUND、创建在空槽色之后，alpha 0.85 时会把实色空槽
+--- （高亮红 / 浅灰 / 黑 / 主题 25%）压成灰褐，看着就像"没生效"。**必须两个入口都调**（建框那次读到的可能是默认值）。
 local function ApplyWeaveDensity(frame)
     if not frame.health then return end
-    -- 12-03 方案 B：暗织纹空槽的布纹压到 0.35（原 0.85 把 lost(16) 抬回灰褐），
-    -- 实色空槽仍然 0.15 只留一点质感。
+    -- 方案 B：暗织纹空槽的布纹压到 0.35（0.85 会把 lost(16) 抬回灰褐），实色空槽 0.15 只留一点质感。
     local alpha = Setting(frame.unit, "lostColor") == "weave" and 0.35 or 0.15
     if GetFFD(frame).weaveAlpha == alpha then return end
     GetFFD(frame).weaveAlpha = alpha
@@ -365,9 +316,7 @@ local function UpdateHealthColor(frame)
 
     ApplyWeaveDensity(frame)
 
-    -- Separator: pure black is invisible against the near-black frame background
-    -- (and against the player's black lost-health area).  Tint it with the theme's
-    -- border colour so it always reads as a divider, and follow theme changes here.
+    -- Separator: pure black is invisible against the near-black background -- tint it with the border colour.
     local sep = frame.healthSeparator
     if sep then
         local r, g, b = Color:GetBorder()
@@ -397,8 +346,7 @@ local function UpdateDesaturation(frame)
         end
     end
 
-    -- A dead unit shows the *missing* overlay end to end; the client won't desaturate a
-    -- plain texture, so grey it by hand.
+    -- A dead unit shows the *missing* overlay end to end; plain textures aren't desaturated, so grey it by hand.
     local lost = frame.healthLost
     if lost then
         if grey then
@@ -413,14 +361,12 @@ local function UpdateDesaturation(frame)
     ApplyWeaveDensity(frame)
 end
 
---- Everything about a bar that does not depend on its current value.
 local function UpdateBarLook(frame)
     UpdateHealthColor(frame)
     UpdateDesaturation(frame)
 end
 
--- Power type can change at runtime (shapeshift/vehicle); re-read on UNIT_DISPLAYPOWER,
--- unknown tokens fall through to the client colour, then the theme.
+-- Power type can change at runtime (shapeshift/vehicle); unknown tokens fall through to the client colour.
 local POWER_COLOR = {
     MANA           = { 0.20, 0.50, 0.90 },
     RAGE           = { 0.85, 0.20, 0.20 },
@@ -447,13 +393,9 @@ local POWER_COLOR = {
 local function UpdatePowerColor(frame)
     local unit = frame.unit
     local bar = frame.power
-    -- 目标的目标没有能量条（2026-10-25 起血条吃掉那两行），这个函数是 Apply 遍历所有框时
-    -- 无条件调的：不早退就会在最后一行抛 "attempt to index field 'power' (a nil value)"，
-    -- 于是配置面板改任何一个单位框颜色都报错、后半段（含平滑/文本）全不生效。
+    -- 目标的目标没有能量条，而这个函数被 Apply 遍历所有框时无条件调用：不早退就会抛 "attempt to index field 'power' (a nil value)"。
     if not bar then return end
-    -- player / target / targettarget 的能量条提亮，和压暗后的血条拉开层次。
-    -- 自己的条再高一档：玩家血条现在是统一的暗奶油色（不再染职业色），
-    -- 身上唯一的"亮点"就是这条能量，不提亮就显得比目标那条暗。
+    -- player / target / targettarget 的能量条提亮，和压暗后的血条拉开层次；自己的条再高一档（血条统一暗奶油色，唯一的亮点就是能量）。
     local brighten = (unit == "player") and 1.45
                   or ((unit == "target" or unit == "targettarget") and 1.25 or 1)
 
@@ -464,8 +406,7 @@ local function UpdatePowerColor(frame)
         return
     end
 
-    -- 职业色：默认玩家与友方玩家都按职业认；机密 class token 退回能量类型色。
-    -- "type" 仍可由玩家在设置里选，但默认跟随职业（作者 2026-12-04 口径）。
+    -- 职业色：默认玩家与友方玩家都按职业认，机密 class token 退回能量类型色（"type" 仍可由玩家在设置里选）。
     if Setting(unit, "powerColor") == "class" or (unit ~= "player" and UnitIsPlayer(unit)) then
         local classFile = UnitClassBase(unit)
         if type(classFile) == "string" and not Secrets.IsSecret(classFile) then
@@ -508,8 +449,7 @@ local function Smoothing()
     return Secrets.SMOOTH
 end
 
---- Health-percentage ramp with explicit stops; a red-to-green lerp passes through
---- muddy brown.
+--- Health-percentage ramp with explicit stops; a red-to-green lerp passes through muddy brown.
 local HEALTH_RAMP = {
     { at = 1.00, r = 0.40, g = 0.88, b = 0.42 },
     { at = 0.60, r = 0.94, g = 0.86, b = 0.36 },
@@ -533,14 +473,6 @@ local function PercentColor(pct)
     return last.r, last.g, last.b
 end
 
---- 读一个 FontString 的宽度，**机密时返回 0**。
----
---- 为什么要这个：`GetStringWidth()` 在字体串装着**机密文本**时返回机密数字
---- （`SecretWhenAnchoringSecret`）。血量文字改成"机密百分比"之后就会命中这条路 ——
---- 实机 2026-11-01 登录即报：
----   UnitFrames.lua:516: attempt to perform arithmetic on local 'healthW'
----   (a secret number value, while execution tainted by 'MonetUI')
---- 读不出来就当 0（名字多占一点），比整块框初始化失败好。
 local function StringWidth(fs)
     if not fs or type(fs.GetStringWidth) ~= "function" then return 0 end
     local ok, w = pcall(fs.GetStringWidth, fs)
@@ -558,12 +490,8 @@ local function UpdateName(frame)
     local nameText = frame.name
     if not nameText then return end   -- pet frames carry no text
 
-    -- 配色案（2026-10-25）+ 案（2026-10-25 战斗名字）：目标的目标是自己时显示 ">☆<"，
-    -- ☆ 中国红（#DE2910）。
-    -- **UnitIsUnit 在本客户端标注机密[SecretWhenUnitComparisonRestricted]**（实机探针：
-    -- 战斗中返回机密布尔）—— 作者拍板（2026-10-25 二定）：**明文判定可用才显示 ">☆<"，
-    -- 判定是机密（战斗窗）就用真名**。IsSecret 在值级判定（issecretvalue 对机密布尔
-    -- 有效），机密布尔不真值测试、不缓存上一次判定。
+    -- 目标的目标是自己时显示 ">☆<"（☆ 中国红 #DE2910）。**UnitIsUnit 在本客户端标注机密**（战斗窗返回机密布尔）：
+    -- 明文判定可用才显示，判定是机密就用真名；机密布尔不真值测试、不缓存上一次判定。
     if unit == "targettarget" then
         local okSelf, isSelf = pcall(UnitIsUnit, unit, "player")
         if okSelf and not Secrets.IsSecret(isSelf) and isSelf then
@@ -574,14 +502,8 @@ local function UpdateName(frame)
         end
     end
 
-    -- 案（2026-10-25 战斗名字，7afecfb 的值级设想被实机探针修正）：本客户端战斗窗口
-    -- UnitName 返回的就是**机密字符串**（快照：SecretWhenUnitNameIdentityRestricted +
-    -- "允许污染代码传机密"；探针 unitName_secret=true，名牌同窗口 plate_name_secret=true
-    -- ——名牌能显示名字，是因为它把机密串原样 SetText 进显示控件：认为机密值可展示、
-    -- 不可读）。策略分三档：
-    --   明文 → 职业色显示，超宽走 FitText 缩字号（2026-10-27 起截断停用）；
-    --   机密串 → 原样 SetText 进显示（不可截断、不派生、不比较），底色退主题 neutral；
-    --   读不到（nil / 抛错）→ frame.label。
+    -- 本客户端战斗窗口 UnitName 返回的就是**机密字符串**（名牌能显示名字，是因为它把机密串原样 SetText 进显示控件：机密值可展示、不可读）。
+    -- 策略：明文 → 职业色 + FitText 缩字号；机密串 → 原样 SetText（不截断 / 不派生 / 不比较），底色退主题 neutral；读不到 → frame.label。
     local okName, name = pcall(UnitName, unit)
     local rawName = okName and type(name) == "string" and name or nil
     local secretName = rawName ~= nil and Secrets.IsSecret(rawName)
@@ -592,10 +514,8 @@ local function UpdateName(frame)
             classFile = class
         end
     end
-    -- 规则（2026-10-27 玩家定）：名字最多占框宽 70%，超了**缩字号**（Widget:FitText，
-    -- 绝不截断）；frame.nameCap 仍由布局登记但不再读（原截断规则暂不使用）。
-    -- 机密串走 FitText 的"不测不缩"分支：原样按基础字号显示。
-    -- 名字与 level / 血量文字同占框顶那行左右分列：实测这两段占的宽不够留 30% 时再收。
+    -- 规则：名字最多占框宽 70%，超了**缩字号**（Widget:FitText，绝不截断）；frame.nameCap 仍由布局登记但不再读。
+    -- 名字与 level / 血量文字同占框顶那行左右分列：这两段占的宽不够留 30% 时再收。机密串走 FitText 的"不测不缩"分支。
     do
         local W = frame:GetWidth() or 160
         local maxW = W * 0.70
@@ -643,9 +563,8 @@ local function UpdateHealth(frame)
     local healthText = frame.healthText
     if not healthText then return end -- pet frames carry no text
 
-    -- **不要拿 Secrets.CanMeasureHealth 当门**：它问的是 C_Secrets 的答案，实测会和真实值不一致
-    -- （2026-11-01 副本内：CanMeasureHealth("player")=true 但 UnitHealth 是机密），
-    -- 结果玩家框 / 目标框的血量文字整段空白。改成"先试算，算不出来再交给客户端的百分比曲线"。
+    -- **不要拿 Secrets.CanMeasureHealth 当门**：实测它和真实值不一致（副本内 CanMeasureHealth=true 但 UnitHealth 是机密），
+    -- 结果血量文字整段空白。改成"先试算，算不出来再交给客户端的百分比曲线"。
     local c, m = Secrets.Number(current), Secrets.Number(maximum)
 
     local shown
@@ -686,9 +605,8 @@ end
 
 -- 施法条已拆到 Modules/UnitFrames/CastBar.lua（P5）：M.castbar.*
 
--- 光环子系统已拆到 Modules/UnitFrames/Auras.lua（P5）。
--- 对外接口：M.auras.EnsureTargetAuras / M.auras.RebuildTargetAuras（内部样式经
--- ns.AuraButtonStyle / ns.PrepareAuraStyle 供 BuffFrame 复用）。
+-- 光环子系统已拆到 Modules/UnitFrames/Auras.lua（P5）：接口 M.auras.EnsureTargetAuras / M.auras.RebuildTargetAuras
+-- （内部样式经 ns.AuraButtonStyle / ns.PrepareAuraStyle 供 BuffFrame 复用）。
 
 -- 内部表共享给 Auras.lua（它在 .toc 里紧随本文件加载）。
 M.frames = frames
@@ -704,13 +622,10 @@ local function PositionFrame(frame)
     ns.Mover:Apply(frame.unit)
 end
 
--- （2026-11-28 清理：这里的 TextAbove 从未被调用，单位框文本都在各 Build 里就地摆位置。）
 
--- The border doubles as a live signal; the colour runs
--- through Widget:SetBorderState so a theme refresh re-applies the state.
+-- The border doubles as a live signal: the colour runs through Widget:SetBorderState so theme refresh re-applies it.
 
---- Threat glow colours via the Monet palette: 1 primary, 2 blend, 3 danger,
---- 4 tanking -> health ("safe" because you hold it).
+--- Threat glow colours via the Monet palette: 1 primary, 2 blend, 3 danger, 4 tanking -> health (holding it is "safe").
 local function ThreatBorder(status)
     if status == 4 then return Color:GetHealth() end
     if status == 3 then return Color:GetDanger() end
@@ -718,9 +633,8 @@ local function ThreatBorder(status)
     return Color:GetPrimary()
 end
 
---- The colour the state layer (LibMonetColor-Anim-1.0) last delivered for this
---- frame.  It is the BASE of the border: hover and threat paint over it and
---- hand it back when they are done, so the state tint is never lost.
+--- The colour the state layer (LibMonetColor-Anim-1.0) last delivered: the BASE of the border -- hover and threat paint
+--- over it and hand it back when they are done, so the state tint is never lost.
 local function RestoreDynamicBorder(frame)
     if not frame then return end
     local c = frame.monetColor
@@ -731,8 +645,7 @@ local function RestoreDynamicBorder(frame)
     end
 end
 
---- Paint the state layer's colour -- unless hover or threat currently owns
---- the border.
+--- Paint the state layer's colour -- unless hover or threat currently owns the border.
 local function ApplyDynamicBorder(frame)
     if not frame or frame.monetBorderOverride then return end
     local c = frame.monetColor
@@ -740,16 +653,12 @@ local function ApplyDynamicBorder(frame)
     Widget:SetBorderState(frame, c.r, c.g, c.b, c.a)
 end
 
---- Re-evaluate the threat glow.  A secret status must not raise nor clear a glow
---- that is still true: the last state is kept until PLAYER_REGEN_ENABLED.
+--- Re-evaluate the threat glow. Secret status: keep a still-true glow until PLAYER_REGEN_ENABLED (no raise/clear).
 local function UpdateThreat(frame)
     if not Shared("threatGlow") then return end
 
-    -- UnitThreatSituation 返回 nil 有两种完全不同的含义：
-    --   * 机密值（受限环境下）-> 保留上次状态，等 PLAYER_REGEN_ENABLED 再判；
-    --   * 普通的 nil -> 客户端压根没有威胁信息（脱战后就是这样），此时必须**清掉**红边。
-    -- 以前把两者当一回事（`if status == nil then return end`），于是脱战后 threatStatus 停在 3、
-    -- monetBorderOverride 一直是 true，红边就再也不会消失。
+    -- UnitThreatSituation 返回 nil 有两种含义：机密值（受限环境）→ 保留上次状态、等 PLAYER_REGEN_ENABLED；
+    -- 普通 nil → 客户端压根没有威胁信息，此时必须**清掉**红边（否则 threatStatus 停在 3、override 一直是 true，红边再也不消失）。
     local raw = UnitThreatSituation(frame.unit)
     if raw ~= nil and Secrets.IsSecret(raw) then return end
     local status = Secrets.Number(raw) or 0
@@ -767,8 +676,7 @@ local function UpdateThreat(frame)
     end
 end
 
---- Hover: the border washes to the highlight slot (a 1px wash).  The secure
---- frame is observed by Widget:HoverWatch; no OnEnter/OnLeave script is installed.
+--- Hover: the border washes to the highlight slot. The secure frame is observed by Widget:HoverWatch; no scripts.
 local function HoverBorder(frame, enter)
     if not Shared("hoverGlow") then return end
     if frame.threatStatus and frame.threatStatus > 0 then return end
@@ -805,9 +713,7 @@ local function UnitTipEnter(frame)
     pcall(tip.Show, tip)
 end
 
--- Stable module-level callbacks: HoverWatch de-duplicates by function identity and
--- sends its leave edge when visibility changes, so a hidden/disabled frame cannot
--- leave an owned tooltip behind.
+-- Stable module-level callbacks: HoverWatch de-duplicates by identity and sends its leave edge on visibility change.
 local function UnitHoverEnter(frame)
     UnitTipEnter(frame)
     HoverBorder(frame, true)
@@ -818,10 +724,8 @@ local function UnitHoverLeave(frame)
     HoverBorder(frame, false)
 end
 
---- The state layer (LibMonetColor-Anim-1.0) drives the border colour: the
---- combat brightening, the entry flash, the low-health red, the
---- out-of-combat dimming and the rest tint.  One sink per frame -- the layer
---- judges the state, this module only paints what it is handed.
+--- The state layer (LibMonetColor-Anim-1.0) drives the border colour (combat brightening, entry flash, low-health red,
+--- out-of-combat dimming, rest tint): the layer judges the state, this module only paints what it is handed.
 local function RegisterDynamicBorders()
     local Anim = ns:GetAnim()
     if not Anim then return end
@@ -832,8 +736,7 @@ local function RegisterDynamicBorders()
                 frame.monetColor = { r = r, g = g, b = b, a = a }
                 ApplyDynamicBorder(frame)
             end, {
-                -- The border slot follows the user's choice (edge / ambient /
-                -- highlight / neutral), so it is resolved on every repaint.
+                -- The border slot follows the user's choice (edge / ambient / highlight / neutral) per repaint.
                 base = function() return Color:GetBorderKey() end,
                 pulse = true,
             })
@@ -841,7 +744,6 @@ local function RegisterDynamicBorders()
     end
 end
 
--- 血条 / 缺失段 / 织纹 / 分隔线 / 能量条。
 local function BuildUnitBars(frame, border, width, healthHeight, powerHeight, showPower)
     local health = Widget:Bar(frame, width - border * 2, healthHeight)
     health:SetPoint("TOPLEFT", frame, "TOPLEFT", border, -border)
@@ -850,16 +752,11 @@ local function BuildUnitBars(frame, border, width, healthHeight, powerHeight, sh
     -- The *missing* part: a plain texture behind the fill, tinted by UpdateHealthColor.
     local lost = Widget:LostBarBG(health, 1, 1, 1)
 
-    -- The ground the bar sits on: the Monet canvas weave, so the empty part of the bar reads
-    -- as cloth instead of a flat hole.  Created after `lost` (so it draws over it) and still
-    -- under the fill -- the filled part stays flat colour.
+    -- The ground the bar sits on: the Monet canvas weave (created after `lost`, so over it but under the fill).
     Widget:BarWeave(health, { alpha = 0.35 })
 
-    -- 1px separator line between health and power.  It is tinted
-    -- with the border colour rather than black: a black line vanishes against the
-    -- near-black frame background and the player's black lost-health area.
-    -- （配色案：目标的目标没有能量条，这一行整个跳过 —— frame.power 保持 nil，
-    -- 后面的 UpdatePower / SetShown 调用全有 nil 守卫。）
+    -- 1px separator between health and power, tinted with the border colour: a black line vanishes on near-black
+    -- background. （目标的目标没有能量条：这一行整个跳过，frame.power 保持 nil，后面的调用都有 nil 守卫。）
     local separator, power
     if showPower then
         separator = health:CreateTexture(nil, "OVERLAY")
@@ -869,15 +766,13 @@ local function BuildUnitBars(frame, border, width, healthHeight, powerHeight, sh
         local sr, sg, sb = Color:GetBorder()
         separator:SetColorTexture(sr, sg, sb, 0.55)
 
-        -- 能量条：**纯高亮平涂**，不用渐变（玩家 2026-10-30 定）。传显式材质后
-        -- Widget:Bar 不会再叠运行时渐变，也不会按高度换剖面 —— 顶点色就是资源色。
+        -- 能量条：**纯高亮平涂**，不用渐变。传显式材质后 Widget:Bar 不叠运行时渐变、不按高度换剖面 —— 顶点色就是资源色。
         power = Widget:Bar(frame, nil, nil, "monet_barfill")
         power:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", border, border)
         power:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -border, border)
         power:SetHeight(powerHeight)
         power:SetStatusBarColor(Color:GetResource())
 
-        -- Same woven ground as the health bar.
         Widget:BarWeave(power)
     end
 
@@ -893,7 +788,6 @@ local function BuildUnitTexts(frame, unit)
     frame.nameCap = layout.cap
 
     -- New layout: [Name(LEFT)] ...... [2px] [Health%] [2px] [Level(RIGHT)]
-    -- Name anchored to TOPLEFT, Level anchored to TOPRIGHT, Health% between them
 
     if layout.name then
         frame.name = Widget:Font(frame, NAME_SIZE, "pixel", "edge",
@@ -909,16 +803,13 @@ local function BuildUnitTexts(frame, unit)
 
     if layout.name and layout.level then
         frame.level = Widget:Font(frame, SMALL_SIZE, "pixel", "neutral", "RIGHT")
-        -- Level anchored to TOPRIGHT of frame
         frame.level:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", 0, TEXT_GAP)
     end
 
     if layout.healthText then
         -- white 键：血量数字恒纯白、不随主题变（HUD 数字语义）；SMALL_SIZE 功能字号不动。
         frame.healthText = Widget:Font(frame, SMALL_SIZE, "pixel", "white", "RIGHT")
-        -- Health% sits 2px left of Level (or right of Name if no Level).
-        -- The level must exist first: this used to test frame.level before it was
-        -- created, so every health text silently anchored after the name instead.
+        -- Health% sits 2px left of Level (or right of Name if no Level); the level must exist first.
         if frame.level then
             frame.healthText:SetPoint("RIGHT", frame.level, "LEFT", -2, 0)
         elseif frame.name then
@@ -932,8 +823,7 @@ end
 -- 收尾：主题 / 轮询提示与悬停边框 / 拖动登记 / 位置记忆。
 local function FinishUnitFrame(frame, unit, position, border)
     Widget:Theme(frame, { thickness = border, bgAlpha = 0.9 })
-    -- SecureUnitButtonTemplate 不写 OnEnter/OnLeave：提示与边框统一走轮询。
-    -- Mouse 必须打开才能悬停；显隐只由 visibility driver 控制。
+    -- SecureUnitButtonTemplate 不写 OnEnter/OnLeave：提示与边框统一走轮询；Mouse 必须打开才能悬停，显隐只由 driver 控制。
     frame:EnableMouse(true)
     Widget:HoverWatch(frame, UnitHoverEnter, UnitHoverLeave)
 
@@ -952,8 +842,7 @@ end
 local function CreateUnitFrame(unit, position)
     local border = FrameChrome()
     local width, healthHeight, powerHeight = UnitGeometry(unit)
-    -- 配色案（2026-10-25）：目标的目标不画能量条、也不画分隔线，血条吸收这两行，
-    -- 占满原来的"血 + 分隔 + 能量"总高（框体总高不变）。
+    -- 目标的目标不画能量条 / 分隔线，血条吸收这两行，占满原来的"血 + 分隔 + 能量"总高（框体总高不变）。
     local showPower = true
     if unit == "targettarget" then
         showPower = false
@@ -963,16 +852,14 @@ local function CreateUnitFrame(unit, position)
     -- No split: health + 1px separator + power
     local height = border * 2 + healthHeight + (showPower and (1 + powerHeight) or 0)
 
-    -- 安全单位按钮：和暴雪一样，左键 = 选中（设为目标），右键 = 弹单位菜单
-    -- （设置焦点等）。SecureUnitButtonTemplate 的两个模板写在同一条串里实测可用。
+    -- 安全单位按钮：左键 = 选中（设为目标），右键 = 弹单位菜单；两个模板写在同一条串里实测可用。
     -- 不在框体写 OnEnter/OnLeave/OnUpdate；提示与悬停边框由 Widget:HoverWatch 轮询。
     local frame = Widget:CreateFrame("MonetUI" .. unit:gsub("^%l", string.upper) .. "Frame",
         UIParent, width, height, "SecureUnitButtonTemplate, BackdropTemplate", "CheckButton")
     frame.unit = unit
     frame.label = UNIT_LABEL[unit] or unit
 
-    -- 单位按钮的契约：unit + *type1(target) + *type2(togglemenu)。
-    -- 全部在创建时设好（登录时不在战斗中），之后战斗里不需要再改。
+    -- 单位按钮的契约：unit + *type1(target) + *type2(togglemenu)，全部在创建时设好（登录时不在战斗中），之后战斗里不再改。
     pcall(frame.SetAttribute, frame, "unit", unit)
     pcall(frame.SetAttribute, frame, "*type1", "target")
     pcall(frame.SetAttribute, frame, "*type2", "togglemenu")
@@ -984,7 +871,6 @@ local function CreateUnitFrame(unit, position)
     if unit == "player" then
         M.classpower.CreateClassPower(frame)
     end
-    -- Cast bar for player and target.
     if unit == "player" or unit == "target" then
         M.castbar.CreateCastBar(frame)
     end
@@ -993,8 +879,7 @@ local function CreateUnitFrame(unit, position)
 
     BuildUnitTexts(frame, unit)
 
-    -- 暴雪只在目标 / 焦点 / 目标的目标上画团队标记；图标挂在框体右上之外，
-    -- 不遮名字，也不和目标光环（框体正上方）抢位置。
+    -- 暴雪只在目标 / 焦点 / 目标的目标上画团队标记；图标挂在框体右上之外，不遮名字，也不和目标光环抢位置。
     if unit == "target" or unit == "focus" or unit == "targettarget" then
         local size = Media:SnapUnit(RAID_ICON_SIZE)
         local raidIcon = frame:CreateTexture(nil, "OVERLAY", nil, 2)
@@ -1018,10 +903,8 @@ function M:UpdateUnit(unit, kind, powerType)
     local frame = frames[unit]
     if not frame then return end
 
-    -- **施法事件不受"框是否显示"的门控**（2026-10-26 玩家报"目标框左下角三角一直在"）：
-    -- 以前这里统一 `IsShown` 早退，于是"目标消失 / 切走时结束的那次施法"收不到收尾，
-    -- cast 框停在显示状态，下次目标出现三角就还挂在那儿（机密时间那条路径还会把它钉在左端）。
-    -- 现在：显示着才去查数据刷新；隐藏着就只收状态，等它重新显示时 RefreshUnit 再按真实情况摆回来。
+    -- **施法事件不受"框是否显示"的门控**：以前这里统一 IsShown 早退，于是"目标消失时结束的那次施法"收不到收尾、
+    -- 三角停在显示状态。现在：显示着才查数据刷新，隐藏着只收状态，等重新显示时 RefreshUnit 再按真实情况摆回来。
     if kind == "cast" then
         if Secrets.Bool(frame:IsShown(), false) then
             M.castbar.UpdateCast(frame)
@@ -1046,8 +929,7 @@ function M:UpdateUnit(unit, kind, powerType)
     end
 end
 
---- 团队标记：设置门在这里，贴图逻辑（索引原样交给客户端、机密值不做比较）在
---- `Utils/Compat.lua:SetRaidTargetIcon`，姓名板用的是同一份。
+--- 团队标记：设置门在这里，贴图逻辑（索引原样交给客户端、机密值不比较）在 `Utils/Compat.lua:SetRaidTargetIcon`，姓名板同款。
 local function UpdateRaidIcon(frame)
     local tex = frame.raidIcon
     if not tex then return end
@@ -1055,9 +937,7 @@ local function UpdateRaidIcon(frame)
     ns.Compat:SetRaidTargetIcon(tex, frame.unit)
 end
 
---- Show / hide a frame for the unit and refresh all of its parts.
---- 显隐本身不在这里做：visibility 驱动负责（战斗中 Show/Hide 是受保护的），
---- 这里只把内容刷成当前单位的值。
+--- Show / hide a frame for the unit and refresh all of its parts（显隐由 visibility 驱动，这里只把内容刷成当前单位的值）。
 local function RefreshUnit(unit)
     local frame = frames[unit]
     if not frame then return end
@@ -1080,8 +960,7 @@ local function RefreshUnit(unit)
     UpdateName(frame)
     UpdateRaidIcon(frame)
     UpdateThreat(frame)
-    -- 施法条跟着一起对齐：框重新出现时（切目标 / 登录 / 换区域）按"现在真的在打什么"摆，
-    -- 不依赖下一次施法事件 —— 否则中途接手的施法会一直不显示，或者残留旧状态。
+    -- 施法条跟着一起对齐：框重新出现时（切目标 / 登录 / 换区域）按"现在真的在打什么"摆，不依赖下一次施法事件。
     if M.castbar then M.castbar.UpdateCast(frame) end
     -- A fresh target means a fresh aura list; lift (or re-stack) it above our bar.
     if unit == "target" and M.auras then M.auras.EnsureTargetAuras(frame) end
@@ -1093,9 +972,7 @@ function M:UpdateAll()
     end
 end
 
---- 颜色类设置改了要立刻看得到：重涂血条 / 损失部分 / 能量条 / 分隔线，再刷一遍数值。
---- （颜色是在 CreateUnitFrame 里一次性涂的，只跑 UpdateAll 不会重涂 —— 之前改颜色下拉
---- 必须 /reload 才生效，就是这里缺了这一层。）
+--- 颜色类设置改了要立刻看得到：重涂血条 / 损失部分 / 能量条 / 分隔线，再刷一遍数值（颜色是建框时一次性涂的，只跑 UpdateAll 不会重涂）。
 function M:Apply()
     for _, frame in pairs(frames) do
         UpdateHealthColor(frame)
@@ -1106,9 +983,7 @@ function M:Apply()
     self:UpdateAll()
 end
 
---- 血条配色自查（`/mui lost`）：
---- "我把损失部分设成高亮红，没反应" 这类反馈，先跑它，一眼看出是**样式没落地**（style 还是 weave /
---- DB 没存上）还是**落地了但被盖住**（lost 已是红、weaveAlpha 仍是 0.85）。
+--- 血条配色自查（`/mui lost`）：一眼看出是**样式没落地**（style 还是 weave / DB 没存上）还是**落地了但被盖住**（weaveAlpha 仍 0.85）。
 function M:DebugLost()
     for _, unit in ipairs(UNITS) do
         local frame = frames[unit]
@@ -1171,8 +1046,7 @@ function M:RegisterEvents()
         for event, kind in pairs(UNIT_EVENTS) do
             EventBus:RegisterUnit(event, unit, MakeUnitHandler(kind))
         end
-        -- This client carries the classic-era event name; retail's
-        -- UNIT_THREAT_SITUATION_CHANGED would fail registration.
+        -- This client carries the classic-era name; retail's UNIT_THREAT_SITUATION_CHANGED would fail registration.
         EventBus:RegisterUnit("UNIT_THREAT_SITUATION_UPDATE", unit, MakeThreatHandler())
     end
 
@@ -1200,16 +1074,9 @@ function M:RegisterEvents()
     EventBus:Register("PLAYER_UNGHOST", function() M:UpdateAll() end)
     EventBus:Register("MONETUI_RESTRICTION_CHANGED", function() M:UpdateAll() end)
     EventBus:Register("MONETUI_THEME_CHANGED", function()
-    -- 2026-10-25 实机判例：**不重建引擎容器**。重建后那批按钮被我们碰过，引擎在战斗里
-    -- 再写它们就被记成 MonetUI → ADDON_ACTION_BLOCKED UNKNOWN()（×11）。代价：目标/焦点
-    -- 光环的边框颜色保持创建时那一套，/reload 后跟新主题。见 BuffFrame 同款注释。
-    --
-    -- 2026-11-15（§8.125）：这里必须走 `M:Apply()`，不能只 `M:UpdateAll()`。
-    -- UpdateAll → RefreshUnit → UpdateHealth/UpdatePower → UpdateDesaturation，只刷数值、
-    -- 去饱和与织纹浓度；血条填充 / 空槽 / 能量条的颜色是建框时 UpdateBarLook 一次性涂的
-    -- （见本文件 1016 行注释）。主题换了缓存却没人重涂，条子就一直停在登录那张地图的
-    -- 配色 —— 玩家看到的就是「换地图单位框架配色不变」。Apply 末尾自带 UpdateAll，
-    -- 数值刷新不会丢；ApplyPetHover 是幂等重设 alpha，不改变显隐。
+    -- **不重建引擎容器**：重建后那批按钮被我们碰过，引擎在战斗里再写它们就被记成 MonetUI → ADDON_ACTION_BLOCKED UNKNOWN()。
+    -- 代价：目标 / 焦点光环的边框颜色保持创建时那一套，/reload 后跟新主题（见 BuffFrame 同款注释）。
+    -- 这里必须走 `M:Apply()` 而不是 `M:UpdateAll()`：颜色是建框时一次性涂的，UpdateAll 只刷数值与去饱和；Apply 末尾自带 UpdateAll。
     M:Apply()
 end)
 end
@@ -1253,12 +1120,8 @@ function M:Initialize()
     self:RegisterEvents()
     self:UpdateAll()
 
-    -- 位置兜底：Initialize 里每个框都是「先摆位、再注册 visibility 驱动」，轮到
-    -- `targettarget` 时 `target` 框可能还没被驱动显示 / 还没布局（GetRect 无效），
-    -- 那一拍会落到 fallback。所有驱动都注册完之后的下一帧再重贴一次整组，
-    -- 两种登录时序都能收敛到 `LEFT / target / RIGHT, 6, 0`。
-    -- Mover.ApplyOne 自带战斗守卫（战斗中排到 ns:AfterCombat），不会吃 ADDON_ACTION_BLOCKED；
-    -- 重贴读 store()，玩家拖过的位置不会被抹掉。整段 pcall，诊断/补偿绝不打断登录。
+    -- 位置兜底：Initialize 是"先摆位、再注册 visibility 驱动"，轮到 `targettarget` 时 `target` 可能还没布局，那一拍会落到 fallback；
+    -- 所有驱动注册完的下一帧再重贴一次整组（Mover.ApplyOne 自带战斗守卫，重贴读 store() 不抹玩家拖动；整段 pcall）。
     local function ReapplyPositions()
         pcall(function() ns.Mover:ApplyGroup("unitframes") end)
     end
@@ -1269,8 +1132,7 @@ function M:Initialize()
     end
 end
 
---- 安全单位按钮的显隐：走 visibility 驱动（战斗中不能由我们 SetShown ——
---- 日志里 MonetUITargetFrame:Hide()/Show() 攒了两百多次就是这条路径）。
+--- 安全单位按钮的显隐：走 visibility 驱动（战斗中不能由我们 SetShown）。
 local function ApplyEnabled(enabled)
     for _, frame in pairs(frames) do
         ApplyVisibility(frame, enabled)
@@ -1288,10 +1150,8 @@ function M:SetEnabled(enabled)
     -- 显隐本身是受保护操作：不在战斗当场做，在战斗排队到脱战（ns:AfterCombat）。
     ns:AfterCombat("unitframes-enabled", function()
         ApplyEnabled(enabled)
-        -- 容器随模块一起没了 = 光环补扫这一组没有活可干：让账本退场，ticker 该摘就摘
-        -- （和上面 monetBorder 那句同一个道理：藏掉的模块不许留着自己的秒级 tick）。
-        -- 条目不删（引擎按钮的 initializeFrame 只进来一次），重新打开时 EnsureTargetAuras
-        -- 会把这一组标回在场。
+        -- 容器随模块一起没了 = 光环补扫这一组没有活可干：让账本退场、ticker 该摘就摘。条目不删
+        -- （引擎按钮的 initializeFrame 只进来一次），重新打开时 EnsureTargetAuras 会把这一组标回在场。
         if M.auras and M.auras.SetFitMounted then M.auras.SetFitMounted(enabled and true or false) end
         -- 重新开启时 UpdateAll -> RefreshUnit -> EnsureTargetAuras 会把容器显示回来。
         if enabled then self:UpdateAll() end

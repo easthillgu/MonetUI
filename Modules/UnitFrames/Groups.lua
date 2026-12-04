@@ -1,12 +1,6 @@
 -- Modules/UnitFrames/Groups.lua
 -- 小队 / 团队框架：暴雪安全头（SecureGroupHeaderTemplate）+ Monet 皮肤。
---
--- 为什么必须用安全头：战斗中"谁被分到哪个按钮"只能由受限环境决定。手写固定 token 的按钮
--- 在战斗里不能改 unit 属性，也就不能压缩空位、不能换人。我们只在头的外面做三件事：
---   1) 建视觉（边、血条、能量、名字、职责图标）——由 initialConfigFunction 的 secure 片段回调进来；
---   2) 读状态（血量 / 能量 / 存活 / 距离）——一律走 Utils/Secrets.lua，秘密值不做算术；
---   3) 摆位置——交给 Utils/Mover.lua（容器是普通框，拖动不受限；里面的头跟着走）。
---
+-- 战斗中"谁被分到哪个按钮"只能由受限环境决定；我们只在头的外面做三件事：建视觉、读状态（Secrets，秘密值不算术）、摆位置（Mover）。
 -- 改属性（尺寸 / 间距 / 显隐驱动 / 显隐头本身）都只能脱战做，战斗里排队到 PLAYER_REGEN_ENABLED。
 
 local ADDON_NAME, ns = ...
@@ -41,23 +35,15 @@ local function Config()
     return db and db.groupFrames
 end
 
---- 战斗中为真。**优先问 Core 的 `ns:InCombat()`**：本客户端先派发 PLAYER_REGEN_*、之后才翻
---- `InCombatLockdown()`，而 `ns:AfterCombat` 的排空就跑在那次派发里 —— 用原始标志会把
---- "脱战补做"判成"还在战斗"，动作再排回队列，玩家得脱两次战才看到生效。
+--- 战斗中为真。**优先问 Core 的 `ns:InCombat()`**：本客户端先派发 PLAYER_REGEN_* 再翻 `InCombatLockdown()`，用原始标志会把"脱战补做"判成"还在战斗"。
 local function InCombat()
     if type(ns.InCombat) == "function" then return ns:InCombat() end
     return type(InCombatLockdown) == "function" and InCombatLockdown()
 end
 
--- ---------------------------------------------------------------------------
--- 单位提示（队伍 / 团队按钮）
--- ---------------------------------------------------------------------------
--- 安全头生成的按钮是 SecureUnitButtonTemplate 安全按钮：本客户端的模板不自带 OnEnter
--- tooltip，而**不能**照暴雪 XML 那样往按钮写 OnEnter/OnLeave —— 写脚本槽等于把这个安全按钮
--- 标脏（AGENTS 污染模型）。Widget:UnitTooltip 内部就是 SetScript，这里也不能用。
--- 全部走 Widget:HoverWatch 轮询：回调只收到 frame，内部 VisibilityOf 已挡住 forbidden 框。
--- GameTooltip 的摆位由 Modules/Tooltip 全权接管（TooltipDataProcessor + 每帧摆位），
--- 我们只做 SetOwner → SetUnit → Show，绝不算锚点 / 不写 SetPoint。
+-- ---- 单位提示（队伍 / 团队按钮） ----
+-- 安全头按钮是 SecureUnitButtonTemplate：不能写 OnEnter/OnLeave 脚本槽（= 污染安全按钮，Widget:UnitTooltip 内部也是 SetScript），
+-- 全走 Widget:HoverWatch 轮询；GameTooltip 的摆位由 Modules/Tooltip 接管，这里只 SetOwner → SetUnit → Show，不写 SetPoint。
 local function TipHide()
     local tip = _G.GameTooltip
     if tip then pcall(tip.Hide, tip) end
@@ -67,11 +53,9 @@ local function TipEnter(button)
     -- 再挡一层：安全按钮一受限，IsVisible 直接抛（HoverWatch 的守卫之外，读按钮前先问）。
     if not Widget:Readable(button) then return end
 
-    -- 战斗中的显隐由 Tooltip 模块的全局开关 hideInCombat 统一管（每帧 PlaceTick 里 Hide），
-    -- 这里不再单独判 —— 否则两处口径会打架（配置打开"战斗中仍显示"时这里却提前 return）。
+    -- 战斗显隐由 Tooltip 模块的 hideInCombat 统一管（每帧 PlaceTick），这里再判会和配置打架。
 
-    -- unit 是 MapButtons 写在按钮上的普通字段；这里**不读 GetAttribute**（受限时可能机密）。
-    -- 值级前置先过 CanRead，身份的可读性再问 CanReadIdentity；SetUnit 另有 pcall 兜底。
+    -- unit 是 MapButtons 写的普通字段，这里**不读 GetAttribute**（受限时可能机密）；值级先过 CanRead，身份再问 CanReadIdentity。
     local unit = button.unit
     if not unit or not Secrets.CanRead(unit) or not Secrets.CanReadIdentity(unit) then
         TipHide()
@@ -107,13 +91,9 @@ local function RaidWidth(cfg)
     return RAID_GROUPS * cfg.width + (RAID_GROUPS - 1) * (cfg.groupGap or 8)
 end
 
--- ============================================================================
--- 按钮外观
--- ============================================================================
+-- ===== 按钮外观 =====
 
--- 名字显示（2026-11-23 作者定）：团队框窄版只放得下 3 个字，超长**截前 3 个字**；
--- 小队框维持原样（不截，长名交给 Widget:FitText 缩字号）。
--- 旧口径是"绝不裁字、只缩字号"，窄版 48px 上名字仍会挤成一团，故改为按 nameCap 截。
+-- 名字显示：窄团队框只放得下 3 个字，超长截前 3 个字（旧口径"只缩不裁"在 48px 上仍挤成一团）；小队框交给 FitText 缩字号。
 
 --- 按钮名字的基础字号（FitText 的 baseSize 用；small 框 9 / 普通 10）。
 local function NameBaseSize(small) return small and 9 or 10 end
@@ -125,8 +105,7 @@ local function NameCap(cfg)
     return wide and 10 or 3
 end
 
---- UTF-8 安全的前 N 个字截取：本客户端没有 utf8 库，string.sub 按字节会切碎汉字。
--- 只按首字节判该字符占 1..4 字节；非法字节按 1 字节走，不会抛错。
+--- UTF-8 安全截取前 N 个字：本客户端没有 utf8 库，string.sub 按字节会切碎汉字。
 local function HeadChars(text, limit)
     if type(text) ~= "string" or limit == nil then return text end
     local out, count, i, n = {}, 0, 1, #text
@@ -143,11 +122,8 @@ local function HeadChars(text, limit)
     return table.concat(out)
 end
 
---- 按钮模板没带 BackdropTemplate 时的退路：四边各一条 1px 贴图，颜色跟主题走。
--- 正常路径是 Widget:Theme（安全头用逗号模板串，BackdropTemplate 会一起合进来）；
--- 这里只是兜底 —— 万一模板串没合上，也不能让"没边框"成为唯一结果。
--- 四边发丝线的公共骨架（review 2026-10-24 #4）：plain / select 两条构建路径原来各复制了一遍
--- "建 4 条贴图 + 锚四边"，只差宿主与绘制层级；现在共用 BuildEdges，粗细 / 颜色由各自的 Size* 填。
+--- 退路边框：四边各一条 1px 贴图（模板没带 BackdropTemplate 时的兜底；正常路径是 Widget:Theme）。
+--- plain / select 两条构建路径共用本函数，只差宿主与绘制层级，粗细 / 颜色由各自的 Size* 填。
 local function BuildEdges(host, drawLayer, subLevel)
     local edges = {}
     for i = 1, 4 do
@@ -173,8 +149,7 @@ local function PlainBorder(button)
     return button.monetEdges
 end
 
---- 退路边框的粗细与颜色：粗细是物理像素（换 UI 缩放不变粗），颜色跟主题的 borderKey 走。
---- 物理像素粗细（换 UI 缩放不变粗）：两条横边 SetHeight、两条竖边 SetWidth。
+--- 退路边框粗细：物理像素（换 UI 缩放不变粗）—— 两条横边 SetHeight、两条竖边 SetWidth；颜色跟主题 borderKey 走。
 local function SizeEdges(edges, thickness)
     if not edges then return end
     edges[1]:SetHeight(thickness)
@@ -193,17 +168,12 @@ local function SizePlainBorder(button)
     for i = 1, 4 do edges[i]:SetVertexColor(r, g, b, 1) end
 end
 
--- ============================================================================
--- 选中目标边框
--- ============================================================================
+-- ===== 选中目标边框 =====
 
 local SELECT_BORDER = 2   -- 物理像素：1px 和按钮自己的边框糊在一起，2px 才一眼分得出来
 
---- 选中边框的四条边。常驻（建一次），靠顶点色 alpha 显隐：
--- 受保护的按钮在战斗里不能 SetShown / SetAlpha，但改它里面贴图的顶点色随时都行，
--- 所以"谁被选中"这件事在战斗里也能立刻反映，不用等脱战。
--- 建在覆盖层上（StyleButton 保证 overlay 先于它存在）：作为 button 的 region 会被
--- 血条子框架盖住一半，选中这种即时反馈不能发灰。
+--- 选中边框：四条边常驻（建一次），靠顶点色 alpha 显隐 —— 受保护按钮战斗中不能 SetShown / SetAlpha，改它里面贴图的顶点色随时都行。
+--- 建在覆盖层上（StyleButton 保证 overlay 先存在）：作为 button 的 region 会被血条子框架盖住一半。
 local function EnsureSelectBorder(button)
     if button.selectEdges then return button.selectEdges end
 
@@ -232,8 +202,7 @@ end
 local function StyleHealthBars(button, inner, healthHeight)
     if not button.health then
         button.health = Widget:Bar(button, inner, healthHeight)
-        -- 空的那一半：一层平涂，血条才有体积。subLevel 留默认 0 —— BarWeave 的发丝线也是
-        -- BACKGROUND/0 且创建在后，天然压在 lost 之上；这里写 1 会把织纹整条盖住。
+        -- 空的那一半：一层平涂。subLevel 留默认 0 —— BarWeave 的发丝线也是 BACKGROUND/0 且创建在后，写 1 会盖住织纹。
         button.lost = Widget:LostBarBG(button.health, 1, 1, 1)
     end
     button.health:SetSize(inner, healthHeight)
@@ -241,10 +210,8 @@ local function StyleHealthBars(button, inner, healthHeight)
     button.health:SetPoint("TOPLEFT", button, "TOPLEFT", BORDER, -BORDER)
     Widget:BarWeave(button.health, { height = healthHeight, alpha = 0.35 })
 
-    -- 治疗预估 / 吸收盾：两条 StatusBar 都从血条填充的右缘往外叠，超出部分由血条裁掉
-    --（Pawprint modules/Frames.lua:811-822 的手法）。值全程不做算术，秘密值直接进
-    -- SetValue；吸收盾叠在治疗预估的填充右缘之后，预估为 0 时自然贴着血条填充。
-    -- 两条都常驻、用值 0 表达"没有"——受保护按钮的子框我们不动显隐，战斗里也安全。
+    -- 治疗预估 / 吸收盾：两条 StatusBar 从血条填充的右缘往外叠，超出部分由血条裁掉（Pawprint modules/Frames.lua:811-822）。
+    -- 值全程不做算术，秘密值直接进 SetValue；两条都常驻、用 0 表达"没有"（受保护按钮的子框不动显隐，战斗里也安全）。
     if not button.incoming then
         local fill = button.health:GetStatusBarTexture()
         local incoming = CreateFrame("StatusBar", nil, button.health)
@@ -273,12 +240,10 @@ local function StyleHealthBars(button, inner, healthHeight)
     button.absorb:SetStatusBarColor(1, 1, 1, 0.3)
 end
 
---- 文字 / 图标 / 选中边框的承载覆盖层（原 220-229 行）。
+--- 文字 / 图标 / 选中边框的承载覆盖层。
 local function StyleOverlay(button)
-    -- 文字 / 图标 / 选中边框的承载层。WoW 的渲染规则是"子框架盖在父级 region 之上"
-    --（本仓 UnitFrames.lua:1068-1071 的冷却数字就踩过这个），所以压在血条上面的东西
-    -- 不能是 button 的 region —— 会被血条（button 的子框架）整个糊住。收进一个专用
-    -- 覆盖层：层级高于血条、治疗预估、吸收盾，内容随它们一起建。
+    -- 子框架盖在父级 region 之上（UnitFrames.lua:1068-1071 的冷却数字踩过这个），压在血条上面的东西不能是 button 的 region
+    --（会被血条子框架整个糊住）：收进一个专用覆盖层，层级高于血条 / 治疗预估 / 吸收盾。
     if not button.overlay then
         local overlay = CreateFrame("Frame", nil, button)
         overlay:SetAllPoints(button)
@@ -287,7 +252,7 @@ local function StyleOverlay(button)
     end
 end
 
---- 能量条（原 231-239 行）。**纯高亮平涂，不用渐变**（玩家 2026-10-30 定）。
+--- 能量条：**纯高亮平涂，不用渐变**。
 local function StylePowerBar(button, inner, powerHeight)
     if powerHeight > 0 then
         if not button.power then button.power = Widget:Bar(button, inner, powerHeight, "monet_barfill") end
@@ -300,12 +265,11 @@ local function StylePowerBar(button, inner, powerHeight)
     end
 end
 
---- 名字 + 血量文字（原 241-269 行）。
+--- 名字 + 血量文字。
 local function StyleTexts(button, cfg, small, inner)
     if not button.name then
         -- white 键：名字压在血条上恒纯白（HUD 语义），硬阴影兜对比度；字号走 NameBaseSize 不动。
         button.name = Widget:Font(button.overlay, NameBaseSize(small), "pixel", "white", "LEFT")
-        -- 名字压在血条上：小框放不下一行独立的名字，加硬阴影保证亮色血条上也读得清
         if button.name.SetShadowColor then
             button.name:SetShadowColor(0, 0, 0, 1)
             button.name:SetShadowOffset(1, -1)
@@ -315,12 +279,9 @@ local function StyleTexts(button, cfg, small, inner)
     Widget:SetFont(button.name, NameBaseSize(small), "pixel")
     -- 基础字号留在按钮上：名字缩字（FitText）要"从这一档往下缩"，绝不能拿缩过的当 base。
     button.nameSize = NameBaseSize(small)
-    -- 上面那记 SetFont 把名字框的字号打回基准档，FitName 的缩档结果随之失效：清掉排版判据，
-    -- 否则下一次 FitName 认为"什么都没变"就整段跳过，长名字会以基准字号溢出而不是缩字号
-    -- （Nameplates 的 Layout 里是同款失效处理）。
+    -- 上面那记 SetFont 把字号打回基准档，FitName 的缩档失效：清掉排版判据，否则下一次 FitName 整段跳过、长名字以基准字号溢出。
     button.fitNameText, button.fitNameLimit, button.fitNameSize, button.fitNameBox = nil, nil, nil, nil
-    -- 窄版（团队框 48px）放不下"3 字名 + 百分比"：血量文字让位，姓名优先。
-    -- 小队框（≥100px）保持原来的右侧血量数字。
+    -- 窄版（48px）放不下"3 字名 + 百分比"：血量文字让位、姓名优先；小队框（≥100px）保留右侧血量数字。
     local textReserve = (not small and (cfg.healthText or "none") ~= "none") and 32 or 0
     local nameBoxW = inner - 6 - (small and 10 or 12) - textReserve
     button.nameBoxW = nameBoxW   -- FitText 的 boxWidth：自动宽度字串不能用 GetWidth 猜（见 Widget:FitText 注）
@@ -344,10 +305,9 @@ local function StyleTexts(button, cfg, small, inner)
     button.healthTextMode = small and "none" or (cfg.healthText or "none")
 end
 
---- 职责图标（原 271-278 行）。
+--- 职责图标。
 local function StyleRoleIcon(button, small)
-    -- 职责图标：三张灰阶自绘图，形状说明职责，颜色说明队长 / 助理（Color:RoleTint）。
-    -- 压在右上角、探出 1px 进缝里，不占名字的行宽。
+    -- 三张灰阶自绘图：形状说明职责，颜色说明队长 / 助理（Color:RoleTint）；压在右上角、探出 1px 进缝，不占名字行宽。
     if not button.role then
         button.role = button.overlay:CreateTexture(nil, "OVERLAY")
         button.role:SetTexture(Media:Texture("monet_role_dps"))
@@ -356,12 +316,8 @@ local function StyleRoleIcon(button, small)
     end
 end
 
---- 队长王冠（2026-11-14 接上 `monet_role_leader`）。
----
---- 原来队长的信号只有**颜色**：`Color:RoleTint` 把队长 / 助理 / 指挥统统染成 highlight 档，
---- 三个身份挤在同一个"亮色"里，形状上完全看不出"这是队长"。这里给**队长本人**补一枚王冠，
---- 贴在职责图标左边 —— 助理与指挥不戴（那两个是"职务"，队长才是"身份"）。
---- 尺寸比职责图标小一档（7 / 8px）：名字盒右边只留了 10–12px，王冠再大一点就压到名字尾巴。
+--- 队长王冠（monet_role_leader）：原来队长的信号只有颜色（RoleTint 把队长 / 助理 / 指挥染成同一档 highlight），形状上看不出身份。
+--- 只给队长本人，贴在职责图标左边（助理 / 指挥是"职务"不戴）；尺寸小一档（7/8px），再大就压到名字尾巴。
 local function StyleLeaderIcon(button, small)
     if not button.leader then
         button.leader = button.overlay:CreateTexture(nil, "OVERLAY")
@@ -372,8 +328,7 @@ local function StyleLeaderIcon(button, small)
     end
 end
 
---- 建（或重贴）一个单位按钮的外观。可重复调用：只改尺寸和锚点，不重建 region。
---- 本函数只做"顺序 + 组合"，各段实现在上面五个 helper 里。
+--- 建（或重贴）一个单位按钮的外观：只改尺寸和锚点，不重建 region；只做"顺序 + 组合"，各段实现在上面各 helper 里。
 local function StyleButton(button, cfg, small)
     local width, height = cfg.width, FrameHeight(cfg)
     button:SetSize(width, height)
@@ -395,31 +350,24 @@ local function StyleButton(button, cfg, small)
     StyleTexts(button, cfg, small, inner)
     StyleRoleIcon(button, small)
     StyleLeaderIcon(button, small)
-    -- 选中目标边框：四条边常驻、平时 alpha 0，成为当前目标时才点亮（SyncSelection）。
-    -- **必须显式初始化 alpha**：BuildEdges 建出来的贴图默认是白色 alpha 1，不主动压掉的话
-    -- 每格都像"被选中"（2026-10-25 实机：队伍框开局满屏高亮）。
+    -- 选中边框：四条边常驻、平时 alpha 0，成为当前目标才点亮（SyncSelection）。
+    -- **必须显式初始化 alpha**：BuildEdges 建出来的贴图默认白色 alpha 1，不主动压掉每格都像"被选中"。
     EnsureSelectBorder(button)
     SizeSelectBorder(button)
     SetSelected(button, button.selected == true)
 
-    -- 血条 / 能量 / 覆盖层可能是这次重建出来的（新对象 alpha=1）：作废"上次写过的距离档位"，
-    -- 否则 SetContentAlpha 会以为已经是 0.45 而跳过，远处的人就永远不淡。
+    -- 血条 / 能量 / 覆盖层可能是这次重建出来的（新对象 alpha=1）：作废距离档位，否则远处的人永远不淡。
     GetFFD(button).contentAlpha = nil
 
-    -- Clique / 点击施法类插件认这张表；没装也没有副作用。
-    -- 走 _G 拿：这个全局在本客户端根本没有，直接写全局名会被静态检查当成"用了一个不存在的全局"。
+    -- Clique / 点击施法类插件认这张表；走 _G 拿（本客户端没这个全局，直接写全局名会被静态检查报）。
     local clickcast = _G.ClickCastFrames
     if type(clickcast) == "table" then
         clickcast[button] = true
     end
 end
 
---- 内容整体变淡（距离太远）。受保护的按钮不能 SetAlpha，改它里面的 region。
----
---- **档位没变就不写**：距离扫描每 0.25 秒跑一次，40 人团每拍要给每个可见按钮的 3 个 region
---- 各写一次，而绝大多数时候档位完全一样（≈480 次/秒值相同的 `SetAlpha`）。上次写进去的档位
---- 记在旁表上（AGENTS：不往框体写字段）。`StyleButton` 会清掉它 —— 条可能被重建成新对象，
---- 新对象 alpha 是 1，旁表还留着 0.45 就会让远处的人永远不淡。
+--- 内容整体变淡（距离太远）：受保护按钮不能 SetAlpha，改它里面的 region。
+--- **档位没变就不写**：距离扫描每 0.25s 一拍，40 人团几乎每次档位都一样；上次档位记在旁表（不往框体写字段），StyleButton 会清掉它。
 local function SetContentAlpha(button, alpha)
     if GetFFD(button).contentAlpha == alpha then return end
     GetFFD(button).contentAlpha = alpha
@@ -429,15 +377,12 @@ local function SetContentAlpha(button, alpha)
     if button.overlay then button.overlay:SetAlpha(alpha) end
 end
 
--- ============================================================================
--- 状态刷新
--- ============================================================================
+-- ===== 状态刷新 =====
 
 local function UnitClassColor(unit)
     local ok, class = pcall(UnitClassBase, unit)
-    -- UnitClassBase 被标了 SecretWhenUnitIdentityRestricted：受限时返回机密串，
-    -- 而机密串的 type() 照样是 "string"，直接喂给 ClassColor 会在里面的比较/索引上炸。
-    -- 先判 issecretvalue 再用（UnitFrames.lua:466 是同一套写法）。
+    -- UnitClassBase 标了 SecretWhenUnitIdentityRestricted：受限时返回机密串，而机密串的 type() 仍是 "string"，
+    -- 直接喂 ClassColor 会在里面的比较 / 索引上炸 —— 先判 issecretvalue 再用（UnitFrames.lua:466 是同一套写法）。
     if ok and type(class) == "string" and not Secrets.IsSecret(class) then
         local r, g, b = Color:ClassColor(class)
         if r then return r, g, b end
@@ -453,20 +398,16 @@ local function DisplayName(button)
     return HeadChars(raw, button.nameCap)
 end
 
---- 名字缩字：占按钮宽最多 70%，超了缩字号、绝不裁字（Widget:FitText 单一入口）。
--- FitText 内部会把 maxWidth 钳到名字框自己的宽度（StyleTexts 里 SetSize 时已给
--- 血量文字留位），所以这里只传 70% 限额。
+--- 名字缩字：占按钮宽最多 70%，超了缩字号、绝不裁字（Widget:FitText 单一入口；框宽在 StyleTexts 里已给血量文字留位）。
 local function FitName(button, text)
     if not button.name then return end
     text = text or ""
     local limit = (button:GetWidth() or 72) * 0.70
     local size = button.nameSize or 9
     local box = button.nameBoxW
-    -- 排版判据全等就整段跳过：FitText 里是 SetFont + SetText + GetStringWidth，外加最坏
-    -- 12 档的"缩一号再量一次"循环。UpdateState 挂在 UNIT_HEALTH 上（一次团队掉血 =
-    -- 每个按钮一发），而显示名跟血量无关 —— 以前每发都重排一次名字。
-    -- **机密值不能进 `==`**（secret-compare 会被拦）：名字或宽度读成机密就不参与判据，
-    -- 照原样重跑 FitText（它内部对机密文本走"不测不缩"分支）。
+    -- 排版判据全等就整段跳过：FitText 是 SetFont + SetText + GetStringWidth 外加最坏 12 档"缩一号再量"循环，
+    -- 而 UpdateState 挂在 UNIT_HEALTH 上（一次团队掉血 = 每按钮一发），显示名跟血量无关。
+    -- **机密值不能进 `==`**（secret-compare 会被拦）：名字或宽度读成机密就不参与判据，照原样重跑 FitText。
     local plain = not Secrets.IsSecret(text)
         and type(limit) == "number" and not Secrets.IsSecret(limit)
         and type(size) == "number" and not Secrets.IsSecret(size)
@@ -493,9 +434,7 @@ local function UpdatePower(button)
     local unit = button.unit
     if not button.power or not unit or not UnitExists(unit) then return end
 
-    -- Energy is the identity signal in a party frame: colour it by class so a
-    -- warrior's rage / rogue's energy / priest's mana read apart at a glance.
-    -- (Health deliberately does not use class colour -- see UpdateState.)
+    -- Energy is the identity signal: class colour here (health deliberately does not -- see UpdateState).
     local r, g, b = UnitClassColor(unit)
     button.power:SetStatusBarColor(r, g, b)
 
@@ -511,8 +450,7 @@ local function UpdateName(button)
     local unit = button.unit
     if not unit or not UnitExists(unit) then return end
 
-    -- 同案（2026-10-25 战斗名字）：战斗窗口 UnitName 返回机密串 —— 读到机密就不覆盖
-    -- 缓存（保持上一轮明文），绝不让 DisplayName 的 string.find 碰机密值。
+    -- 战斗窗口 UnitName 返回机密串：读到机密就不覆盖缓存（保持上一轮明文），绝不让 DisplayName 的 string.find 碰机密值。
     local ok, name = pcall(UnitName, unit)
     if ok and type(name) == "string" and not Secrets.IsSecret(name) then
         button.unitName = name
@@ -539,8 +477,7 @@ local function UpdateRole(button)
     local r, g, b = Color:RoleTint(unit)
     button.role:SetVertexColor(r, g, b)
 
-    -- 队长王冠：`UnitIsGroupLeader` 在受限上下文里可能回**机密布尔**，
-    -- 真值测试会被客户端拦成 UNKNOWN() ⇒ 一律走 Secrets.Bool（值级前置）。
+    -- 队长王冠：UnitIsGroupLeader 受限时可能回机密布尔，真值测试会被拦成 UNKNOWN() ⇒ 一律走 Secrets.Bool。
     local leader = false
     local okL, isLeader = pcall(UnitIsGroupLeader, unit)
     if okL then leader = Secrets.Bool(isLeader, false) end
@@ -561,12 +498,8 @@ local function UpdateState(button)
     local unit = button.unit
     if not unit or not UnitExists(unit) then return end
 
-    -- 机密布尔值级前置（同 UpdateRange 2026-10-25 修：issecretvalue 不触发客户端拦截，
-    -- 真值测试才触发；机密时落回与 Bool 被拦后默认**逐位一致**的分支）。进战斗的一次
-    -- 全池刷新会把这组测试放大成每次 ×4 的拦截波（UpdateState + UpdateHealthText ± 2）。
-    -- 每个 API **只调一次**再复用：原来 IsSecret 一遍、Bool 又一遍，同一次刷新里
-    -- UnitIsDeadOrGhost / UnitIsConnected 各跑两次（45 个按钮 = 多 90 次单位查询，
-    -- 受限窗口里还多一倍被拦的机会）。
+    -- 机密布尔走值级前置（issecretvalue 不触发拦截，真值测试才触发；机密时落回与 Bool 被拦后默认逐位一致的分支）。
+    -- 每个 API **只调一次**再复用：原来 IsSecret 一遍、Bool 又一遍，一次刷新里各跑两次（45 个按钮 = 多 90 次单位查询）。
     local deadRaw = UnitIsDeadOrGhost(unit)
     local dead
     if not Secrets.IsSecret(deadRaw) then
@@ -592,22 +525,18 @@ local function UpdateState(button)
     if dead or offline then
         button.health:SetStatusBarColor(0.35, 0.35, 0.35)
     else
-        -- 配色案（2026-10-25）：小队/团队血条 = monetcolor.edge 的 RGB 反相，
-        -- 和玩家/目标的目标同款。职业辨认继续只集中在能量条（UpdatePower）。
-        -- 亮度吃 Color 的四级阶梯（fill 档），不自己算反相后的原始值。
+        -- 配色：小队/团队血条 = monetcolor.edge 的 RGB 反相（Color:GetSurface("fill") 吃四级阶梯，与玩家框同款）；职业辨认只在能量条。
         local r, g, b = Color:GetSurface("fill")
         button.health:SetStatusBarColor(r, g, b)
     end
 
-    -- 空槽 = 暗色织纹底（同 UnitFrames 的暗织纹；BarWeave 发丝线叠在其上，:187）。
-    -- 原来是 danger 红空槽——那套留给目标框，队伍这边不再用红色暗示"掉血"。
+    -- 空槽 = 暗色织纹底（同 UnitFrames 的暗织纹，BarWeave 发丝线叠在其上）；不用 danger 红（那套留给目标框）。
     local lr, lg, lb = Color:GetSurface("lost")
     button.lost:SetVertexColor(lr, lg, lb, 1)
 end
 
--- 血量文字（Pawprint modules/Frames.lua:349-399 的纪律）：
--- plain 值自己算；秘密值不做算术，要么交给客户端的百分比曲线，要么原样喂给
--- SetText / SetFormattedText（C 侧格式化秘密值），写不进去就留空。
+-- 血量文字（Pawprint modules/Frames.lua:349-399 的纪律）：plain 值自己算；秘密值不做算术，
+-- 要么交给 UnitHealthPercent 的百分比曲线，要么原样喂 SetText / SetFormattedText（C 侧格式化），写不进就留空。
 local function ShortNum(value)
     if value == nil then return "" end
     if not Secrets.IsSecret(value) then
@@ -676,9 +605,8 @@ local function UpdateHealthText(button)
     end
 end
 
--- 治疗预估 / 吸收盾（Pawprint modules/Frames.lua:447-455 的纪律）：
--- 返回值可以是秘密值 —— 不做比较、不做算术，原样进 SetValue；minmax 的上限同理。
--- 开关关掉 / 单位不存在时写 0，不写 Show/Hide（见 StyleButton 的常驻注释）。
+-- 治疗预估 / 吸收盾（Pawprint modules/Frames.lua:447-455 的纪律）：返回值可以是秘密值 —— 不比较、不算术，
+-- 原样进 SetValue（minmax 上限同理）；关掉 / 单位不存在时写 0，不写 Show/Hide（见 StyleButton 的常驻注释）。
 local function UpdateIncoming(button)
     local bar = button.incoming
     if not bar then return end
@@ -728,10 +656,8 @@ local function UpdateRange(button)
         return
     end
 
-    -- 对机密值做布尔测试会被客户端拦下（2026-10-25 13:37 细档实锤：UNKNOWN() 日志族
-    -- 99% 的发源就是下面这两行，~5 条/秒持续）。issecretvalue 的**值级判定不触发拦**，
-    -- 真值测试才触发 —— 所以先值级判，机密时直接落回"未知"语义（known=nil / near=true，
-    -- 与 Bool 被拦后的回退默认**逐位一致**），非机密才做真值测试。
+    -- 对机密值做布尔测试会被客户端拦下（UNKNOWN() 日志族的主要发源）。issecretvalue 的值级判定不触发拦截，
+    -- 所以先值级判，机密时落回"未知"语义（known=nil / near=true，与 Bool 被拦后的回退默认逐位一致）。
     local known, near
     if not Secrets.IsSecret(checked) then known = Secrets.Bool(checked) end
     if Secrets.IsSecret(inRange) then
@@ -754,9 +680,7 @@ local function RefreshButton(button)
     UpdateRange(button)
 end
 
--- ============================================================================
--- 单位映射
--- ============================================================================
+-- ===== 单位映射 =====
 
 local function MapButtons()
     byUnit = {}
@@ -766,8 +690,7 @@ local function MapButtons()
         for i = 1, #list do
             local button = list[i]
             local unit = button:GetAttribute("unit")
-            -- 安全头在受限期可能返回机密 unit：先做值级守卫，再写字段/当表键。
-            -- 本次读不到就整颗跳过，保留按钮上次的普通 unit，不把机密值带进任何分支。
+            -- 安全头在受限期可能返回机密 unit：先做值级守卫再写字段 / 当表键；读不到就整颗跳过，保留上次的普通 unit。
             if type(unit) == "string" and Secrets.CanRead(unit) and not Secrets.IsSecret(unit) then
                 button.unit = unit
                 byUnit[unit] = button
@@ -779,19 +702,16 @@ local function MapButtons()
     if raid then add(raid.buttons) end
 end
 
---- 谁是当前目标：按钮的 unit 和目标同一个单位就点亮它的边框。
--- 只在上一个/当前选中的按钮变化时才写顶点色 —— 切目标很频繁，但真正变的通常只有两个按钮。
+--- 谁是当前目标：按钮的 unit 和目标同一个单位就点亮它的边框；只在选中按钮变化时才写顶点色（切目标很频繁）。
 local selectedButton
 
 local function SyncSelection()
     local target
 
-    -- 只看显示着的按钮：团队里小队的那些按钮还在 byUnit 里（unit 已被安全头清空，这里再兜一层）
-    -- IsShown 在受限环境下也可能返回机密值，统一过 Secrets.Bool（读不出来按"没显示"）。
+    -- 只看显示着的按钮（团队里小队的那些按钮还在 byUnit 里）；IsShown 受限时可能是机密值，统一过 Secrets.Bool。
     for unit, button in pairs(byUnit) do
         if Secrets.Bool(button:IsShown(), false) then
-            -- UnitIsUnit 在受限时返回**机密布尔**（秘密标注 SecretWhenUnitComparisonRestricted，
-            -- AGENTS 实机判例）：先值级判，机密就当作"不是"跳过（= Bool 被拦后的 nil 回退分支）。
+            -- UnitIsUnit 受限时返回机密布尔（SecretWhenUnitComparisonRestricted）：先值级判，机密就当"不是"。
             local ok, same = pcall(UnitIsUnit, unit, "target")
             if ok and not Secrets.IsSecret(same) and Secrets.Bool(same) then
                 target = button
@@ -848,9 +768,7 @@ function M:UpdateUnit(unit, kind)
     end
 end
 
--- ============================================================================
--- 安全头
--- ============================================================================
+-- ===== 安全头 =====
 
 --- secure 片段：建按钮时在受限环境里设尺寸和点击属性，最后回 Lua 建视觉。
 local function SecureInit(width, height)
@@ -869,8 +787,7 @@ local function CreateHeader(name, parent, cfg, count)
 
     local buttons = {}
 
-    -- CallMethod 会把 header 作为 self 传入，所以回调签名必须是 (self, buttonName)；
-    -- 少了 self 的话 buttonName 拿到的是 header 本身，_G[header] 恒为 nil，StyleButton 永不执行。
+    -- CallMethod 把 header 作为 self 传入，回调签名必须是 (self, buttonName)；少了 self 时 _G[buttonName] 恒 nil，StyleButton 永不执行。
     header.initialConfigFunction = function(self, buttonName)
         local button = _G[buttonName]
         if not button then return end
@@ -878,9 +795,8 @@ local function CreateHeader(name, parent, cfg, count)
         StyleButton(button, cfg, (cfg.width or 72) < 100)
         button.nameCap = NameCap(cfg)
 
-        -- 单位提示：initialConfigFunction 每颗按钮只在出生时跑一次，挂这里天然幂等；
-        -- StyleButton 会被 Restyle* 反复调用，所以标记也留着，防将来有人把绑定挪过去。
-        -- 绝不 SetScript / Widget:UnitTooltip —— 那会污染安全按钮（见 TipEnter 上方注释）。
+        -- 单位提示：initialConfigFunction 每颗按钮只在出生时跑一次，挂这里天然幂等（StyleButton 会被 Restyle* 反复调用）。
+        -- 绝不 SetScript / Widget:UnitTooltip —— 会污染安全按钮（见 TipEnter 上方注释）。
         if not ns:Marked(button, "unitTip") then
             ns:Mark(button, "unitTip", true)   -- 旁表去重，绝不往安全按钮写字段
             Widget:HoverWatch(button, TipEnter, TipLeave)
@@ -906,23 +822,17 @@ local function CreateHeader(name, parent, cfg, count)
 end
 
 --- 预创建：脱战时把全部按钮物化出来，否则战斗中第一次换人建不出新按钮。
--- 注意：安全头算要建几个按钮的公式是 unitCount - (startingIndex - 1)（SecureGroupHeaders.lua:144），
--- startingIndex 给 1 - count 时，如果预创建那一刻队伍里已经有人（比如在队伍里 /reload），
--- 会多建几个。多出来的按钮一直是隐藏且 unit=nil 的，MapButtons 会跳过，不会画错人。
+-- 安全头建几个按钮 = unitCount - (startingIndex - 1)：startingIndex 给 1 - count 时会多建（如队伍里 /reload），
+-- 多出来的按钮一直隐藏且 unit=nil，MapButtons 会跳过。
 local function Precreate(header, count)
     header:SetAttribute("startingIndex", 1 - count)
     header:Show()
     header:SetAttribute("startingIndex", 1)
 end
 
---- 受限窗口里名册变过之后的补配：让安全头**重跑一遍** configureChildren。
---- **战斗中进组的白框就是这条缺口的症状**：头在隐藏时收到 GROUP_ROSTER_UPDATE 会跳过更新
---- （SecureGroupHeaders.lua:61 只认 IsVisible），驱动把它点亮时那拍还在受限窗口里 ——
---- configureChildren 对受保护按钮写 `unit` 属性 / SetPoint / Show 全部**静默拒绝**，按钮停在
---- "隐藏 / unit=nil / 空白"；而名册事件此后不再来，我们的错峰补刷（0.05/0.3/1.0s）也全落在
---- 受限窗口里，白框就挂到 reload。
---- 这里不 Show 头（显隐归 state driver），只翻一遍 startingIndex —— 属性变化会触发
---- OnAttributeChanged → SecureGroupHeader_Update（头可见时），解禁后那一拍写入是允许的。
+--- 受限窗口里名册变过之后的补配：翻一遍 startingIndex，逼安全头解禁后重跑 configureChildren。
+--- **战斗中进组的白框就是这条缺口**：头隐藏时收到 GROUP_ROSTER_UPDATE 会跳过更新（SecureGroupHeaders.lua:61 只认 IsVisible），
+--- 而 configureChildren 对受保护按钮写 `unit` 属性 / SetPoint / Show 全部静默拒绝；名册事件此后不再来，白框就挂到 reload。
 local function ReconfigureHeader(header, count)
     if not header then return end
     header:SetAttribute("startingIndex", 1 - count)
@@ -951,9 +861,7 @@ local function SyncHeaderShown(header, kind)
     pcall(header.SetShown, header, shown)
 end
 
--- ============================================================================
--- 暴雪自己的框体
--- ============================================================================
+-- ===== 暴雪自己的框体 =====
 
 local parked = setmetatable({}, { __mode = "k" })
 
@@ -964,10 +872,8 @@ local function Restricted()
     return InCombat()
 end
 
---- Park 的第二段（关鼠标 + 移出屏幕）。这两步在受限窗口里会被无声拒绝，而 `parked`
---- 一旦置位就**再没有人来补** —— 症状是"战斗里 /reload 之后，团队的 backdrop / 选中描边
---- 带着 alpha 0 的根框留在屏幕中间"。所以战斗里只做 alpha（不受保护），几何记进弱键账，
---- 脱战后由 `ns:AfterCombat` 与静音 ticker 各补一次（两边都幂等）。
+--- Park 的第二段（关鼠标 + 移出屏幕）：受限窗口里会被无声拒绝，而 parked 一旦置位就再没有人来补。
+--- 所以战斗里只做 alpha（不受保护），几何记进弱键账，脱战后由 `ns:AfterCombat` 与静音 ticker 各补一次（两边都幂等）。
 local geometryPending = setmetatable({}, { __mode = "k" })
 
 local function ParkGeometry(frame)
@@ -988,19 +894,13 @@ local function FlushParkGeometry()
     return true
 end
 
---- 藏掉暴雪的团队/小队框。
---- **不写字段、不挂 OnShow 钩子、也不 Hide()**：
----   * 写字段 / HookScript 会把框标脏；
----   * `Hide()` 同样会被算成"插件动过这个受保护框"，之后它自己的
----     `CompactUnitFrame_UpdateHealthColor` 比较机密颜色分量就会抛
----     "attempt to compare local 'oldR' (a secret number value, while execution tainted by 'MonetUI')"。
---- 所以只做 **alpha 0 + 关鼠标**（和 MainActionBar 同一套，那一套实测是干净的），
---- 框体本身保持在显示状态，它的更新逻辑照常跑，不会进"受保护被拒"的分支。
+--- 藏掉暴雪的团队/小队框。**不写字段、不挂 OnShow 钩子、也不 Hide()**：这些都会把框标脏，
+--- 之后它自己的 CompactUnitFrame_UpdateHealthColor 比较机密颜色分量就会抛
+--- "attempt to compare local 'oldR' (a secret number value…)"。所以只做 **alpha 0 + 关鼠标**（同 MainActionBar，实测干净）。
 local function Park(frame)
     if not frame or parked[frame] then return end
     parked[frame] = true
-    -- 1. alpha 0（保持"仍在显示"的语义，不与自身 Show 拉锯）。alpha 不受保护，
-    --    受限窗口里也写得动 —— 视觉上先藏住是最要紧的一步。
+    -- 1. alpha 0（保持"仍在显示"的语义，不与自身 Show 拉锯）：alpha 不受保护，受限窗口里也写得动。
     pcall(frame.SetAlpha, frame, 0)
     -- 2./3. 关鼠标 + 移出屏幕：受限窗口里一律被拒，交给脱战后补。
     if Restricted() then
@@ -1013,8 +913,7 @@ local function Park(frame)
     ParkGeometry(frame)
 end
 
---- 放开一个框。`Show` 是受保护项：受限窗口里被拒之后 `parked` 已经清掉，也没人会再补，
---- 所以同样排进 `ns:AfterCombat`。alpha 不受保护，当场恢复。
+--- 放开一个框：`Show` 是受保护项，受限窗口里被拒之后 parked 已清、没人再补，所以同样排进 `ns:AfterCombat`；alpha 不受保护，当场恢复。
 local showPending = setmetatable({}, { __mode = "k" })
 
 local function FlushShowPending()
@@ -1049,8 +948,7 @@ local BLIZZARD_GROUP_FRAMES = {
     raid  = { "CompactRaidFrameContainer", "CompactRaidFrameManager" },
 }
 
---- 饿事件：框体不再收到 GROUP_ROSTER_UPDATE / UNIT_*，因此不会被再次拉起或刷新。
---- 这是 NDui 的做法，也是三家里唯一不动受保护几何/层级就能"关掉"的路径。
+--- 饿事件：框体不再收到 GROUP_ROSTER_UPDATE / UNIT_*（NDui 做法，三家里唯一不动受保护几何 / 层级就能"关掉"的路径）。
 --- **不可逆**：Blizzard 自己注册的事件在插件侧补不回来，还原只能靠 /reload。
 local starved = setmetatable({}, { __mode = "k" })
 local warnedReload = false
@@ -1072,13 +970,9 @@ local function Unstarve(frame)
     end
 end
 
---- alpha 0 的成员框仍然占着鼠标:点空地会被当成点单位(选目标/施法)。
---- `EnableMouse` 不受保护、也不写字段,所以只关鼠标是最便宜的修法。
----
---- 层级比看上去深:团队是 容器 → `CompactRaidGroupN` → `CompactRaidGroupNMemberM`,
---- 小队还另有独立全局 `PartyMemberFrameN` / `CompactPartyFrameMemberN`(不一定是容器的子框)。
---- 所以这里**递归**关(深度 4 足够覆盖上述三代),外加显式名单兜底;
---- 成员框是 LoD/进组后才建的,所以 Repark 每次都会重扫(幂等,几十个框的 pcall,可忽略)。
+--- alpha 0 的成员框仍然占着鼠标（点空地会被当成点单位）；EnableMouse 不受保护、也不写字段，只关鼠标最便宜。
+--- 层级：团队 容器 → CompactRaidGroupN → CompactRaidGroupNMemberM，小队另有独立全局 PartyMemberFrameN / CompactPartyFrameMemberN；
+--- 所以递归关（深度 4 够覆盖三代）+ 显式名单兜底；成员框是 LoD / 进组后才建，Repark 每次重扫（幂等）。
 local EXTRA_PARTY_MEMBERS = {}
 for i = 1, 5 do
     EXTRA_PARTY_MEMBERS[#EXTRA_PARTY_MEMBERS + 1] = "PartyMemberFrame" .. i
@@ -1087,17 +981,15 @@ end
 
 local function MuteOne(frame, enable)
     if not frame then return end
-    -- 受限窗口里**不能**对受保护的成员框 EnableMouse / EnableMouseMotion —— 会被客户端拦成
-    -- ADDON_ACTION_BLOCKED（实机 ×984，每秒一条，来自压制 ticker）。战斗里只靠 AlphaTree 的
-    -- alpha 0 + 移出屏幕挡视觉；鼠标在脱战后由 1s ticker 补关（那时不受保护）。
+    -- 受限窗口里**不能**对受保护的成员框 EnableMouse / EnableMouseMotion —— 会被拦成 ADDON_ACTION_BLOCKED（实机 ×984）。
+    -- 战斗里只靠 AlphaTree 的 alpha 0 + 移出屏幕挡视觉；鼠标由脱战后 1s ticker 补关。
     if Restricted() then return end
     if type(frame.EnableMouse) == "function" then pcall(frame.EnableMouse, frame, enable) end
     if type(frame.EnableMouseMotion) == "function" then pcall(frame.EnableMouseMotion, frame, enable) end
 end
 
---- `GetChildren` 返回的是**多返回值**，不是表：老的 `pcall(frame.GetChildren, frame)` 只接到
---- 第一个子框（一个帧对象），随后 `type(kids) ~= "table"` 直接 return —— 递归**从来没发生过**，
---- 归零 alpha 与关鼠标都只作用在根框上（BossFrames 同款 bug，`c2b6b2b` 已修）。
+--- `GetChildren` 返回的是**多返回值**不是表：老的 `pcall(frame.GetChildren, frame)` 只接到第一个子框，
+--- `type(kids) ~= "table"` 直接 return —— 递归**从来没发生过**（BossFrames 同款 bug，`c2b6b2b` 已修）。
 local function ChildrenOf(frame)
     if type(frame.GetChildren) ~= "function" then return nil end
     local ok, kids = ns.Widget:ChildrenOf(frame)
@@ -1105,23 +997,15 @@ local function ChildrenOf(frame)
     return kids
 end
 
---- 暴雪的紧凑框对很多子件设了 `SetIgnoreParentAlpha(true)`，
---- 所以根框 `SetAlpha(0)` 挡不住它们露出来（空心描边）。
---- 必须逐件归零；归还时统一拉回 1（简单、安全、幂等）。
----
---- **战斗中整段跳过**：这些子件全是受保护框，`SetAlpha` 在战斗里同样会被拦成
---- ADDON_ACTION_BLOCKED；而根框的 alpha 已由 `Park()` 压好，剩下的等脱战后由
---- `StartMuteTicker` 的脏标记补做（PLAYER_REGEN_ENABLED → MarkMuteDirty）。
+--- 暴雪紧凑框对很多子件设了 `SetIgnoreParentAlpha(true)`，根框 `SetAlpha(0)` 挡不住（空心描边），必须逐件归零；
+--- 归还时统一拉回 1（简单、安全、幂等）。
+--- **战斗中整段跳过**：子件全是受保护框，SetAlpha 同样被拦；根框 alpha 已由 `Park()` 压好，剩下的等脱战后 ticker 脏标记补做。
 local AlphaWalk
 AlphaWalk = function(frame, alpha, depth)
     if not frame then return end
     if type(frame.SetAlpha) == "function" then pcall(frame.SetAlpha, frame, alpha) end
-    -- **贴图 / 字体串也要压**（2026-11-26 判例：点小队成员后"原始队伍位置"冒出一个空心金框）。
-    -- 暴雪的选中高亮是**region**（`selectionHighlight` 一类贴图），它们带 SetIgnoreParentAlpha，
-    -- 因此父框 alpha 0 完全挡不住它；以前这里只走 GetChildren()，region 一层从来没被归零，
-    -- 于是小队框被我们压掉之后，选中时仍会把那条描边画在它自己的原位。
-    -- 归零 region 的 alpha 与关鼠标同性质（写的是我们自己的框吗？不是 —— 但这里是"压着不让看"，
-    -- 与 AlphaTree 一样只在非受限窗口做，受保护框战斗中写不进去也不强写）。
+    -- **贴图 / 字体串也要压**（点小队成员后"原始队伍位置"会冒出一个空心金框）：暴雪的选中高亮是 region，
+    -- 带 SetIgnoreParentAlpha，只走 GetChildren() 永远归零不到；与 AlphaTree 同性质，只在非受限窗口做。
     if type(frame.GetRegions) == "function" then
         local ok, regions = pcall(function() return { frame:GetRegions() } end)
         if ok and type(regions) == "table" then
@@ -1154,8 +1038,7 @@ MuteWalk = function(frame, enable, depth)
     for i = 1, #kids do MuteWalk(kids[i], enable, depth + 1) end
 end
 
---- 同理：战斗里 `EnableMouse` 对受保护框一律被拒（MuteOne 自己也会早退），
---- 整棵扫下来只剩几百次白 pcall，所以入口直接跳过。
+--- 同理：战斗里 EnableMouse 对受保护框一律被拒（MuteOne 自己也早退），整棵扫只剩几百次白 pcall，入口直接跳过。
 local function MuteTree(frame, enable, depth)
     if not frame or Restricted() then return end
     MuteWalk(frame, enable, depth or 0)
@@ -1195,18 +1078,9 @@ local function UnparkGroup(frame)
     end
 end
 
---- 藏掉暴雪的团队/小队框（`groupFrames.hideBlizzard`）。
----
---- **不 Hide()、不 SetParent、不挂 OnShow、不写字段**：
----   * Hide()/SetParent 会被算成"插件动过这个受保护框"，退出编辑模式时
----     `CompactUnitFrame_UpdateHealthColor` 比较机密颜色分量就会抛
----     "attempt to compare local 'oldR' (a secret number value, while execution tainted by 'MonetUI')"；
----   * 所以只做 **饿事件 + alpha 0 + 关鼠标**：框体仍算"显示"，它自己的更新逻辑照常跑，
----     不写任何属性、不换父，语义上最接近"玩家把它调成透明"。
----
---- 本仓 2026-10 的旧记录里，对 `CompactPartyFrame` 直接 SetAlpha 也复现过上面那条 oldR。
---- 这一版按新方案重试（先饿事件、只有 alpha/鼠标两项）；若退出编辑模式再报，
---- 把 `groupFrames.hideBlizzard` 关掉即可退回到"完全放手"，不需要改代码。
+--- 藏掉暴雪的团队/小队框（`groupFrames.hideBlizzard`）：只做 **饿事件 + alpha 0 + 关鼠标**，不 Hide()、不 SetParent、
+--- 不挂 OnShow、不写字段（理由见上面的 Park）。框体仍算"显示"，语义上最接近"玩家把它调成透明"。
+--- 若退出编辑模式再报 oldR 比较错，把 `groupFrames.hideBlizzard` 关掉即可退回"完全放手"，不需要改代码。
 local function SetBlizzardHidden(cfg, partyActive, raidActive)
     local hide = not (cfg and cfg.hideBlizzard == false)
     local groups = BLIZZARD_GROUP_FRAMES
@@ -1226,15 +1100,13 @@ local function SetBlizzardHidden(cfg, partyActive, raidActive)
 end
 
 --- 子框鼠标 ticker 的**脏标记**（前置声明：ReparkBlizzardGroups 与事件回调都要用它）。
---- 含义="可能长出了新子框 / 刚从战斗里出来 / 压制状态刚变过"，下一次 tick 才值得整树重扫。
 local muteDirty = true
 local function MarkMuteDirty()
     muteDirty = true
 end
 
---- LoD 补做：`Blizzard_CompactRaidFrames` 可能在登录之后才加载，而且加载时会把框换成新对象
---- （"藏一次 + 盯 OnShow"永远漏），所以三个时机各补一次。
---- Park/Starve 都是幂等的（弱键旁表守卫），重复调用只是两次查表。
+--- LoD 补做：Blizzard_CompactRaidFrames 可能在登录后才加载，且加载时会把框换成新对象（"藏一次 + 盯 OnShow"永远漏）。
+--- Park/Starve 都幂等（弱键旁表守卫），三个时机各补一次只是两次查表。
 local function ReparkBlizzardGroups()
     local cfg = Config()
     if not cfg then return end
@@ -1249,14 +1121,9 @@ local function ReparkBlizzardGroups()
     MarkMuteDirty()   -- 刚重扫过一遍整树；LoD/换区后再让 ticker 补一次 LoD 后建的子件
 end
 
---- 受限窗口（战斗为主）里名册变过 → 解禁后补配。
---- **战斗中进组的白框**：头隐藏时收到 GROUP_ROSTER_UPDATE 会跳过更新
---- （SecureGroupHeaders.lua:61 只认 IsVisible），驱动点亮头的那一拍还在受限窗口里，
---- configureChildren 对受保护按钮写 `unit` / SetPoint / Show 全被静默拒绝；此后名册事件
---- 不再来，错峰补刷（rosterChanged 的 0.05/0.3/1.0s）也全落在受限窗口里 —— 白框挂到 reload。
---- 解禁钩子（PLAYER_REGEN_ENABLED / MONETUI_RESTRICTION_CHANGED）跑时**必须再进新 tick**：
---- 脱战派发当拍原始标志仍是旧值 `true`，当场判 Restricted() 会把自己又排回队列
---- （AGENTS 判例：要脱两次战才生效）。C_Timer.After(0) 之后标志已翻，判一次才算数。
+--- 受限窗口（战斗为主）里名册变过 → 解禁后补配（白框症状见 ReconfigureHeader）。
+--- 解禁钩子跑时**必须再进新 tick**：脱战派发当拍原始标志仍是旧值 true，当场判 Restricted() 会把自己又排回队列
+--- （要脱两次战才生效）；C_Timer.After(0) 之后标志已翻，判一次才算数。
 local rosterDirty = false
 local function ResyncAfterRestriction()
     if not rosterDirty then return end
@@ -1275,10 +1142,8 @@ local function ResyncAfterRestriction()
     end)
 end
 
---- 战斗中进组时打一句**一次性**提示：延迟不是坏了，是客户端禁止在受限窗口里
---- 配置受保护的队伍按钮（见上 ResyncAfterRestriction 注释），脱战瞬间自动填充 ——
---- 不提示的话"进组后框是白的"看起来就像报障（2026-11-12 作者实测后第一反应即是如此）。
---- 一次会话只提一次，不刷屏（AGENTS：警告一次性 print）。
+--- 战斗中进组打一句**一次性**提示：延迟不是坏了，是客户端禁止在受限窗口里配置受保护的队伍按钮，
+--- 脱战瞬间自动填充；不提示的话"进组后框是白的"看起来就像报障。一次会话只提一次。
 local restrictedRosterNotified = false
 local function NotifyRestrictedRoster()
     if restrictedRosterNotified then return end
@@ -1288,17 +1153,9 @@ local function NotifyRestrictedRoster()
     end
 end
 
--- ============================================================================
--- 子框鼠标循环静音（补 LoD 漏网）
--- ============================================================================
---- 子框（StatusIcon、Pet 等）是 LoD 后建的，`MuteTree` 跑一次抓不全，所以要有一个
---- 兜底循环。但**不能每秒无条件整树重扫**：递归修好之后，一次重扫 = 几十个框 ×
---- `SetAlpha` / `EnableMouse` / `GetChildren` 的 pcall，每秒数百次；其中受保护框的
---- 写操作还会一条条写进拦截日志（实机 ×984 就是这类"看起来无害的循环"刷出来的）。
----
---- 两档门控：
----   * `muteDirty` —— 事件置脏（Repark / 换区 / LoD 加载 / 脱战 / 进出组），只在脏时扫；
----   * 每 `MUTE_SLOW` 秒兜底扫一次，防"没人置脏但子件是后来才建的"这种漏网。
+-- ===== 子框鼠标循环静音（补 LoD 漏网） =====
+--- 子框（StatusIcon、Pet 等）是 LoD 后建的，MuteTree 跑一次抓不全，要兜底循环；但**不能每秒无条件整树重扫**：
+--- 一次 = 几十个框 × SetAlpha / EnableMouse / GetChildren 的 pcall，还会刷拦截日志。两档门控：`muteDirty`（事件置脏）+ 每 `MUTE_SLOW` 秒兜底一次。
 local MUTE_SLOW = 5
 local muteTicker
 
@@ -1316,8 +1173,7 @@ local function StartMuteTicker()
     muteTicker = ns.Scheduler:Every(1000, function()
         slow = slow + 1
         if not muteDirty and slow < MUTE_SLOW then return end
-        -- 受限窗口里 SetAlpha / EnableMouse 都会被拒（受保护框），扫了也是白扫 + 刷日志。
-        -- 脏标记留着，脱战后那一拍会立刻补做。
+        -- 受限窗口里 SetAlpha / EnableMouse 都会被拒（受保护框），扫了白扫 + 刷日志；脏标记留着，脱战后那一拍补做。
         if Restricted() then return end
         -- 战斗中只做了 alpha 的那批框（Park 的几何被拒）：这里补搬一次。
         for frame in pairs(geometryPending) do ParkGeometry(frame) end
@@ -1330,8 +1186,7 @@ local function StartMuteTicker()
                 MuteTree(f, false)
             end
         end
-        -- 小队的独立成员框不一定是容器的子框，整树扫不到，单独补一遍
-        -- （战斗中跳过的那一次也在这里补齐）。
+        -- 小队的独立成员框不一定是容器的子框，整树扫不到，单独补一遍（战斗中跳过的那次也在这里补齐）。
         local partyRoot = _G.CompactPartyFrame or _G.PartyFrame
         if partyRoot and parked[partyRoot] then
             for _, name in ipairs(EXTRA_PARTY_MEMBERS) do
@@ -1401,9 +1256,8 @@ local function BuildRaid(cfg)
         StyleRaidHeader(header, cfg)
         header:SetAttribute("groupFilter", tostring(group))
         header:ClearAllPoints()
-        -- 组自右向左铺（方向照 Andromeda RaidDirections 的 DOWN_LEFT）：第 1 组贴满块的右缘，
-        -- 之后每组把 TOPRIGHT 往左让一个「宽 + 组间距」。每人向下的方向由 StyleRaidHeader 的
-        -- point=TOP / yOffset=-spacing 决定。
+        -- 组自右向左铺（方向照 Andromeda RaidDirections 的 DOWN_LEFT）：第 1 组贴满块的右缘，之后每组把 TOPRIGHT
+        -- 往左让一个「宽 + 组间距」；每人向下的方向由 StyleRaidHeader 的 point=TOP / yOffset=-spacing 决定。
         header:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", -(group - 1) * (cfg.width + (cfg.groupGap or 8)), 0)
 
         Precreate(header, RAID_PER_GROUP)
@@ -1454,9 +1308,7 @@ local function RestyleRaid(cfg)
     end
 end
 
--- ============================================================================
--- 距离扫描
--- ============================================================================
+-- ===== 距离扫描 =====
 
 local function StopTicker()
     if ticker then
@@ -1475,9 +1327,7 @@ local function StartTicker()
     end, "团队框:距离扫描")
 end
 
--- ============================================================================
--- 模块接口
--- ============================================================================
+-- ===== 模块接口 =====
 
 -- 排队补做时以模块开关的当前状态为准（排队期间可能被停用，别把已经关掉的框又建回来）
 local function DesiredState()
@@ -1489,8 +1339,7 @@ local function DesiredState()
     end
 end
 
---- 把锚框的真实状态落进 SavedVariables：探针链路离线时也能从存档读回，
---- 不用玩家口述「框在哪」。只读 Frame 几何与显隐，不改任何框。
+--- 把锚框的真实状态落进 SavedVariables（探针链路离线时也能从存档读回）：只读 Frame 几何与显隐，不改任何框。
 local function Report()
     local db = ns:DB()
     if not db then return nil end
@@ -1519,9 +1368,7 @@ local function Report()
         return string.format("%s -> %s:%s (%s,%s)", tostring(point), tostring(name),
             tostring(rp), tostring(x), tostring(y))
     end
-    --- 头下逐格计数：unit 已挂数 / 显示数（白框诊断用 —— 受限窗口里 configureChildren
-    --- 被静默拒绝时，按钮就是"child 在、unit=nil、不显示"）。unit 只做 nil 测试
-    --- （机密令牌对 nil 比较是安全口径），绝不进 concat。
+    --- 头下逐格计数：unit 已挂数 / 显示数（白框诊断用）。unit 只做 nil 测试，绝不进 concat。
     local function buttonCensus(header)
         if not header then return "-" end
         local kids = ChildrenOf(header)
@@ -1559,9 +1406,7 @@ local function Report()
     return out
 end
 
---- 2026-11-09 16:33 口径修正：只有团队框贴小地图，小队框回屏幕原位。
---- 8.72 曾把两者都锚到面板；若玩家跑过 `/mui groupframes minimap`，或旧默认值被落过盘，
---- 存档里会留着那组精确坐标（stored 优先于 DEFAULTS，光改默认值救不回来）。
+--- 迁移：只有团队框贴小地图（小队回屏幕原位）。旧存档里可能烘着那组精确坐标（stored 优先于 DEFAULTS，光改默认值救不回来），
 --- 只在"位置精确等于旧默认"时改回，玩家自己拖出来的任何位置都不碰。
 local function MigratePartyAnchor(cfg)
     local p = cfg and cfg.party
@@ -1575,9 +1420,8 @@ local function MigratePartyAnchor(cfg)
     return true
 end
 
---- 2026-11-28 口径修订（照 Andromeda 的方向）：团队框从**小地图右侧**挪回**左侧**、
---- 组自右向左铺。只在存档**精确等于 11-23 那版默认**（RIGHT 侧 / x=14 / 48 宽 / 组间距 6）
---- 时才迁移；玩家自己拖出来或改过宽度的位置一律不碰（项目惯例）。
+--- 迁移：团队框挪回小地图左侧、组自右向左铺（照 Andromeda 的方向）。只在存档**精确等于旧默认**时才迁移，
+--- 玩家自己拖出来或改过宽度的位置一律不碰（项目惯例）。
 local function MigrateRaidAnchor(cfg)
     local r = cfg and cfg.raid
     local def = ns.DEFAULTS and ns.DEFAULTS.groupFrames and ns.DEFAULTS.groupFrames.raid
@@ -1602,9 +1446,8 @@ function M:Apply()
     local cfg = Config()
     if not cfg then return end
 
-    -- 受保护的框（安全头）在受限窗口里不能建、不能改属性：排队，别硬来。
-    -- 门槛用 `Restricted()`（六类），与 `ns:AfterCombat` 的"当场能做"判据同源 —— 守卫判"忙"
-    -- 的窗口，排空侧一定不会同步重跑，二者不一致才会互顶成死循环。
+    -- 受保护的框（安全头）在受限窗口里不能建、不能改属性：排队。门槛用 `Restricted()`（六类），
+    -- 与 `ns:AfterCombat` 的"当场能做"判据同源 —— 守卫判"忙"的窗口排空侧一定不会同步重跑，不一致才会互顶成死循环。
     if Restricted() then
         ns:AfterCombat("groupframes-state", DesiredState)
         return
@@ -1619,8 +1462,7 @@ function M:Apply()
         if not party then BuildParty(partyCfg) end
         if party then
             RestyleParty(partyCfg)
-            -- `[group:party]` 在团队里也成立，单靠它会让小队框压在团队框上；
-            -- 先判 raid 显式 hide，再判 party show（作者 2026-11-23 要求：在团队中不显示小队）。
+            -- `[group:party]` 在团队里也成立，单靠它会让小队框压在团队框上：先判 raid 显式 hide，再判 party show。
             SetDriver(party.header, "[group:raid] hide; [group:party] show; hide", true)
             SyncHeaderShown(party.header, "party")
             party.anchor:Show()
@@ -1677,16 +1519,12 @@ function M:Apply()
     pcall(Report)       -- 落一份锚点账本到 MonetUIDB.groupReport，离线可查；诊断绝不能打断主流程
 end
 
--- 名册变更后的错峰补刷（判例见下面 RegisterEvents 里的注释）：0.05 / 0.3 / 1.0 三拍。
--- 档位表提到模块级 —— 以前每次事件都新建一张 `{ 0.05, 0.3, 1.0 }` 和三个闭包。
+-- 名册变更后的错峰补刷：0.05 / 0.3 / 1.0 三拍（档位表提到模块级，不再每次事件新建表和闭包）。
 local ROSTER_REDELAYS = { 0.05, 0.3, 1.0 }
 local rosterChain = nil      -- 正在跑的错峰链；nil = 没有链
 
---- 排一条错峰链，**同一时刻只允许一条**。
---- 名册事件是成串来的（登录、进本、组队瞬间能连着来十几发），以前每发各排三条
---- `C_Timer.After(全量 RefreshAll)`：十几发 = 几十次"45 个按钮 × 10 项子更新"叠在一起跑，
---- 而后到的链和先到的链做的是同一件事。现在链在跑时再来事件只记一个"链尾再补一轮"，
---- 补刷的判据（"属性配好后的那一拍"）仍然落在最后一次事件之后。
+--- 排一条错峰链，**同一时刻只允许一条**：名册事件成串来，以前每发各排三条全量 RefreshAll，十几发叠在一起跑，
+--- 而后到的链和先到的链做的是同一件事。链在跑时再来事件只记"链尾再补一轮"，补刷判据仍落在最后一次事件之后。
 local function ScheduleRosterRestagger()
     if type(C_Timer) ~= "table" or type(C_Timer.After) ~= "function" then return end
     if rosterChain then
@@ -1698,9 +1536,8 @@ local function ScheduleRosterRestagger()
 
     local function tick()
         if rosterChain ~= chain then return end
-        -- RefreshAll 抛错也必须把这条链推进到底：C_Timer 的回调没人 pcall，一抛就断在这里，
-        -- 而 `rosterChain` 还指着这条死链 ⇒ 之后每发名册事件都只会被记成 `again=true`，
-        -- 错峰补刷整段静默失效到 reload。原来三发独立定时器互不拖累，这是合链带来的新风险。
+        -- RefreshAll 抛错也必须把链推进到底：C_Timer 回调没人 pcall，一抛就断，而 `rosterChain` 还指着这条死链，
+        -- 之后每发名册事件都只被记成 `again=true`，错峰补刷整段静默失效到 reload。
         local ok, err = pcall(M.RefreshAll, M)
         if not ok and not chain.reported then
             chain.reported = true
@@ -1745,14 +1582,10 @@ function M:RegisterEvents()
     end
 
     -- 进组/退组时暴雪会新建（或复活）成员框，鼠标要重新关一遍。
-    -- **时序竞态判例（2026-11-02 实机）**：组建瞬间本事件触发时，安全头的
-    -- ConfigureChildren 还没跑（属性驱动，晚事件一帧），按钮 unit 未挂、未显示
-    -- ——当场刷一遍扑空；之后队友血量/名字不再变，UNIT_* 不再来，框体一直空白
-    -- 直到 reload（PLAYER_ENTERING_WORLD → RefreshAll 才补上）。错峰补刷几拍，
-    -- 属性配好后的那一拍会真正填充（同一时刻只排一条链，见 ScheduleRosterRestagger）。
+    -- **时序竞态**：本事件触发时安全头的 ConfigureChildren 还没跑（属性驱动，晚事件一帧），当场刷新扑空；
+    -- 且之后队友血量 / 名字不再变，UNIT_* 不再来，框体一直空白到 reload —— 错峰补刷几拍才填得上。
     local rosterChanged = function()
-        -- 受限窗口里名册变更后，安全头的 configureChildren 全被静默拒绝（见
-        -- ResyncAfterRestriction 注释）；记下"欠一次补配"，解禁后由解禁钩子补做。
+        -- 受限窗口里名册变更后 configureChildren 全被静默拒绝（见 ResyncAfterRestriction）：记下"欠一次补配"。
         if Restricted() then
             rosterDirty = true
             NotifyRestrictedRoster()
@@ -1774,20 +1607,17 @@ function M:RegisterEvents()
     end)
     -- 脱战：战斗里被跳过的 alpha / 鼠标压制在这里补做（受保护框战斗中写不了）。
     EventBus:Register("PLAYER_REGEN_ENABLED", function() MarkMuteDirty() end)
-    -- 白框补配：受限窗口里名册变过 → 解禁后翻 startingIndex 强制安全头重跑
-    -- configureChildren。PLAYER_REGEN_ENABLED 只管 Combat 这一类；MONETUI_RESTRICTION_CHANGED
-    -- 是六类限制的统一换边事件（Map/Chat 一类解禁也走它），Core 统一派发。
+    -- 白框补配：受限窗口里名册变过 → 解禁后翻 startingIndex 强制安全头重跑 configureChildren。
+    -- PLAYER_REGEN_ENABLED 只管 Combat 一类；MONETUI_RESTRICTION_CHANGED 是六类限制的统一换边事件。
     EventBus:Register("PLAYER_REGEN_ENABLED", ResyncAfterRestriction)
     EventBus:Register("MONETUI_RESTRICTION_CHANGED", ResyncAfterRestriction)
 
     -- 选中目标边框：切目标只改四条边的 alpha，战斗里也能立刻跟上。
-    -- 点团队成员时暴雪会新建/点亮选中态子件（黄色描边），它们带 IgnoreParentAlpha，
-    -- 原先只能等 1s/5s ticker 才被 AlphaTree 归零 —— 当场补压一遍；受限窗口里只置脏。
+    -- 点团队成员时暴雪会新建 / 点亮选中态子件（黄色描边，带 IgnoreParentAlpha），当场补压一遍；受限窗口里只置脏。
     EventBus:Register("PLAYER_TARGET_CHANGED", function()
         SyncSelection()
         if Restricted() then MarkMuteDirty() else ReparkBlizzardGroups() end
-        -- 选中高亮是**暴雪在那一拍之后才点亮/新建**的 region（贴图），当场那一次复压可能早于它出生；
-        -- 补两拍（0.05s / 0.3s）再压一次，避免"空心金框"在屏幕上留到下一个 ticker。
+        -- 选中高亮是**暴雪在那一拍之后才点亮 / 新建**的 region：补两拍（0.05s / 0.3s）再压一次，免得"空心金框"留到下一个 ticker。
         if type(_G.C_Timer) == "table" and type(_G.C_Timer.After) == "function" then
             for _, delay in ipairs({ 0.05, 0.3 }) do
                 pcall(_G.C_Timer.After, delay, function()
@@ -1808,8 +1638,7 @@ function M:Initialize()
 end
 
 function M:SetEnabled(enabled)
-    -- 停用要拆安全头、藏受保护框，同样是受限操作：排队。
-    -- Apply / SetEnabled 两条入口想补做的是同一件事"按开关现状落地"，
+    -- 停用要拆安全头、藏受保护框，同样是受限操作：排队。Apply / SetEnabled 两条入口想补做的是同一件事，
     -- 所以共用一个 key（ns:AfterCombat 按 key 去重；DesiredState 读实时状态，任何顺序都对）。
     if Restricted() then
         ns:AfterCombat("groupframes-state", DesiredState)
@@ -1839,17 +1668,15 @@ function M:SetEnabled(enabled)
     SetBlizzardHidden(Config() or {}, false, false)
 end
 
---- 首领框架（Modules/UnitFrames/BossFrames.lua）复用这里的样式件。
---- 它们原本是文件局部函数，BossFrames 的 StyleReady() 因此永远为假、一直走降级皮肤
---- （review 2026-10-29 H18）。导出后由 BossFrames 显式取用。
+--- 首领框架（Modules/UnitFrames/BossFrames.lua）复用这里的样式件：它们原本是文件局部函数，BossFrames 的 StyleReady()
+--- 因此永远为假、一直走降级皮肤，导出后由 BossFrames 显式取用。
 M.StyleButton = StyleButton
 M.NameCap = NameCap
 M.UpdateHealthText = UpdateHealthText
 M.FrameHeight = FrameHeight
 
---- 位置命令（2026-11-28 口径，照 Andromeda 的方向）：`minimap` **只**把团队框贴回小地图**左侧**
---- （单位 48 宽、组自右向左铺），小队框一律不动；`defaults` 把两者都恢复默认（小队回屏幕原位、团队贴小地图左侧）。
---- 玩家拖过的位置存在存档里、优先于默认值（项目惯例：不静默改写），所以要显式跑命令才覆盖。
+--- 位置命令：`minimap` **只**把团队框贴回小地图左侧（48 宽、组自右向左铺），小队框不动；`defaults` 两者都恢复默认。
+--- 玩家拖过的位置存在存档里、优先于默认值，所以要显式跑命令才覆盖。
 function M:HandleCommand(rest)
     local sub = string.lower(rest or "")
     -- 通用命令框架提示里写的是 `diagnose`，这里连 `status` / `diag` 一起收（三个都进同一份报告）。
@@ -1877,8 +1704,7 @@ function M:HandleCommand(rest)
     local defaults = ns.DEFAULTS and ns.DEFAULTS.groupFrames
     if not cfg or not defaults then return false end
 
-    -- `minimap` 只动团队；`defaults` 两个都回默认。Mover 的 default 与 store 是同一张表，
-    -- 所以 fallback 也必须一起补齐，否则面板不可用时团队会带着左侧的 x=-14 落到屏幕外。
+    -- `minimap` 只动团队；`defaults` 两个都回默认。fallback 必须一起补齐，否则面板不可用时团队会带着左侧 x=-14 落到屏幕外。
     local keys = (sub == "minimap") and { "raid" } or { "party", "raid" }
     local moved = 0
     for _, key in ipairs(keys) do

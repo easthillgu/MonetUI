@@ -1,8 +1,6 @@
 -- Modules/UnitFrames/BossFrames.lua
--- 首领框架：普通按钮 + visibility 驱动 + Monet 皮肤。
--- 与小队/团队同源：血条、能量、名字、选中边框（样式复用 Groups.lua 的函数）。
---
--- 可逆压制暴雪的 Boss1TargetFrame..Boss5TargetFrame（alpha/鼠标静音，不卸事件、不写脚本），
+-- 首领框架：自建按钮 + visibility 驱动 + Monet 皮肤（血条/能量/名字/选中边框复用 Groups.lua 的样式）。
+-- 可逆压制暴雪的 Boss1TargetFrame..Boss5TargetFrame（alpha/鼠标静音，不卸事件、不写脚本）；
 -- 自建按钮由客户端受限环境控制显隐（[@bossN,exists] show; hide）。
 
 local ADDON_NAME, ns = ...
@@ -29,9 +27,7 @@ local BORDER     = 1
 local RANGE_ALPHA = 0.45
 local RANGE_INTERVAL = 0.25
 
--- ============================================================================
--- 配置
--- ============================================================================
+-- ================================ 配置 ================================
 
 local function Config()
     local db = ns and type(ns.DB) == "function" and ns:DB()
@@ -39,8 +35,7 @@ local function Config()
 end
 
 local function InCombat()
-    -- 优先问 Core 的 `ns:InCombat()`：它按 PLAYER_REGEN_* 自己记状态，登录 / 重载当拍
-    -- `InCombatLockdown()` 会给假的 false（AGENTS 实机判例）。没有它就退回实时标志。
+    -- 优先用 ns:InCombat()：登录/重载当拍 InCombatLockdown() 会给假的 false（AGENTS 实机判例）。
     if type(ns.InCombat) == "function" then return ns:InCombat() end
     return type(InCombatLockdown) == "function" and InCombatLockdown()
 end
@@ -58,9 +53,7 @@ local function FrameHeight(cfg)
     return b * 2 + (cfg.health or 16) + (power > 0 and (1 + power) or 0)
 end
 
--- ============================================================================
--- 复用 Groups.lua 的样式函数
--- ============================================================================
+-- ================================ 复用 Groups.lua 的样式函数 ================================
 
 local function StyleReady()
     local gf = ns and type(ns.GetModule) == "function" and ns:GetModule("GroupFrames")
@@ -71,9 +64,7 @@ local function GetGroupFrames()
     return ns and type(ns.GetModule) == "function" and ns:GetModule("GroupFrames")
 end
 
--- ============================================================================
--- 状态更新（首领框独立路径）
--- ============================================================================
+-- ================================ 状态更新（首领框独立路径） ================================
 
 local byIndex = {}   -- [1..5] → button
 
@@ -88,12 +79,12 @@ local function UpdateState(button)
     local mathm = Math()
     if not secrets or not widget or not color or not media then return end
 
-    -- 血量：战斗中 UnitHealth/UnitHealthMax 是机密值。用 Secrets.SetBar（它把**原始机密值**
-    -- 直接喂给 SetMinMaxValues/SetValue —— 文档标注这两个"允许污染代码传机密"，引擎渲染）。
-    -- 不要走 Secrets.Number（对机密返回 nil → 条停在 1/1），也不要做 `> 0` 比较（机密不能比）。
+    -- 血量：战斗中 UnitHealth/UnitHealthMax 是机密值。用 Secrets.SetBar 把**原始机密值**直接喂给
+    -- SetMinMaxValues/SetValue（文档标注这两个允许污染代码传机密，引擎渲染）。不要走 Secrets.Number
+    -- （对机密返回 nil → 条停在 1/1），也不要做 `> 0` 比较（机密不能比）。
     secrets.SetBar(button.health, UnitHealth(unit), UnitHealthMax(unit))
 
-    -- 能量（同上，直接用 SetBar 传机密值）
+    -- 能量同上：机密值直接交给 SetBar。
     if button.power then
         secrets.SetBar(button.power, UnitPower(unit), UnitPowerMax(unit))
         local pt = UnitPowerType(unit)
@@ -105,9 +96,8 @@ local function UpdateState(button)
         pcall(button.power.SetStatusBarColor, button.power, pr, pg, pb, 1)
     end
 
-    -- 名字：战斗中 UnitName 是机密值。**直接把机密 name 传给 FontString:SetText**
-    -- （文档标注"允许污染代码传机密"，引擎渲染）；不能用 FitText（字符串操作会碰机密）。
-    -- SetTextToFit 也是允许机密的，用它做"缩到宽度"（引擎侧）。
+    -- 名字：战斗中 UnitName 是机密值。**直接把机密 name 传给 SetTextToFit/SetText**（文档标注允许传
+    -- 机密，引擎渲染）；不能用 FitText（字符串操作会碰机密）。
     if button.name then
         local ok, name = pcall(UnitName, unit)
         if ok and name ~= nil then
@@ -119,8 +109,7 @@ local function UpdateState(button)
         end
     end
 
-    -- 职责图标：形状说明职责，颜色说明队长 / 助理（Color:RoleTint，和 Groups 同一口径）。
-    -- 首领没有职责时整块藏掉（Groups 那边是退回 dps 图标，这里宁可什么都不画）。
+    -- 职责图标：形状说明职责，颜色说明队长/助理（Color:RoleTint，和 Groups 同一口径）；首领无职责则整块藏掉。
     if button.role and _G.UnitGroupRolesAssigned then
         local ok, role = pcall(UnitGroupRolesAssigned, unit)
         if ok and secrets.CanRead(role) then
@@ -166,20 +155,15 @@ local function UpdateState(button)
     end
     button:SetAlpha((known and not near) and RANGE_ALPHA or 1)
 
-    -- 文字更新
     local gf = GetGroupFrames()
     if gf and type(gf.UpdateHealthText) == "function" then
         gf.UpdateHealthText(button)
     end
 end
 
--- ============================================================================
--- 样式 + 建按钮
--- ============================================================================
+-- ================================ 样式 + 建按钮 ================================
 
--- 底板压到不透明：面板那一档（Color 的 L*10）本来就比血条暗，半透明会让背后的
--- 团队框体透上来把对比度吃掉。原来这里想传 bg = {0.06,...}，但 Widget:Theme 不认
--- 这个键（背景色只有阶梯一个来源），写了等于没写。
+-- 底板压到不透明：面板那档本就比血条暗，半透明会让背后框体透上来吃掉对比度（Theme 不认 bg 键）。
 local function ThemeOpaque(button)
     local widget = Widget()
     if widget and button.SetBackdrop then
@@ -249,11 +233,10 @@ end
 local function CreateButton(index, cfg)
     local unit = "boss" .. index
 
-    -- **必须是 SecureUnitButtonTemplate**：点击由客户端在受限环境里执行
-    -- （*type1 = target / *type2 = togglemenu，和 Groups 的 SecureInit 同一套）。
-    -- 普通 Button 上直接调 TargetUnit / ToggleDropDownMenu 是受保护调用，
-    -- 战斗中必被拦成 ADDON_ACTION_FORBIDDEN（wuxian check 报的就是这一条）。
-    -- 模板建不出来时退回普通 Button —— 那时只显示不点击，绝不挂受保护的 OnClick。
+    -- **必须是 SecureUnitButtonTemplate**：点击由客户端在受限环境里执行（*type1 = target /
+    -- *type2 = togglemenu，和 Groups 的 SecureInit 同一套）。普通 Button 上直接 TargetUnit /
+    -- ToggleDropDownMenu 是受保护调用，战斗中必被拦成 ADDON_ACTION_FORBIDDEN；建不出来就退回
+    -- 普通 Button（只显示不点击，绝不挂受保护的 OnClick）。
     local ok, button = pcall(CreateFrame, "Button", "MonetBossButton" .. index, nil,
         "SecureUnitButtonTemplate")
     local secure = ok and button
@@ -283,9 +266,7 @@ local function CreateButton(index, cfg)
     return button
 end
 
--- ============================================================================
--- 容器 / 锚点
--- ============================================================================
+-- ================================ 容器 / 锚点 ================================
 
 local bossAnchor
 local bossButtons = {}
@@ -312,7 +293,6 @@ local function BuildBoss(cfg)
         end
     end
 
-    -- 距离 ticker
     local function Tick()
         local secrets = Secrets()
         if not secrets then return end
@@ -333,12 +313,9 @@ end
 
 local function RestyleBoss(cfg)
     if not bossAnchor then return end
-    -- **战斗中一个尺寸都不能改**：`MonetBossAnchor` 挂着 `SecureUnitButtonTemplate` 子按钮，
-    -- 自己也算受保护框（改它的几何等于挪安全子按钮），`SetSize` 直接被拒。实机 2026-11-01：
-    -- 进战斗后主题一刷新就刷 6 条
-    --   ADDON_ACTION_BLOCKED MonetUI MonetBossAnchor:SetSize()
-    --   ADDON_ACTION_BLOCKED MonetUI MonetBossButton1..5:SetSize()
-    -- 主题事件在战斗里照常派发（区域切换 / MonetColor 回调 / 手动 /mui），所以这里必须排队。
+    -- **战斗中一个尺寸都不能改**：MonetBossAnchor 挂着 SecureUnitButtonTemplate 子按钮，自身也算
+    -- 受保护框（改它的几何等于挪安全子按钮），SetSize 直接被拒（实机曾刷出 6 条 ADDON_ACTION_BLOCKED）。
+    -- 主题事件在战斗里照常派发（区域切换 / MonetColor 回调 / 手动 /mui），所以这里必须排队到脱战。
     if Restricted() then
         if type(ns.AfterCombat) == "function" then
             ns:AfterCombat("bossframes-restyle", function()
@@ -380,13 +357,10 @@ local function TeardownBoss()
     end
 end
 
--- ============================================================================
--- 压制暴雪首领框
--- ============================================================================
+-- ================================ 压制暴雪首领框 ================================
 
--- 压制账本必须留住每个实际静音过的节点：子框可能被暴雪换父/池化，只在根框上
--- 做一次 Unmute 会漏掉已经离开根树的子件。原文的 UnregisterAllEvents 无法枚举还原，
--- 因此这里从源头取消卸事件，改为 Widget:Mute 的可逆 alpha/鼠标静音。
+-- 压制账本必须留住每个实际静音过的节点：子框可能被换父/池化，只在根框做一次 Unmute 会漏掉已离开
+-- 根树的子件；故不用 UnregisterAllEvents（无法枚举还原），改为 Widget:Mute 的可逆 alpha/鼠标静音。
 local suppressedBlizzard = {}
 local suppressedByFrame = {}
 local MUTE_OPTS = { depth = 0 }
@@ -449,9 +423,8 @@ local function SuppressBlizzardBoss()
         return
     end
 
-    -- **受限窗口里一次都不做**：`BossTargetFrameContainer` / `BossNTargetFrame` 都是
-    -- `protected=true`（实机探针 2026-11-01），受限期对受保护框的 SetAlpha /
-    -- EnableMouse 会被拒。压制必须在受限之外做扎实，受限中补不了。
+    -- **受限窗口里一次都不做**：BossTargetFrameContainer / BossNTargetFrame 都是 protected=true，
+    -- 受限期对受保护框的 SetAlpha / EnableMouse 会被拒；压制必须在受限之外做扎实，受限中补不了。
     if Restricted() then return end
 
     local f = _G.BossTargetFrameContainer
@@ -462,12 +435,8 @@ local function SuppressBlizzardBoss()
     end
 end
 
---- 补压 ticker（2 秒，只在脱战跑）。
----
---- 为什么需要它：以前压制只在 Initialize / PLAYER_ENTERING_WORLD / 换区域各做一次。
---- 实机 2026-11-01（副本内）：`BossTargetFrameContainer` 的 alpha 是 **1.00** —— 压制从没生效过。
---- 原因有两层：①进副本那一刻 `Apply()` 在战斗里被推迟（战斗里做不了）；②暴雪的首领框是懒创建
---- 且会自己重设 alpha，只在登录做一次会漏掉后建的框。脱战每 2 秒补一次，两种都能兜住。
+--- 补压 ticker（2 秒，只在脱战跑）。暴雪首领框是懒创建且会自己重设 alpha，而进副本那一刻 Apply
+--- 还在战斗里被推迟 —— 只在登录/换区域压一次会漏（实机曾见容器 alpha 仍是 1.00）。脱战每 2 秒兜住两者。
 local suppressTicker
 
 local function StartSuppressTicker()
@@ -484,9 +453,7 @@ end
 StopSuppressTicker = function()
     if suppressTicker then ns.Scheduler:Unregister(suppressTicker); suppressTicker = nil end
 end
--- ============================================================================
--- 模块接口
--- ============================================================================
+-- ================================ 模块接口 ================================
 
 local function DesiredState()
     if type(ns.IsModuleEnabled) == "function"
