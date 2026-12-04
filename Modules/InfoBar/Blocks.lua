@@ -274,11 +274,16 @@ local function CurrencyTooltip()
 end
 
 -- 玩家在角色面板里改「背包显示」没有对应的 WoW 事件（暴雪只发 EventRegistry 回调，
--- 不挂它的钩子：AGENTS 污染模型）。2 秒慢刷一次就够 —— 全是轻量 C_* 读取，
+-- 不挂它的钩子：AGENTS 污染模型）。慢刷兜底即可 —— 全是轻量 C_* 读取，
 -- SetText / UpdateShown 都自带差异写入，值没变一拍就退回。
+-- **为什么是 5 秒不是 2 秒**（2026-12-04 账本）：每次慢刷都是一次 Available() 全量枚举
+-- （最多 400 行 × 2 pcall C_CurrencyInfo + 每行两张表），平均 1.3ms、撞上 GC 时 39.6ms；
+-- 四份账本里「信息条:秒刷」峰值 30~50ms 全是它。这个值只在玩家去角色面板改设置时变，
+-- 5 秒延迟感知不到，尖峰频率降 60%。
+local CURRENCY_SLOW_REFRESH = 5
 local function CurrencyOnUpdate(block, elapsed)
     block.tick = (block.tick or 0) + elapsed
-    if block.tick < 2 then return end
+    if block.tick < CURRENCY_SLOW_REFRESH then return end
     block.tick = 0
     M:RefreshBlock("currency")
 end
