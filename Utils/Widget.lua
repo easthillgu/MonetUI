@@ -467,8 +467,14 @@ end
 --- 语义保持：暂停旗（VisibilityOf）、键快照（Keys）、回调快照（Snapshot / pollSnap）、登记点账全不动。
 local WATCH_TICK_MS = 100
 local SHOW_PERIOD = 0.2
+--- poll 段的节拍。全仓所有 `PollWatch` 的间隔最小就是 0.2 秒（0.2 / 0.25 / 0.5 / 1 / 2，
+--- 没有比 0.2 更小的登记），而驱动是 100ms ⇒ 原来有一半的拍子必然"没有任何回调到期"，
+--- 却照样把 pollWatch 整个遍历一遍（2026-12-04 拆段实测：9.81s / 14570 次，占轮询 56%）。
+--- 改成隔拍跑：精度不变（最小间隔 0.2），遍历次数直接减半。
+local POLL_PERIOD = 0.2
 local watchId = nil
 local showDue = 0
+local pollDue = 0
 local EnsureWatchDriver   -- 前置声明：三路登记函数都在它前面定义（引用未声明的 local 会静默变全局 nil）
 
 --- 静止光标剪枝：光标没动、左键状态没变、也没有新登记时，悬停状态不可能变（悬停只看这两件事），
@@ -757,7 +763,10 @@ function EnsureWatchDriver()
             showDue = now + SHOW_PERIOD
             showStep(now)
         end
-        pollStep(now)
+        if now >= pollDue then
+            pollDue = now + POLL_PERIOD
+            pollStep(now)
+        end
     end, "控件:轮询")
 end
 
