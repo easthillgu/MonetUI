@@ -545,6 +545,15 @@ function ns:DB()
     return _G.MonetUIDB
 end
 
+--- 读一个模块设置：玩家存档值优先，取不到回落到 Core 的 DEFAULTS。
+--- `scope` 是 DEFAULTS 下的键（infobar / nameplates / bags …）；有额外迁移规则的模块自己包一层。
+function ns:Setting(scope, key)
+    local db = self:DB()[scope]
+    local value = type(db) == "table" and db[key] or nil
+    if value ~= nil then return value end
+    return (DEFAULTS[scope] or {})[key]
+end
+
 --- Walk a dotted path through the global table ("WorldMapFrame.BorderFrame") and return the object, or nil.
 -- 每一段都用 pcall 取：中间节点既可能是表也可能是**帧对象（本客户端的框体是带元表的用户数据）**，
 -- 对它们取字段要靠 __index；碰上字符串 / 数字 / nil 会抛，吞掉当成"这条路径到不了"。

@@ -107,17 +107,9 @@ local function FormatSecretNumber(fs, fmt, value)
     return pcall(fs.SetFormattedText, fs, fmt, value)
 end
 
-local function DB()
-    local db = ns:DB()
-    if type(db.nameplates) ~= "table" then db.nameplates = {} end
-    return db.nameplates
-end
-
 --- One setting: what the player saved, else what shipped in Core's DEFAULTS.
 local function Setting(key)
-    local stored = DB()[key]
-    if stored ~= nil then return stored end
-    return (ns.DEFAULTS.nameplates or {})[key]
+    return ns:Setting("nameplates", key)
 end
 
 M.Setting = Setting

@@ -102,19 +102,13 @@ local IC = {
 local Q_POOR = 0
 
 local function Setting(key)
-    local stored = (ns:DB().bags or {})[key]
-    if stored ~= nil then
-        -- 迁移：anchor 的默认值我们控制，玩家不需要手工调 anchor.x/y（那是布局内部量）。
-        -- 所以只要 anchor 存在，**无条件覆盖成最新默认值**。这是第三次迭代了，
-        -- 每次改默认值都要写一次迁移逻辑太蠢——直接统一。
-        -- （玩家显式拖过的窗口 WindowPosition 不受影响，RestoreDragged 单独路径。）
-        if key == "anchor" then
-            return { frame = "MonetUIQuestTracker", side = "right",
-                     x = -18, y = -28 }
-        end
-        return stored
+    -- 迁移：anchor 的默认值我们控制，玩家不需要手工调 anchor.x/y（那是布局内部量）。
+    -- 只要 anchor 存在，**无条件覆盖成最新默认值**（玩家显式拖过的窗口 WindowPosition 不受影响）。
+    if key == "anchor" and (ns:DB().bags or {}).anchor ~= nil then
+        return { frame = "MonetUIQuestTracker", side = "right",
+                 x = -18, y = -28 }
     end
-    return (ns.DEFAULTS.bags or {})[key]
+    return ns:Setting("bags", key)
 end
 
 -- ============================================================================

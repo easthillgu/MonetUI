@@ -55,9 +55,7 @@ function M:Settings()
 end
 
 local function Setting(key)
-    local value = M:Settings()[key]
-    if value == nil then value = ns.DEFAULTS.infobar[key] end
-    return value
+    return ns:Setting("infobar", key)
 end
 
 --- 公开的取值入口：装饰件（Modules/InfoBar/XP.lua）要用同一套默认值回退。
