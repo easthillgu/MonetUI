@@ -122,8 +122,8 @@ end
 -- 暴雪经验条 / 状态追踪条：alpha 0 接管，关模块时还原
 -- ============================================================================
 --
--- 零售 12.x 把经验条挪到了屏幕最下方的"状态追踪条"（MainStatusTrackingBarContainer，
--- 里面还有那行"经验值: x/y"）。我们的经验线就是进度本身，所以原来那条要收起来。
+-- 客户端把经验条挪到屏幕最下方的状态追踪条（MainStatusTrackingBarContainer，含"经验值: x/y"）；
+-- 我们的经验线就是进度本身，所以原条要收起来。
 --
 -- **只能 alpha 0 + 关鼠标，不能 Hide**（AGENTS「收暴雪的 HUD 帧」）：暴雪会自己把它 Show 回来，
 -- Hide 与它的 Show 互相顶 —— 屏幕上就是"一闪一闪、时而可见"。alpha 0 的框客户端仍算
@@ -133,10 +133,9 @@ local BLIZZARD_XP = {
     "MainStatusTrackingBarContainer", "PlayerXPBar", "ExperienceBar", "MainStatusBar",
 }
 
---- 把 alpha 0 按回去。暴雪自己的刷新（换区域、编辑模式、状态条重建）会把 alpha 写回 1，
---- 而 ShowWatch 只在"隐藏→显示"沿触发 —— **alpha 被改回 1 时它一直是显示着的，沿不触发**，
---- 于是经验条就露出来了（2026-10-30 实机）。改成 1 秒一次的低频重压：
---- 检查的是全局名而不是缓存的对象，暴雪换过新对象也能跟上；模块关掉时不再跑。
+--- 暴雪刷新（换区域 / 编辑模式 / 状态条重建）会把 alpha 写回 1，而 ShowWatch 只在"隐藏→显示"
+--- 沿触发 —— alpha 被改回 1 时它一直是显示着的，沿不触发，于是经验条露出来。
+--- 改成 1 秒一次的低频重压：检查全局名而不是缓存对象，暴雪换新对象也能跟上；模块关掉不跑。
 local function ReinforceBlizzardXP()
     if not M.active then return end
     for _, name in ipairs(BLIZZARD_XP) do
@@ -593,10 +592,9 @@ local function Build(parentBar)
     fill:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
 
     marker = root:CreateTexture(nil, "OVERLAY")
-    -- 三角是贴图（tools/svg/monet_spark_down.svg → Assets/Textures）：**底边就是尖端那一行**。
-    -- 尖端顶的是经验条的**上沿**（`Px(LINE)`，那条 1px 衬线的顶边），不是压在线上 ——
-    -- 三角整个骑在线上面，线的颜色（进度色 / 声望色）一点不被盖住。
-    -- 以前用字体里的 ▼，位置随字体行高漂，和施法条那颗火花是同一个毛病。
+    -- 三角是贴图（tools/svg/monet_spark_down.svg → Assets/Textures）：底边就是尖端那一行，
+    -- 尖端顶经验条上沿（Px(LINE)），整个骑在线上，线的颜色（进度色 / 声望色）一点不被盖住。
+    -- 不用字体 ▼：位置随字体行高漂，和施法条那颗火花是同一个毛病。
     marker:SetTexture(Media:Texture("monet_spark_down"))
     marker:SetSize(MarkerSize(), MarkerHeight())
     marker:SetPoint("BOTTOM", root, "BOTTOMLEFT", 0, Px(LINE))

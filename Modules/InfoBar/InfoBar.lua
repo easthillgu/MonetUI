@@ -12,9 +12,9 @@ local Scheduler = ns.Scheduler
 local Secrets  = ns.Secrets
 local infobarSubId = nil
 
---- 慢刷块（货币 2s / 系统 1s）**不再各自挂逐帧 OnUpdate**，由一条 1 秒订阅统一驱动：
---- 旧写法两块常驻 `SetScript("OnUpdate")`，条隐藏 / 模块关闭 / 宠物对战时也每秒空转 120 次。
---- 现在订阅只在"条显示 且 至少一块慢刷块可见"时存在（CraftBuddy InfoBar 的同一条口径）。
+--- 慢刷块（货币 2s / 系统 1s）不各自挂逐帧 OnUpdate，由一条 1 秒订阅统一驱动：
+--- 旧写法两块常驻 OnUpdate，条隐藏 / 模块关闭 / 宠物对战时也每秒空转 120 次。
+--- 订阅只在"条显示 且 至少一块慢刷块可见"时存在。
 local tickJob = nil
 local ticking = {}
 
@@ -44,8 +44,8 @@ local pulsePhase = 0
 local hoverDepth = 0
 local hiddenForPetBattle = false
 -- 战斗状态不在这里维护：统一用 `ns:InCombat()`（Core 用 PLAYER_REGEN_* 事件维护）。
--- 本客户端在事件派发当拍 InCombatLockdown() 还是旧值（2026-10-27 实机：disabled 里读到 false），
--- 直接读它会让战斗脉冲一次都不亮 —— 这就是"闪烁效果看不到"的真正原因（不是被遮挡）。
+-- 本客户端在事件派发当拍 InCombatLockdown() 还是旧值（disabled 里读到 false），
+-- 直接读它会让战斗脉冲一次都不亮 —— 这才是"闪烁效果看不到"的真正原因（不是被遮挡）。
 
 function M:Settings()
     local db = ns:DB()
@@ -73,13 +73,9 @@ function M:BlockEnabled(key)
     return value and true or false
 end
 
---- 闪烁专用覆盖层：bar 的子框，帧级压在 XP 进度线（bar 的另一个子框，画在底边）与其它子框之上。
--- 为什么不能只靠 SetBackdropBorderColor：
---   * 底边 2px 边框被 XP 线（子框，永远画在父框贴图之上）盖掉一半；
---   * 顶边正好贴在屏幕最上沿，只有 1px 露在可见区；
---   * 左右两条又细又贴屏幕边缘。
--- 结果就是"战斗脉冲实际看不见"（玩家 2026-10-27 报"看不见，是不是被遮盖了"）。
--- 覆盖层只画 4 条 2px 边、只负责闪烁这一件事，脉冲一停就整层隐藏。
+--- 闪烁专用覆盖层：bar 的子框，帧级压在 XP 进度线（画在底边）与其它子框之上。
+--- 只靠 SetBackdropBorderColor 不行：底边 2px 被 XP 线盖掉一半、顶边贴屏幕最上沿只剩 1px、
+--- 左右又细又贴屏边 ⇒ 战斗脉冲实际看不见。覆盖层只画 4 条 2px 边，脉冲一停就整层隐藏。
 local function EnsurePulseOverlay()
     if pulseFrame or not bar then return pulseFrame end
     pulseFrame = CreateFrame("Frame", nil, bar)
@@ -263,14 +259,11 @@ end
 --- `ToggleTalentFrame` / `ToggleFriends` / `ToggleQuestLog`），栈会一路跑到
 --- `TextStatusBar.lua:110` 的机密值比较并按 MonetUI 的名义记账。别再把它当"备用开关"加回来。
 ---
---- 11-07 更新：**格子现在可点**（`Blocks.lua` 的 `BlockClick`，动作单源在 `MicroMenu.lua` 的 `M.actions`）：
---- 要开暴雪面板的格子走**代点坞**这条两击路线（`MicroMenuSecure:OpenTarget`：贴着被点那格、
---- 只留对应一行），好友格是**作者批准的例外**直调 `_G.ToggleFriendsFrame()`（实测证据见
---- `MicroMenu.lua` 的 `OpenFriends` 头注）；任务 / 专精两格已按作者指示删除。
---- **耐久格 11-10 起只读**（不注册 onClick），提示内容见 `Blocks.lua` 的 `DurabilityTooltip` —— 映射表见 `Blocks.lua` 头部。
---- 信息栏本身**永远不能挂安全模板** —— 它是"内容驱动排版"的框，安全模板一进家族就全族被拒
---- （§8.37 实测、§8.64 判定；上面 `BuildBlockFrame` 那段注释里两条失败写法仍是活教训）。
---- 即将来的人：这条边界**不会**因为找到新写法而改变，别再试第三种。
+--- 格子可点（`Blocks.lua` 的 `BlockClick`，动作单源在 `MicroMenu.lua` 的 `M.actions`）：
+--- 要开暴雪面板的格子走代点坞（`MicroMenuSecure:OpenTarget`）；好友格是作者批准例外
+--- 直调 `_G.ToggleFriendsFrame()`；耐久格只读。
+--- 信息栏本身**永远不能挂安全模板** —— 内容驱动排版，安全模板一进家族就全族被拒
+--- （实测；上面 `BuildBlockFrame` 那段注释里的失败写法仍是活教训）。这条边界不会变，别再试第三种。
 
 --- Fit a block to its text; an empty block is hidden instead of left as a hollow gap, so a missing API costs one number, not a stripe of the bar.
 function M:SetText(block, text)
@@ -295,9 +288,8 @@ function M:SetText(block, text)
         -- 只作用于注册时显式声明 trackSample 的块（纯文字块保持原样）。
         if block.trackWidth then width = math.max(width, block.trackWidth) end
         local frameWidth = math.max(width, MIN_WIDTH) + PADDING
-        -- 差宽写入：帧宽没变就**连 SetWidth 带 Relayout 一起跳过**。
-        -- 系统块（帧率每秒都在变）自从有了 trackSample，帧宽恒等于样本宽 ——
-        -- 旧写法每秒仍做一次 SetWidth + 逐格 ClearAllPoints/SetPoint，纯属白排。
+        -- 差宽写入：帧宽没变就连 SetWidth 带 Relayout 一起跳过（系统块有了 trackSample 后帧宽恒定，
+        -- 旧写法每秒仍白做一次 SetWidth + 逐格 ClearAllPoints/SetPoint）。
         if frameWidth ~= block.frameWidth then
             block.frameWidth = frameWidth
             block.frame:SetWidth(frameWidth)
@@ -475,31 +467,19 @@ function M:RemoveDecorations()
     end
 end
 
---- **这一格永远不做"点开暴雪面板"（11-06 判定，别再回来试）**。两条试过都以拦截收尾（判据见下面两段），
---- 而第三条路（#43 的代点载体）也在今天被判定**与本框的机制互斥**，原因是一个数字就能看懂的事实：
---- 本模块是**内容驱动排版** —— `SetBlockText`（本文件 267-278 行）在每次值变化时都要
---- `GetStringWidth` → `block.frame:SetWidth(...)` → `Relayout()`（逐格 `ClearAllPoints/SetPoint`），
---- 而金钱 / 公会 / 威胁这些值**战斗中也在变** ⇒ 排版不能停。
---- §8.37 的雷正是：安全模板控件一旦与格子或 `bar` 建立锚定关系，整族被标成受保护，
---- 之后这些高频写入**全部被拒**（实测每 10 秒上百条 `ADDON_ACTION_BLOCKED`）。
---- ⇒ 判据（已写进 AGENTS）：**内容驱动排版的框，永远不能碰安全模板**；
----   要"点一格开面板"只能把信息栏改成固定宽度网格（损失"读数字"的性格，已否决）。
---- **入口不缺**：右键小地图的微型菜单（`MicroMenuSecure.lua`，#43 已转正）一行就开对应面板。
+--- **这一格永远不做"点开暴雪面板"（别再回来试）**。三条路都以拦截收尾：
+--- 本模块是**内容驱动排版** —— SetBlockText 每次值变化都要 GetStringWidth → SetWidth → Relayout
+--- （逐格 ClearAllPoints/SetPoint），而金钱 / 公会 / 威胁这些值战斗中也在变 ⇒ 排版不能停。
+--- 安全模板控件一旦与格子或 `bar` 锚定，整族被标成受保护，这些高频写入全部被拒
+--- （实测每 10 秒上百条 ADDON_ACTION_BLOCKED）。判据：**内容驱动排版的框永远不能碰安全模板**。
+--- **入口不缺**：右键小地图的微型菜单（`MicroMenuSecure.lua`）一行就开对应面板。
 ---
---- ⚠ 11-05 开服实机判例（日志 id 1441 有完整栈）：以前这里是 `M:OpenPanel("ToggleCharacter", …)`，
---- 也就是**在我们的 Lua 里调用暴雪的 FrameXML 全局**。栈一路走到
---- `CharacterFrame.lua:729 → TextStatusBar.lua:110` 的机密值比较，整段以 MonetUI 的名义执行，
---- 玩家点一下金钱数字就吃一条红 —— 和微菜单那条 P0 同型（AGENTS「绝不直调暴雪 Lua 全局」）。
---- `OpenPanel` 整个函数已删除，别再把它当"备用开关"加回来。
----
---- **也不要在这里放 `SecureActionButtonTemplate`**（两个版本都试过，都是我的错）：
----   ① 格子本体做成安全框 → `Relayout` 每拍的 `ClearAllPoints/SetPoint` 变成对安全框做受保护写入，
----      harness 当场 66 条红（`InfoBar.lua:287 ← 判据 文档 fl.pm（ScriptRegionResizing）`）；
----   ② 改成"格子上盖一层安全接住器、`SetAllPoints(frame)` 一次" → 1.60 实机（11-05）
----      **`MonetUIInfoBar:IsProtected()` 变成 true**：锚定家族把格子和整条信息栏一起标成受保护，
----      于是 `SetPoint/ClearAllPoints/SetWidth/SetShown` 全部被拒，实测每 10 秒上百条
----      `ADDON_ACTION_BLOCKED MonetUI Button:…`，而且 `当前受限：无 · InCombatLockdown=false`
----      照样拒（taint.log 对 ADDON_ACTION_BLOCKED 零记录，只能按"无名 Button + 这一组写入"归因）。
+--- ⚠ 实机判例：以前这里是 `M:OpenPanel("ToggleCharacter", …)` —— 在我们的 Lua 里调用暴雪
+--- FrameXML 全局，栈走到 CharacterFrame.lua:729 → TextStatusBar.lua:110 的机密值比较，
+--- 整段以 MonetUI 名义执行，玩家点一下金钱数字就吃一条红。`OpenPanel` 已删除，别再当备用开关。
+--- 也不要在格子上放 SecureActionButtonTemplate：格子本体做成安全框、或盖一层安全接住器
+--- SetAllPoints 一次，都会让 `MonetUIInfoBar:IsProtected()` 变 true，SetPoint/SetWidth/SetShown
+--- 全部被拒（实测每 10 秒上百条，且 InCombatLockdown=false 照样拒）。
 local function BuildBlockFrame(block)
     if block.frame or not bar then return end
 
@@ -601,10 +581,8 @@ local function CreateBar()
     -- 2 physical px: the info bar belongs to the panel tier of the border split (unit frames, auras
     -- and action buttons take 1px; the info bar, minimap and quest tracker take 2px).
     Widget:Theme(bar, { thickness = 2, bgAlpha = 0.25 })
-    -- 条体是**整屏宽**的，但它自己不吃鼠标：以前 `EnableMouse(true)` 让这条 14px 高的横带
-    -- 把整片屏幕的边缘都挡掉（悬停淡出靠它，代价是这一带点不到世界/别的插件）。
-    -- 现在只有**格子**（每个块自建 Button、自己 EnableMouse）收鼠标，空格子区照旧透传；
-    -- 悬停淡出也由格子的 OnEnter/OnLeave 驱动（hoverDepth 计数，见 OnEnter/OnLeave）。
+    -- 条体是整屏宽，但不自己吃鼠标（EnableMouse(true) 会把屏幕边缘整带挡掉）；
+    -- 只有格子（每个块自建 Button）收鼠标，悬停淡出由格子的 OnEnter/OnLeave 驱动。
     bar:EnableMouse(false)
     bar:SetScript("OnEnter", function() OnEnter() end)
     bar:SetScript("OnLeave", function() OnLeave() end)
@@ -662,15 +640,11 @@ function M:RefreshBlock(key)
 end
 
 --- 事件路径统一去抖：同一个块在窗口里来几发事件，只刷一次。
---- 为什么要这一层：高频块的 update 是**整批重算**，不是"改一个数"——
---- 货币块每次要重枚举最多 400 行 C_CurrencyInfo（每行两次 pcall + 两张表），
---- 耐久块每次要扫 5 个背包 ~110 个槽位；而 CURRENCY_DISPLAY_UPDATE /
---- CHAT_MSG_CURRENCY / UPDATE_INVENTORY_DURABILITY 在拾取、制造、战斗掉耐久时
---- 都是成串来的（一秒几发到十几发）。以前每发都直连 UpdateBlock，等于同一秒把
---- 同样的整批重算做十几遍。
---- 每块可自带 `eventDelay`（秒）；不给就是 0 = 下一帧合并（等价于帧级去重，
---- ActionBars 的 ScheduleSlotFlush / Bags 的 EnsureCoalesce 同一条口径）。
---- 直接调 M:RefreshBlock 的路径（onUpdate 慢刷、勾选面板、命令）不受影响，仍然即时。
+--- 高频块的 update 是整批重算：货币块重枚举最多 400 行 C_CurrencyInfo（每行两次 pcall + 两张表），
+--- 耐久块扫 5 个背包 ~110 槽；而 CURRENCY_DISPLAY_UPDATE / CHAT_MSG_CURRENCY /
+--- UPDATE_INVENTORY_DURABILITY 在拾取、制造、掉耐久时成串来（一秒几发到十几发）。
+--- 每块可自带 `eventDelay`（秒）；不给就是 0 = 下一帧合并。
+--- 直接调 M:RefreshBlock 的路径（慢刷、勾选面板、命令）不受影响，仍然即时。
 local blockPending = {}
 
 local function ScheduleBlockUpdate(block)

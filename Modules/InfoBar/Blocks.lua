@@ -1,6 +1,6 @@
 -- Modules/InfoBar/Blocks.lua
 -- The six data blocks the strip can carry (money, durability, currency, system, friends, stats).
--- The quest and spec blocks were removed on 2026-11-07 by the author's instruction; `CurrentSpecIndex` stays because the stats category still reads it.
+-- 任务 / 专精块已移除（作者指示）；`CurrentSpecIndex` 保留：属性分类仍读它。
 -- Every value is read defensively: secret numbers go through Utils/Secrets.lua first, and a missing or unfit call simply leaves its block empty. Money formatting and the durability probe are ours, not copied from any reference addon.
 
 local ADDON_NAME, ns = ...
@@ -28,7 +28,7 @@ end
 ---     只刷新数据），所以这格走**作者批准的例外**直调暴雪 Lua 全局 —— 实测证据与撤回办法
 ---     见 `MicroMenu.lua` 的 `OpenFriends` 头注（taintLog=2 下 open+close 零新增）。
 ---   任务 / 专精两格已删除（11-07 作者指示），对应动作 `questlog` / `talent` 一并撤掉。
---- 走坞的那几格"永远不能挂安全模板"（信息栏是内容驱动排版的框，AGENTS 硬判据 / HANDOFF §8.64）：
+--- 走坞的那几格"永远不能挂安全模板"（信息栏是内容驱动排版的框，AGENTS 硬判据）：
 --- 坞不在信息栏的锚定家族里 ⇒ 这条路不会把信息栏标成受保护；菜单锚点上/下半屏分开
 --- （`MicroMenuSecure.AnchorAt`），不会被顶出屏幕。
 --- 提示行用的文案（动作名 → 一句话）。信息栏的提示层读 `block.onClick.hint`，
@@ -206,14 +206,12 @@ M:RegisterBlock({
     eventDelay = 0.25,
     update   = DurabilityUpdate,
     tooltip  = DurabilityTooltip,
-    -- 11-10 作者指示：只读格，取消点击（不注册 onClick、不弹角色小菜单）。
+    -- 只读格：不注册 onClick、不弹角色小菜单。
 })
 
--- 货币块的取值全在 Currency.lua（角色面板「货币」子标签那张表 + 自定义 ID 清单）。
--- 旧实现只读 isShowInBackpack、条上硬编码最多 2 项，玩家没法自己挑要看哪些代币；
--- 现在三种来源共用一次 Snapshot()：条身读前 N 项，提示框读全量，右键弹勾选面板。
--- §8.82：Snapshot 首位是金币基线；信息栏另有独立「金钱」块，条身不重复显示它，
--- 玩家把金钱块关掉后这里自动补上。没有其它货币时该格照旧隐藏（SetText ""）。
+-- 货币块的取值全在 Currency.lua（角色面板「货币」子标签 + 自定义 ID 清单）。三种来源共用
+-- 一次 Snapshot()：条身读前 N 项，提示框读全量，右键弹勾选面板。
+-- Snapshot 首位是金币基线；信息栏另有独立「金钱」块，条身不重复显示它，金钱块关掉后自动补上。
 local function CurrencyUpdate(block)
     local currency = M.Currency
     if not currency then M:SetText(block, "") return end
@@ -255,7 +253,7 @@ local function CurrencyTooltip()
             pcall(tip.AddLine, tip, string.format("……另有 %d 项", #entries - shown), 0.8, 0.8, 0.8)
         end
     end
-    -- §8.82「其它的做提示可以自己添加」：把没监控的货币连同 ID 列出来，
+    -- 把没监控的货币连同 ID 列出来，
     -- 玩家不用先去猜 ID，右键勾选或用 add 命令都行。all 模式本来就全显示，不列。
     if mode ~= "all" then
         local suggestions = currency:Suggestions(5)
@@ -402,12 +400,9 @@ local function SystemOnUpdate(block, elapsed)
     if block.tick < 1 then return end
     block.tick = 0
 
-    -- 内存每 60 秒算一次（原为 5 秒 → 15 秒 → 60 秒）。2026-11-07 两轮实测：
-    -- `UpdateAddOnMemoryUsage()` 让引擎重算**全部**插件，单次 24.5ms（Lua 内存 274MB）
-    -- 到 32.7ms（316MB）—— 成本随插件内存总量涨，降频治不了单次尖峰，只能降低频率。
-    -- 60 秒一次 ⇒ 摊薄 0.55ms/s，一分钟掉一帧，肉眼无感；内存本来也不是突变量。
-    -- 真要更省：把下面 MemoryUsage 里的 UpdateAddOnMemoryUsage 去掉改读引擎缓存，
-    -- 但缓存什么时候被刷新不由我们决定（数值可能长期不动），所以先按 60 秒来。
+    -- 内存每 60 秒算一次（5 → 15 → 60）：`UpdateAddOnMemoryUsage()` 让引擎重算全部插件，
+    -- 单次 24.5–32.7ms 且随插件内存总量涨 —— 降频治不了尖峰，只能降频率。
+    -- 60 秒一次摊薄 0.55ms/s，一分钟掉一帧，肉眼无感；内存本来也不是突变量。
     block.memoryTick = (block.memoryTick or 59) + 1
     if block.memoryTick >= 60 then
         block.memoryTick = 0
@@ -459,12 +454,10 @@ local function CurrentSpecIndex()
     return index
 end
 
---- 好友计数：**以战网好友为准**（2026-11-26 实测定案）。
---- 玩家报"一直 0/0"后逐层探过：`C_FriendList.GetNumFriends` / `GetNumOnlineFriends` 是函数、社交系统
---- `C_SocialUI.IsSystemEnabled()=true`、`IsLegacyFriendSystemEnabled()=false`，但哪怕把社交窗打开两秒
---- 再读仍是 `0 0`、`GetFriendInfoByIndex(1)=nil` —— 这套 API 在本服拿不到名册。
---- 真数据在战网那套：`BNGetNumFriends()` 实测 `33 8`（返回顺序 **总数, 在线**，与 `C_FriendList` 那一对相反），
---- 同机 `Postal/Modules/BlackBook.lua` 也是这么读的。所以主源用战网，`C_FriendList` 只当战网不可用时的兜底。
+--- 好友计数：**以战网好友为准**。`C_FriendList` 的 GetNumFriends/GetNumOnlineFriends 在本服
+--- 拿不到名册（社交窗开两秒仍是 0 0、GetFriendInfoByIndex(1)=nil）；`BNGetNumFriends()`
+--- 实测可用，返回顺序 **总数, 在线**（与 C_FriendList 相反），同机 Postal/BlackBook 也这么读。
+--- 主源用战网，`C_FriendList` 只当战网不可用时的兜底。
 local function BNetCounts()
     local fn = _G.BNGetNumFriends
     if type(fn) ~= "function" then return nil end
@@ -495,8 +488,7 @@ end
 local function FriendsUpdate(block)
     local counts = BNetCounts() or LocalFriendCounts()
     if not counts then M:SetText(block, "") return end
-    -- 两个都是 0 就整块留空：既可能是真的没好友，也可能是名册没到，同一串 `0 / 0` 分不出来，
-    -- 宁可不显，也不拿 0 冒充（2026-11-26 玩家报障后的口径）。
+    -- 两个都是 0 就整块留空：真没好友与名册没到都长这样，宁可不显，也不拿 0 冒充。
     if counts.total <= 0 and counts.online <= 0 then M:SetText(block, "") return end
     M:SetText(block, string.format("%d / %d", counts.online, counts.total))
 end
@@ -534,12 +526,10 @@ M:RegisterBlock({
 })
 
 -- =========================================================================
--- 公会（Guild）—— 2026-11-26 新增（`/mui compat legacy` 实测 `GetGuildInfo` /
--- `GetNumGuildMembers` / `GetGuildRosterInfo` 在本客户端都还活着，才敢开这一格）。
--- -------------------------------------------------------------------------
--- 口径：只显示"在线 / 总数"两个数（公会名太长，塞进 14px 的条体只会挤掉别人），
--- 名字与军衔放悬停提示；点击走 `friends` 动作 = 直开社交窗（公会页签就在里面）。
--- 名册**没请求过就是 0**：登录时补一次 `GuildRoster()`（一局一次，有公会才发），
+-- 公会：`GetGuildInfo` / `GetNumGuildMembers` / `GetGuildRosterInfo` 在本客户端都还活着。
+-- 只显示"在线 / 总数"（公会名太长，14px 条体塞不下），名字与军衔放悬停提示；
+-- 点击走 `friends` 动作 = 直开社交窗（公会页签在里面）。
+-- 名册**没请求过就是 0**：登录时补一次 GuildRoster()（一局一次，有公会才发），
 -- 之后只靠 GUILD_ROSTER_UPDATE / PLAYER_GUILD_UPDATE 刷新，不轮询。
 local guildRosterAsked = false
 
@@ -653,15 +643,11 @@ M:RegisterBlock({
 -- 属性来源与 StatsPro_Forever 一致（本客户端所有 Unit*/Get* 都带
 -- SecretWhenUnitStatsRestricted 标记，脱战能读、战斗/副本可能变 nil）。
 
--- 坦克 / 法系 / 物理 三档的判定 —— **不写职业表**（2026-11-03 修）。
+-- 坦克 / 法系 / 物理三档的判定 —— **不写职业表**。
 --
--- 这里原本是一张按 classID **数字**排的 SPEC_CATEGORY，而那套编号是照"1.60 只有九职业"
--- 的**猜测**排的。12.1.5 实机一测就翻车（历史证据，cd1f6d7 正文；classID 跨客户端不共享，1.60 上盗贼归类待复验）：`UnitClass("player")` 返回 `潜行者 / ROGUE / classID=4`，
--- 盗贼是 **4** 不是 3 —— 于是盗贼查到了**德鲁伊**那一行（spec 2 = "tank"），
--- 狂徒贼被显示成坦克。职业 ID 在不同客户端里本来就不是同一套编号，写死必然踩雷；
--- 专精顺序同样是客户端说了算（德鲁伊在零售有 4 个专精，老表只有 3 格）。
---
--- 改成读客户端自己的事实，一张表都不需要：
+-- 按 classID 数字排的 SPEC_CATEGORY 是照"1.60 只有九职业"的猜测排的；跨客户端 classID
+-- 不共享（1.60 上 `UnitClass` 给 ROGUE = 4，写死会查到德鲁伊那行，狂徒贼显示成坦克），
+-- 专精顺序也由客户端说了算。改成读客户端自己的事实，一张表都不需要：
 --   1. `GetSpecializationInfo(GetSpecialization())` 第 5 个返回值 `role`
 --      = "TANK" / "HEALER" / "DAMAGER" —— 客户端最清楚这个专精是干什么的；
 --   2. 非坦克按**主属性**分法系 / 物理：智力最高 = 法系（治疗也归这里，智力 + 法强，
@@ -819,7 +805,7 @@ local function ComputeCategory()
     return intel and "caster" or "physical"
 end
 
--- 分类**只算两次**：角色进入世界时一次、点开面板时再算一次（2026-11-03 玩家定的时机）。
+-- 分类**只算两次**：角色进入世界时一次、点开面板时再算一次。
 -- 别每 2 秒重算 —— 受限状态下 role / 属性都是机密值，重算只会把已经对的结果改错。
 local cachedCategory
 
@@ -931,9 +917,8 @@ local function BuildStatsPanel()
     title:SetText("属性")
     statsPanelTitle = title
 
-    -- 关闭：尺寸 / 行为来自 UIPanelCloseButton，✕ 材质由 `Widget:CloseButton` 统一换上
-    -- （monet_close_{normal,hover,push} + 边框色染色）—— 别再在调用点补 `Skin:CloseButton`，
-    -- 那正是以前漏掉一处、面板上留了暴雪红圆钮的原因。OnClick 覆盖成"只收我们的面板"。
+    -- 关闭按钮走 `Widget:CloseButton`（✕ 材质与边框色统一），别再在调用点补 Skin:CloseButton
+    -- （漏一处就会留暴雪红圆钮）。OnClick 覆盖成"只收我们的面板"。
     local close = Widget:CloseButton(frame, 20)
     close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 3, 3)
     close:SetScript("OnClick", HideStatsPanel)

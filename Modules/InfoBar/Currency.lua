@@ -14,9 +14,8 @@
 -- `GetCurrencyInfo(id)` 是自定义档的兜底：货币页那张表在折叠分类 / LoD 未加载时会缺项，
 -- 直接按 ID 问客户端就不会让已配置的监控项凭空消失。
 --
--- 2026-11-10 作者口径（§8.82）：**默认只追踪金币，其它货币做提示让玩家自己添加**。
--- 金币不是货币页里的 currencyID，用伪 ID 0 作为「基线条目」由 Snapshot() 首位插入，
--- 三种模式都带它；其余货币不再自动补（旧 EnsureCustom 会顺手带入有余额项，已去掉）。
+-- 默认只追踪金币，其它货币做提示让玩家自己添加。金币不是 currencyID，用伪 ID 0 作基线
+-- 由 Snapshot() 首位插入，三种模式都带；其余货币不自动补。
 
 local ADDON_NAME, ns = ...
 local M = ns.InfoBar
@@ -89,9 +88,8 @@ end
 -- 免得格子在战斗里忽明忽暗；只在内存里，不落盘。
 local valueCache = {}
 
--- 金币基线（§8.82）：`GetMoney()` 返回铜数，不是货币页里的 currencyID，
--- 所以给它一个不与任何真实 ID 冲突的伪 ID 0，并且不进 Available()/选择面板。
--- 渲染方统一读 entry.display（已经格式化成 g/s/c），不走 FormatQuantity 的万/亿缩写。
+-- 金币基线：`GetMoney()` 返回铜数，不是 currencyID，用伪 ID 0（不与真实 ID 冲突），
+-- 不进 Available()/选择面板。渲染方统一读 entry.display，不走 FormatQuantity 的万/亿缩写。
 local GOLD_ID = 0
 -- 金币不在货币页里，没有 iconFileID：用暴雪自带的金币图标（INV_Misc_Coin_01）。
 -- 图标 ID 收在数据层，背包标题行等渲染方一律走 C:IconOf()，别各写一份硬编码。
@@ -183,9 +181,8 @@ function C:Available(extraIDs)
             for i = 1, size do
                 local okInfo, info = pcall(api.GetCurrencyListInfo, i)
                 if okInfo and type(info) == "table" then
-                    -- 机密布尔一律按"不是表头"处理：机密期把整张表当表头会让格子直接空白
-                    -- （旧实现就是这个默认值）。真正的过滤靠 currencyID —— 分类表头
-                    -- 没有 currencyID，EntryFromInfo 会把它们自然丢掉。
+                    -- 机密布尔一律按"不是表头"处理：当表头会让格子直接空白。
+                    -- 真正的过滤靠 currencyID —— 分类表头没有 currencyID，会被自然丢掉。
                     if not Secrets.Bool(info.isHeader, false) then
                         local entry = EntryFromInfo(info, nil)
                         if entry and not byID[entry.id] then
@@ -265,8 +262,8 @@ function C:Snapshot()
     local ids, mode = EffectiveIDs(list, backpackIDs)
     local entries, missing = {}, 0
 
-    -- §8.82：金币是唯一默认追踪项，永远排第一；不受 ShowZero / mode 影响。
-    -- 其它货币一条都不自动加，玩家自己勾（提示见 CurrencyTooltip / 选择面板 hint）。
+    -- 金币是唯一默认追踪项，永远排第一；不受 ShowZero / mode 影响。
+    -- 其它货币不自动加，玩家自己勾（提示见 CurrencyTooltip / 选择面板 hint）。
     local gold = self:GoldEntry()
     if gold then entries[#entries + 1] = gold end
 
@@ -312,7 +309,7 @@ function C:FormatQuantity(value)
     return tostring(n)
 end
 
---- 图标模式的短数量（§8.84）：名称交给 tooltip，标题行只留「图标 + 数字」。
+--- 图标模式的短数量：名称交给 tooltip，标题行只留「图标 + 数字」。
 --- 金币的 display 是 `35g 59s 51c`，比任何货币名都长；这里按最高非零单位缩成
 --- 一段（`35g` / `59s` / `51c`），完整值在 tooltip 里给，不丢信息。
 function C:ShortQuantity(entry)
@@ -355,9 +352,8 @@ local function Changed()
 end
 
 --- 从别的档切到自定义时，只把"当前正在显示的那些货币"变成初始清单。
---- §8.82 作者口径：其它货币**不自动补**。旧实现会顺手把货币页里所有有余额的项
---- （荣誉点数、商人青睐…）塞进清单，等于替玩家做了选择，与「默认只追踪金币、
---- 其它做提示自己添加」冲突。金币是 Snapshot 的基线、不是 currencyID，绝不进 watch。
+--- 其它货币**不自动补**：旧实现会把货币页里所有有余额的项塞进清单，等于替玩家做选择。
+--- 金币是 Snapshot 的基线、不是 currencyID，绝不进 watch。
 function C:EnsureCustom()
     if self:Mode() == "custom" then return end
     local backpackIDs = (self:Mode() == "backpack") and self:BackpackIDs() or nil
