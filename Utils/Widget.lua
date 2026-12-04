@@ -309,13 +309,21 @@ function Widget:FrameOwner(frame, deep)
 
     -- ① 具名框：全局槽指回自己 ⇒ 谁登记了这个名字，就是谁造的。
     local okName, name = pcall(frame.GetName, frame)
-    if okName and type(name) == "string" and name ~= "" and not Secrets.IsSecret(name)
-        and rawget(_G, name) == frame then
-        local secure = SecureVar(name)
-        if secure ~= nil then
-            local owner = secure and "blizzard" or "addon"
-            frameOwner[frame] = owner
-            return owner
+    if okName and type(name) == "string" and name ~= "" and not Secrets.IsSecret(name) then
+        -- **先按名字认自己的脸**（我们的框统一叫 MonetUI*）：再去读 `issecurevariable` 就会读到
+        -- 我们自己写脏的全局槽，客户端会往 taint.log 记一条（2026-12-04 实测 `MonetUILfgGlyph`，
+        -- 1210 字节，来源正是下面那次 SecureVar）。这不是本轮 HookScript 引起的，但既然看见了就顺手清掉。
+        if name:sub(1, 7) == "MonetUI" then
+            frameOwner[frame] = "ours"
+            return "ours"
+        end
+        if rawget(_G, name) == frame then
+            local secure = SecureVar(name)
+            if secure ~= nil then
+                local owner = secure and "blizzard" or "addon"
+                frameOwner[frame] = owner
+                return owner
+            end
         end
     end
 
