@@ -1028,19 +1028,10 @@ function B:ScanMinimapButtons()
         end
     end
     -- 第一趟：小地图那棵子树（LibDBIcon 的按钮通常直接挂 Minimap）。
-    local function walk(frame, depth)
-        if not frame or depth > 4 then return end
-        local okC, children = ns.Widget:ChildrenOf(frame)
-        if not okC or type(children) ~= "table" then return end
-        for _, child in ipairs(children) do
-            consider(child)
-            walk(child, depth + 1)
-        end
-    end
     for _, root in ipairs({ _G.Minimap, _G.MinimapCluster, _G.MinimapBackdrop }) do
         if root then
             consider(root)
-            walk(root, 1)
+            ns.Widget:WalkChildren(root, 4, consider)
         end
     end
     -- 第二趟：全界面扫（有些插件把按钮挂在 UIParent 或自己的容器上，只靠锚点指向小地图）。

@@ -719,52 +719,32 @@ local LooksLikeItemButton = function(button) return Skin:LooksLikeItemButton(but
 --- Restyle every direct child Button of a frame, skipping item buttons.
 function M:SkinButtonsIn(frame, opts, depth)
     if not frame or type(frame.GetChildren) ~= "function" then return end
-    -- GetChildren 本身也可能撞 forbidden object（IconWidgetsIn 同款判例），裹住。
-    local okKids, children = ns.Widget:ChildrenOf(frame)
-    if not okKids or type(children) ~= "table" then return end
-    -- `depth` 只给"列表行藏在 ScrollBox 好几层下面"的窗口用（11-05 实测：社交窗的行是
-    -- `Button:匿名 <- Frame <- Frame <- Frame <- SocialUIFrame`，四深，直接子件档永远扫不到）。
+    -- `depth` 只给"列表行藏在 ScrollBox 好几层下面"的窗口用（社交窗的行是四深，直接子件档永远扫不到）。
     -- 默认仍然 1 层：递归深度是轮询成本的主要来源，不给所有窗口默认打开。
     local maxDepth = tonumber(depth) or 1
-    local function walk(node, d)
-        local kids
-        if node == frame then
-            kids = children
+    ns.Widget:WalkChildren(frame, maxDepth, function(child)
+        -- 受保护窗口的子控件在零售服上是 forbidden object：连 GetObjectType 都可能抛，整段走 pcall。
+        local okKind, kind = pcall(child.GetObjectType, child)
+        if not okKind then return end
+        -- 类型判断走 IsObjectType：`EventButton` 的 GetObjectType 回的是最派生名，精确比较会整批漏掉。
+        local isButton = false
+        if child.IsObjectType then
+            local okB, v = pcall(child.IsObjectType, child, "Button")
+            isButton = (okB and v) or false
         else
-            local ok, c = ns.Widget:ChildrenOf(node)
-            kids = ok and c or nil
+            isButton = (kind == "Button")
         end
-        if type(kids) ~= "table" then return end
-        for i = 1, #kids do
-            local child = kids[i]
-            -- 受保护窗口的子控件在零售服上是 forbidden object：连 GetObjectType 都可能抛
-            -- "Attempt to access forbidden object from code tainted by an AddOn"，所以整段都走 pcall。
-            local okKind, kind = pcall(child.GetObjectType, child)
-            if okKind then
-                -- 类型判断走 IsObjectType：`EventButton` 的 GetObjectType 回的是最派生名，
-                -- 精确比较会整批漏掉（#44/#45 同一族，别再留第三处）。
-                local isButton = false
-                if child.IsObjectType then
-                    local okB, v = pcall(child.IsObjectType, child, "Button")
-                    isButton = (okB and v) or false
-                else
-                    isButton = (kind == "Button")
-                end
-                if kind == "RadioButton" then
-                    pcall(Skin.RadioButton, Skin, child, opts)
-                elseif kind == "CheckButton" then
-                    pcall(Skin.CheckButton, Skin, child, opts)
-                elseif isButton then
-                    local okItem, isItem = pcall(LooksLikeItemButton, child)
-                    if not okItem or not isItem then
-                        pcall(Skin.Button, Skin, child, opts)
-                    end
-                end
-                if d < maxDepth then walk(child, d + 1) end
+        if kind == "RadioButton" then
+            pcall(Skin.RadioButton, Skin, child, opts)
+        elseif kind == "CheckButton" then
+            pcall(Skin.CheckButton, Skin, child, opts)
+        elseif isButton then
+            local okItem, isItem = pcall(LooksLikeItemButton, child)
+            if not okItem or not isItem then
+                pcall(Skin.Button, Skin, child, opts)
             end
         end
-    end
-    walk(frame, 1)
+    end)
 end
 
 --- Flatten + square-crop every item-icon button in a frame's subtree.  This is Dress's

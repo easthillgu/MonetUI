@@ -172,6 +172,27 @@ function Widget:RegionsOf(frame)
     return true, regions
 end
 
+--- 深度受限地遍历子框：对每个子框调用 `fn(child, depth)`，返回访问过的帧数（root 本身不算）。
+--- 某个分支取不到子件（forbidden / 没有 GetChildren）就停在那条分支，不抛。
+--- 需要同时看 region / 可见性 / carry 的遍历（Skin:WalkFrames、Forever）各有语义，别硬套这一层。
+function Widget:WalkChildren(root, maxDepth, fn)
+    if not root or type(maxDepth) ~= "number" or type(fn) ~= "function" then return 0 end
+    local visited = 0
+    local function walk(node, depth)
+        if depth > maxDepth then return end
+        local ok, kids = self:ChildrenOf(node)
+        if not ok or type(kids) ~= "table" then return end
+        for i = 1, #kids do
+            local child = kids[i]
+            visited = visited + 1
+            fn(child, depth)
+            walk(child, depth + 1)
+        end
+    end
+    walk(root, 1)
+    return visited
+end
+
 --- "谁把这个框交给了我们轮询"：只能在**登记那一刻**记下来（驱动每拍都是同一个 OnUpdate，栈里没线索；框一旦 forbidden
 --- 连名字都读不出）。登记时取**调用点那一行**（多行栈会被加载输出顶出聊天框），真出事时跟告警一起报。
 local frameOrigins = setmetatable({}, { __mode = "k" })
