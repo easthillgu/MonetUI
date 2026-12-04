@@ -547,9 +547,18 @@ end
 
 --- 读一个模块设置：玩家存档值优先，取不到回落到 Core 的 DEFAULTS。
 --- `scope` 是 DEFAULTS 下的键（infobar / nameplates / bags …）；有额外迁移规则的模块自己包一层。
+--- 存档表一旦存在就缓存引用（设置面板改的是同一张表）；表还没建时每次重查，不缓存 nil。
+local settingTables = {}
 function ns:Setting(scope, key)
-    local db = self:DB()[scope]
-    local value = type(db) == "table" and db[key] or nil
+    local stored = settingTables[scope]
+    if stored == nil then
+        stored = self:DB()[scope]
+        if type(stored) ~= "table" then
+            return (DEFAULTS[scope] or {})[key]
+        end
+        settingTables[scope] = stored
+    end
+    local value = stored[key]
     if value ~= nil then return value end
     return (DEFAULTS[scope] or {})[key]
 end
@@ -1284,6 +1293,7 @@ RegisterCommand({ "reset" }, "  |cffffd100/mui reset|r      恢复默认设置�
     for key in pairs(db) do db[key] = nil end
     MergeDefaults(db, DEFAULTS)
     db.schema = SCHEMA
+    settingTables = {}   -- 重置换掉了各 scope 的表，缓存引用作废
     ns:Print("设置已重置为默认值，执行 /reload 后生效。")
 end)
 
