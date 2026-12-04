@@ -2504,3 +2504,14 @@ end
 EventBus:Register("MONETUI_THEME_CHANGED", function()
     Widget:RefreshThemes()
 end)
+
+--- 事件通道挂载率（诊断用，`/mui perf` 打一行）：poll 里的框有多少真挂上了 OnShow/OnHide。
+--- 挂不上就退回 2 秒 TTL，等于这一刀白做 —— 必须有数字能看。
+function Widget:HookStats()
+    local total, hooked = 0, 0
+    for f in pairs(pollWatch) do
+        total = total + 1
+        if visHooked[f] then hooked = hooked + 1 end
+    end
+    return total, hooked
+end

@@ -300,6 +300,13 @@ function DevTools:Perf(arg)
     end
     ns:Print(("Lua 内存 %.0f KB · 轮询暂停中 %s"):format(
         (okKb and type(kb) == "number") and kb or -1, tostring(stalled)))
+    if Widget and type(Widget.HookStats) == "function" then
+        local okH, total, hooked = pcall(Widget.HookStats, Widget)
+        if okH then
+            ns:Print(("显隐事件通道：poll 框 %s 个，挂上 OnShow/OnHide %s 个"):format(
+                tostring(total), tostring(hooked)))
+        end
+    end
     for i = 1, math.min(#rows, PRINT_CAP) do
         local row = rows[i]
         -- 峰值用六位：单次调用常在几十微秒级，三位小数会全打成 0.000s（11-05 实测），"找最贵的一路"要看它。
