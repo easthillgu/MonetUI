@@ -50,6 +50,14 @@ local function EnsureFrame()
     return frame
 end
 
+--- 派发一个回调：dev 版逐回调 pcall + 首次失败提示；发布版直接调用。
+--- 高频事件（UNIT_AURA / UNIT_POWER_UPDATE）上每回调一次 pcall 是恒定开销，发布版没有诊断需求。
+local function Invoke(cb, event, ...)
+    if not ns.dev then return cb(event, ...) end
+    local ok, err = pcall(cb, event, ...)
+    if not ok then Report(event, err) end
+end
+
 local function RemoveFromList(list, value)
     for i = #list, 1, -1 do
         if list[i] == value then
@@ -210,16 +218,14 @@ function EventBus:Dispatch(event, ...)
             for i = 1, n do
                 local cb = dispatchScratch[i]
                 dispatchScratch[i] = nil
-                local ok, err = pcall(cb, event, ...)
-                if not ok then Report(event, err) end
+                Invoke(cb, event, ...)
             end
             dispatchDepth = dispatchDepth - 1
         else
             local snapshot = {}
             for i = 1, #list do snapshot[i] = list[i] end
             for i = 1, #snapshot do
-                local ok, err = pcall(snapshot[i], event, ...)
-                if not ok then Report(event, err) end
+                Invoke(snapshot[i], event, ...)
             end
         end
     end
@@ -235,8 +241,7 @@ function EventBus:Dispatch(event, ...)
                 local entry = dispatchScratch[i]
                 dispatchScratch[i] = nil
                 if entry.unit == unit then
-                    local ok, err = pcall(entry.cb, event, ...)
-                    if not ok then Report(event, err) end
+                    Invoke(entry.cb, event, ...)
                 end
             end
             dispatchDepth = dispatchDepth - 1
@@ -246,8 +251,7 @@ function EventBus:Dispatch(event, ...)
             for i = 1, #snapshot do
                 local entry = snapshot[i]
                 if entry.unit == unit then
-                    local ok, err = pcall(entry.cb, event, ...)
-                    if not ok then Report(event, err) end
+                    Invoke(entry.cb, event, ...)
                 end
             end
         end
