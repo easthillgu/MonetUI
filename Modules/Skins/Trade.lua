@@ -9,9 +9,7 @@ local Skin   = ns.Skin
 local Widget = ns.Widget
 local Color  = ns.Color
 
--- 交易窗口 plus the two money frames that pop up beside it: both are separate frames that stay on screen
--- while the trade is open. 12.1.5 实机真名：判定 / 取消是 `TradeFrameTradeButton` / `TradeFrameCancelButton`
--- —— `AcceptTradeButton` / `CancelTradeButton` / `AcceptAllTradesButton` 在本客户端一个都不存在。
+-- 交易窗实名：TradeFrameTradeButton / TradeFrameCancelButton；Accept*/CancelTradeButton 不存在。
 local TRADE_BUTTONS = { "TradeFrameTradeButton", "TradeFrameCancelButton" }
 
 -- 金额输入：接受方那个叫 `TradeRecipientMoneyFrame`（不是 `...InputMoneyFrame`）；Okay / Cancel 那组
@@ -105,10 +103,6 @@ end
 --   `MerchantRepairItemButton`（修单件）/ `MerchantRepairAllButton`（修全部）/
 --   `MerchantGuildBankRepairButton`（公会银行修理，随商人类型隐藏）/ `MerchantSellAllJunkButton`（卖灰货）
 --   + 翻页 `MerchantPrevPageButton` / `MerchantNextPageButton`（只有超过 12 件才显示）。
--- ⚠ 订正我自己的一个流程漏洞：上一批我把 `MerchantRepairButton` / `MerchantSellButton` /
---   `MerchantBuyBackButton` 判成"实名不存在"就**摘掉了事**，没有去扫真名 —— 而作者换了个带修理的商人后
---   现场确认：那三个字符串确实不存在，但修理/卖出按钮**是存在的，只是叫别的名字**。
---   ⇒ 规矩：**"某名字不存在"只有配上"真名是什么"才算结论**，否则就是把覆盖删掉了还自称有依据。
 local MERCHANT_BUTTONS = {
     "MerchantNextPageButton", "MerchantPrevPageButton",
     "MerchantRepairItemButton", "MerchantRepairAllButton",
@@ -119,10 +113,7 @@ local MERCHANT_BUTTONS = {
 --- **必须是模块级函数**：`M:HookShow` 按引用去重，在 Apply 里现造闭包会每开一次窗多挂一条。
 --- 也要挂在 Show 上：这些格子是首次显示才创建的（11-05 实测登录 Apply 时它们还不存在）。
 --- 不开 `withInfo`：商人格不是装备格，等级数字会挤进 37px 的格子。
---- 工具钮图标的裁切档（11-05 作者选 A）：`SpellIcon-256x256-*` 把锤子和它的深色圆角底板画在同一张图里，
---- 外圈还有留白 ⇒ 在 36px 的格子里显得比商品格（37px + 裁 8%）小一号。
---- 裁掉外圈 8% 后图标填满格子、视觉重量与格子一致。**残留**：底板颜色是图的一部分，切不掉
---- （要连底板一起换掉得自绘模具，那是 #43 之后的材质工作）。
+-- 工具钮图标自带深色圆角底板：裁掉外圈 8% 让图标填满格子；底板色无法单独换。
 local TOOL_ICON_CROP = 0.08
 
 --- 暴雪会在开窗/换商人时重设贴图 ⇒ 裁切必须每次开窗重做一次，不能只裁一遍（肖像那条同一纪律）。
@@ -138,11 +129,7 @@ local function CropToolIcon(btn)
     end
 end
 
--- ---- 空槽处理（玩家报"商人只卖两样，屏幕上摆着十二个空方框"这类质量问题的正解）----
--- 判据用**格子自己的图标**，不猜 `GetMerchantItemInfo` 的分页语义：
---   商人翻页时 `GetMerchantItemInfo(i)` 的 i 是"本页第几格"还是"全量第几件"两边客户端不一样，
---   按它裁剪会整页错位；而引擎给空槽就是 `icon:SetTexture(nil)`，这是**框体自己的事实**。
--- 读不出（图标还没落地 / forbidden）时返回 nil ⇒ 保持现状，宁可多画一格，绝不误删有货的格。
+-- 空槽判据用格子自己的图标（SetTexture(nil)）；不猜 GetMerchantItemInfo 的分页语义。
 local merchantSlots = {}    -- [i] = 商品格按钮（表尾那段 DressMerchantSlots 收进来的）
 local merchantTileBg = {}   -- [i] = 我们给 MerchantItem<i> 铺的底衬（Skin:Panel 的返回背板）
 local merchantRoot          -- MerchantFrame：LoD 登录那拍可能还是 nil，靠 MERCHANT_SHOW/每次 Apply 补上
@@ -208,13 +195,7 @@ local function DressMerchantSlots()
             merchantSlots[i] = slot
         end
     end
-    -- **三颗工具钮也要有同一套格子边框（11-05 作者实测："三颗工具钮小一些，边框是暴雪材质"）**：
-    -- 量出来暴雪的按钮框我们确实压掉了（`r1 BACKGROUND 64x64 a=0.00 我们压过`），
-    -- 但 `SpellIcon-256x256-Repair/SellJunk` 这张图标**自带一块深色圆角底板**（`r2 BORDER 36x36 a=1.00`），
-    -- 而我们的 `controlBg` 是 `SetAllPoints` 画在**同一尺寸的内侧** ⇒ 被图标美术整个盖住，
-    -- 看到的"边框"其实是暴雪美术，且比格子小一号显得缩进去。
-    -- ⇒ 复用商品格那条路：给它们套**外扩 1px 的边框**（画在图标之外，盖不住），
-    --   与 37×37 的格子读起来同一权重；不改按钮尺寸（动暴雪控件的 Size 会牵动它自己的行布局）。
+    -- 三颗工具钮仍要边框：暴雪图标自带底板会盖住内侧 controlBg ⇒ 边框画在图标之外，不改按钮尺寸。
     for _, name in ipairs({ "MerchantRepairItemButton", "MerchantRepairAllButton",
                             "MerchantSellAllJunkButton", "MerchantGuildBankRepairButton" }) do
         local tool = Skin:Need(name)
@@ -253,10 +234,7 @@ local function SkinMerchant()
         inset = true,
         panel = { bgAlpha = 0.96 },
         buttons = MERCHANT_BUTTONS,
-        -- 底板边框提到显眼档（11-05 作者："维修那三个按钮没有我们的方框边框吧?"）：
-        -- 实测底板是有的（36x36、两点锚定、边框色 α0.80），但 1px + `edge` 档的半透明边框
-        -- 在 36px 的小控件上读不出来 ⇒ 换成 `bright` 档 + α1（`opts.control` 必须在**第一次**
-        -- ControlBg 时给：底板有缓存，第二次传参不会重做，这是 Skin:ControlBg 的既有行为）。
+        -- 工具钮底板边框走 bright/α1：controlBg 缓存只在首次创建吃参数。
         control = { thickness = 1, bgAlpha = 0.9, borderAlpha = 1, borderKey = "bright" },
         deep = true,
         -- 11-05 实机（商人窗开着扫）：`rtportrait1 ×1` 还在"看得见"里 ⇒ 这扇窗的肖像没点名。
@@ -303,14 +281,7 @@ local function SkinMerchant()
     -- 这里的子件是物品按钮，Strip 下去会把物品图标一起压掉（AGENTS「必需件先注册、装饰件各自 pcall」）。
     -- 它的 Strip + 底衬现在和 12 格商品一起走 `DressMerchantTiles()`（见下），这里不再重复一遍。
 
-    -- **格子边框 + 回购格小图（11-05 作者报"回购物品的按钮比修理/全修/出售大"）**：
-    -- 量出来不是尺寸问题（回购格 37×37、三颗按钮 36×36，`GetEffectiveScale` 都是 0.6400
-    -- ⇒ 屏幕 23.7 vs 23.0 px，差 3%）。真因是**格子没有参照边界**：我们的边框没套上，
-    -- 而暴雪的槽框又被剥成 α0 ⇒ 铺满整格的物品图标读起来就比"带内边距的符号图形"大一号。
-    -- 抽成 `DressMerchantSlots()` 是因为商人格**首次显示才创建**（11-05 实测：登录 Apply 时
-    -- `Skin:Need("MerchantItem1ItemButton")` 拿不到 ⇒ 循环空跑，既不报错也没边框），
-    -- 所以除了 Apply 这一次，还要挂 `M:HookShow(MerchantFrame)` 在每次开窗时补。
-    -- 顺序要紧：先有底衬（DressMerchantTiles）再同步空槽显隐（DressMerchantSlots 里的 Sync）。
+    -- 回购格边框走 MERCHANT_SHOW + HookShow：格子首次显示才建，Apply 拿不到。
     merchantRoot = root or merchantRoot
     DressMerchantTiles()
     DressMerchantSlots()
@@ -437,26 +408,7 @@ local function DressProfessionsWells()
     end)
 end
 
---- 配方行的**选中态**（11-14 作者口径四轮："行条都混成一片了" → "看不出选中行"
---- → "把选中行改成斜纹" → "样子不对"）。
----
---- **暴雪的机制**（自己的 XML：`Blizzard_ProfessionsRecipeList.xml`）：
----   <Texture parentKey="SelectedOverlay"  atlas="Professions_Recipe_Active" hidden="true">
----   <Texture parentKey="HighlightOverlay" atlas="Professions_Recipe_Hover"   alpha="0.5">
---- ⇒ **选中开关是「显示/隐藏」**（`SelectedOverlay` 默认藏起来，选中才 Show），
----   **不是 alpha**。前几轮按 alpha 玩必然全错：
----   · 褪掉它 ⇒ 选中信号没了（"看不出选中行"）；
----   · 换成实心盒子 ⇒ `SwapArt` 把 alpha 复位到 1，13 行全点亮（"行条都混成一片了"）；
----   · 按 alpha 给它染色 ⇒ 本客户端 `SetVertexColor(r,g,b,a)` 与 `GetAlpha()` **共享同一份存储**
----     （AGENTS 记过），一染色就把暴雪的 alpha 覆盖掉（"样子不对"）。
---- ⇒ 正确做法：认 `SelectedOverlay` **字段**（parentKey，不是按图集猜），
----   换我们的**斜纹**材质（`monet_stripe_weave`，45°、带半像素过渡），
----   **不碰它的 alpha、也不碰它的显示/隐藏** —— 暴雪说"这行被选中"时它自己 Show。
----   平铺口径与 `Widget:BarWeave` 一致（`REPEAT` + 按 `Media:Mult()` 算重复数 ⇒ 45° 不歪）。
----   画在 `BACKGROUND/-6`（文字之下）；顶点色**只给 r/g/b**（带 a 会覆盖 alpha）。
----
---- 行底的 `HighlightOverlay`（每行常亮、α0.5）不是选中信号 ⇒ 交给 `FADE_PROF_ATLAS` 褪掉，
---- 行就平了（坐在我们的深色底板上），只有选中的那一行带斜纹。
+-- 配方行选中态认 SelectedOverlay 字段（显示/隐藏开关，不是 alpha）；HighlightOverlay 常亮不是选中信号。换图保留 alpha。
 local PROF_WEAVE_SIZE = 64      -- 与 Widget.lua 的 WEAVE_SIZE 同值（贴图 64×64）
 local function DressRecipeRows()
     local f = Skin:Need("ProfessionsFrame")
@@ -513,15 +465,7 @@ local function StyleProfessionsArt()
 end
 
 local function SkinProfessions()
-    -- **11-05 实机（专业窗开过）**：`TradeSkillFrame` 与三个页签名（`ProfessionsFrameTab1/2`、
-    -- `TradeSkillFrameTab1`）都没有实名 —— 1.60 的页签是 `ProfessionsFrame` 内 `TabSystemTemplate`
-    -- 的运行期子件 ⇒ 只点窗口本体，页签与内容靠 `deep` 扫。
-    -- 11-05 作者要"把专业美化做掉"，layers 实测还剩 242 件看得见美术：肖像没藏 +
-    -- 侧页签 `common-sidetab` / 配方行 `common-button-list` / `professions_recipe_hover` 都挂在
-    -- 嵌套子帧上（默认 deep 只扫直接子件够不到）。补 portrait，并把行扫描深度开到 4
-    -- （和社交窗同一手法：那些是按钮，够到了就走我们的按钮档）。
-    -- 11-05 作者实测"背板尺寸不到边"（A 方案）：去掉 `inset` —— 专业窗自带复杂多面板布局，
-    -- 我们再叠一层内缩凹槽反而和它打架、把"不到边"放大。只留 frame 背板铺满 + deep + portrait。
+    -- 专业窗页签是运行期子件，只点窗口本体；deep 深度 4 接住行。去掉 inset 避免与暴雪多面板打架。
     M:Dress("ProfessionsFrame", {
         window = true,
         panel = { bgAlpha = 0.96 },
@@ -558,10 +502,7 @@ M:Panel("mail", { label = "邮箱", group = "交易", apply = SkinMail,
 M:Panel("merchant", { label = "商贩", group = "交易", apply = SkinMerchant,
     frames = { "MerchantFrame", MERCHANT_BUTTONS, "MerchantBuyBackItem" } })
 
--- **格子边框必须走事件，不能只靠 Apply / HookShow**（11-05 两次实测）：
--- 商人 UI 是 LoD —— 登录 Apply 时 `MerchantFrame` 还不存在，所以 `root` 是 nil，
--- `M:HookShow(nil, …)` 静默什么也不做，格子边框一直没加上（开窗后量：子件仍是 1、那个是暴雪槽框）。
--- `MERCHANT_SHOW` 派发时窗口已经建好，格子也在里面 ⇒ 在这里补一次，`M:OnEvent` 自带 pcall 与开关判断。
+-- 格子边框走 MERCHANT_SHOW：LoD 登录 Apply 时 MerchantFrame 还不存在。
 M:OnEvent("MERCHANT_SHOW", DressMerchantSlots)
 -- 翻页 / 买卖之后槽位内容变了，底衬与品质边框跟着重新判一次（MERCHANT_UPDATE 见 docs/api/EVENTS.md）
 M:OnEvent("MERCHANT_UPDATE", SyncMerchantSlots)

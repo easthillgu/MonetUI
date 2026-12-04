@@ -1,6 +1,5 @@
 -- Modules/Skins/Social.lua
--- 好友 / 查询、社区、公会与日历。列表行不动，只涂窗口、页签、关闭钮与主滚动条。
--- 所有美化都走 M:Dress：名字先过 Skin:Need 记账（`/mui skins diagnose` 报缺失），顺序"剥原美术 → 挂底衬 → 窗口件 → 深扫"。
+-- 好友 / 查询、社区、公会与日历。所有美化走 M:Dress（Need 记账 + 剥美术 → 底衬 → 窗口件 → 深扫）。
 
 local ADDON_NAME, ns = ...
 
@@ -692,12 +691,7 @@ local CHAT_EXTRA_WINDOWS = { "ChannelFrame", "ChatConfigFrame" }
 --- `GetAuraDataByIndex(): Auras cannot be accessed when secret while tainted by 'MonetUI'`。位置交给暴雪/玩家。
 --- 外观美化（Strip + Panel + 滚动条 + 按钮 + 输入框）保留；需要贴底请在编辑模式里拖（暴雪自己的安全路径）。
 
--- === CHAT BAND §8.89 BEGIN ===
---- 方案 C：输入框嵌在「框体内顶部」。实机 cf `B32 H256 T288`（lvl5）、eb `T389 B357`（lvl1）、Tab/GDM lvl2/lvl1 ⇒ 直接挪进
---- cf 矩形会被消息文字盖住（lvl1 < lvl5）⇒ 改法：cf 高度减 32、skinBg 上沿上扩 32、eb 底边贴 cf 顶（落在 T256..T288 空带）；
---- 同时把页签容器 `GeneralDockManager` 抬回 CHAT_INPUT_BAND（否则它跟着掉进输入带、被 eb 吃掉点击）。
---- **改尺寸安全、改位置污染**：对 ChatFrame1 调 SetHeight 不扩散污染（taint.log 空），而 SetPoint / SetClampRectInsets
---- 会把帧标脏 ⇒ 只改**高度**，位置和宽度完全交给暴雪/玩家。
+-- 聊天带：只改 ChatFrame1 高度，位置/宽度交给暴雪；页签容器抬回原位。
 local CHAT_INPUT_BAND = 32        -- 必须等于 EditBox 模板的 `<Size y="32"/>`
 --- 页签**挪到聊天框底边外侧**：输入框已还给客户端（锚回 `ChatFrame1` 顶边），页签若同区必被输入框压住 ⇒ 钉到背板底边、常显。
 local CHAT_TAB_AT_BOTTOM = true   -- 页签落位：true = 框底外侧（常显）；false = 旧的输入带内（悬停淡入）
@@ -814,10 +808,7 @@ function ChatBand:PinEditBox(name)
     return not already
 end
 
---- 输入框与页签同区的层级切换：聚焦时暴雪把 EditBox 显示出来，与页签同区、原始 level 等于 GDM 会被压住 ⇒ 把 eb 与
---- 它的 controlBg 一起抬到 GDM 之上，失焦原样放回；原始 level 记在旁表，反复聚焦不会越抬越高。**订正**：
---- 「页签（GDM+1）压得住输入框」是错的 —— 那 +1 是 GDM **子树内部**层级；裁决时 GDM 子树整体拿 GDM 的 level（L1）
---- 与直接挂 UIParent 的输入框（L1）比 → **平局**，按建框先后（晚建赢）。故三态：聚焦 GDM+BOOST / 常显 GDM−1 / 隐藏还原。
+-- 命中裁决按建框先后（晚建赢）：聚焦抬 eb 到 GDM 之上，常显降到 GDM−1，隐藏还原。
 function ChatBand:SyncInputLayer(name, shownOverride)
     local eb = Skin:Need(name .. "EditBox")
     if not eb or type(eb.SetFrameLevel) ~= "function" then return end
@@ -1520,8 +1511,7 @@ local function SkinChat()
     MatchChatHeight()
 
     M:Dress(CHAT_BUTTONS, { as = "button" })
-    -- 页签走 Skin:Tab：选中态由现成的 0.5 秒轮询跟随（不 hook `PanelTemplates_*`，全局函数钩会把整条编辑模式链带脏）；
-    -- `fullAlpha` 抬平暴雪的整框鬼影；整体显隐由 GDM 的 alpha 管（见 ChatBand）；背板显式与聊天框同档。
+    -- 页签走 Skin:Tab；fullAlpha 抬平鬼影，显隐由 GDM alpha 管。
     M:Dress(CHAT_TABS, { as = "tab", control = {
         fullAlpha = true, bgAlpha = CHAT_PLATE_ALPHA, borderAlpha = CHAT_EDGE_ALPHA } })
     -- 输入框背板由这里传同一档（dresser 支持 control），不再用 `Skin:EditBox` 里写死的 0.9。

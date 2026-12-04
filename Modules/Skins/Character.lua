@@ -35,10 +35,7 @@ local SUB_PANEL = { panel = { bgAlpha = 0.96 }, deep = true }
 -- 是 nil，写成 `M:` 会抛错让 `SkinCharacter` 整条中断。肖像压方形已上收到窗口档（M:SkinWindow →
 -- Skin:SquarePortrait），这里不再自己找 CharacterFramePortrait。
 
--- **角色窗剥背景（11-05 作者指定）**：1.60 的 `CharacterFrame` 自身 `GetRegions()` = 0，装饰全挂在子帧上，
--- 实机还剩 17 类大贴图、其中 51 张 noAtlas（`GetTexture()` 是数字 fileID 的老式底板）。
--- `Fade` 的"隐藏一次"标记会被暴雪换页抬回的 alpha 挡住 ⇒ 走每趟都写的 `FadeAtlasBackdrop(..., 0)`
--- （`0` 在 Lua 是真值，走 SetAlpha 不走 Fade）。
+-- 1.60 角色窗 GetRegions()=0，装饰在子帧：走每趟都写的 FadeAtlasBackdrop(..., 0)。
 local FADE_CHARACTER_ATLAS = {
     "ui%-character%-info",          -- UI-Character-Info-* 全族：General-BG / Stat-BG / ScrollLine×7 / StatTab×4
     "common%-sidetab$", "common%-sidetab%-hover", "common%-sidetab%-mask",
@@ -77,9 +74,7 @@ local CHARACTER_MODE_TABS = {
     "CharacterFrameModeTab4", "CharacterFrameModeTab5", "CharacterFrameModeTab6",
 }
 
--- 纸娃娃顶部暴雪横带 `tex:374155`（398×36，ARTWORK 层）：`FadePlainBackdrops` 只收 BACKGROUND/BORDER，
--- 收不到它 ⇒ 按 fileID + 尺寸单独认，每趟写 α0（实测暴雪会抬回 1.00）。`CurrencyTransferLog` 的
--- 374155 是 331×347 大图且在 TokenFrame 下，不会被误压。
+-- 纸娃娃顶部 tex:374155（ARTWORK）单独点名压 α0；FadePlainBackdrops 只收 BACKGROUND/BORDER。
 local function PressCharacterTitleBand(host, d)
     if not host or d > 3 then return end
     local okR, regs = pcall(function() return { host:GetRegions() } end)
