@@ -20,13 +20,9 @@ local EventBus = ns.EventBus
 local Secrets  = ns.Secrets
 local Skin     = ns.Skin
 
---- 战斗中为真。**不要只用 InCombatLockdown**：登录 / 重载正好落在战斗里时，它有一小段时间
---- 返回 false（客户端还没把受限状态铺开），于是"模板按钮不能在战斗里出生"这条就被绕过了。
---- 实机症状（玩家 2026-10-31 报）：战斗里 /reload 之后背包窗口只有标题、没有物品图标。
---- 用 UnitAffectingCombat("player") 兜住这一段（1.60 有，返回普通 bool）。
---- 注意位置：必须写在 `local Secrets = ns.Secrets` **之后** —— 第一版放在它前面，
---- 里面的 `Secrets` 被当成全局（nil），于是每次调用都抛 "attempt to index global 'Secrets'"，
---- 物品按钮一个都建不出来（外壳 0 个、暴雪背包也停不了车）。
+--- 战斗中为真。登录 / 重载落在战斗里时 `InCombatLockdown` 会短暂返回 false，
+--- 所以用 `UnitAffectingCombat` 兜住这一段（否则战斗里 /reload 只剩标题、没有图标）。
+--- 定义位置必须在 `local Secrets = ns.Secrets` 之后，否则 Secrets 解析成全局 nil。
 local function InCombat()
     local ok, locked = pcall(InCombatLockdown)
     if ok and locked then return true end
@@ -42,20 +38,10 @@ local BAGS_CARRIED = { 0, 1, 2, 3, 4 }   -- Backpack + Bag_1..Bag_4
 local BAG_REAGENT  = 5                    -- ReagentBag (present only if crafted)
 local BANK_TABS    = { 6, 7, 8, 9, 10, 11, 12, 13, 14 }    -- CharacterBankTab_1..9
 
--- 银行**主页那 46 格**的容器索引在本客户端没核过：`Enum.BagIndex` 在这台机器上是
--- `-1 Keyring / -2 Characterbanktab / -3 Accountbanktab`（正式服的 -1 = Bank 那套写法
--- 在这里不成立），代码此前只扫 6..14，等于主页一个都没扫。
--- ⇒ 不猜：把三个候选都交给 Scan，`GetContainerNumSlots` 返 >0 的才算数（返 0 / nil /
---   机密的一律跳过，绝不会画出个假空页）。`/mui bags probe` 把每个候选的实测槽数、
---   `C_Bank` 的几项查询和 `WarbandBankFrame` 是否解析得到一次打全，上线日对着账定稿。
---
--- **2026-11-06 定性完成（1.60.1 / 70790，站银行 NPC 前开银行实测）**：
---   `-1` = **Keyring（钥匙扣）**，32 槽 / 0 件 —— **它不是银行页面，绝不能再进银行扫描**
---   （否则"银行空格"会把钥匙扣 32 格算进去：实测 55 = 钥匙扣 32 + 银行 23）。
---   `-2` / `-3` = Characterbanktab / Accountbanktab，本客户端 **0 槽**（`WarbandBankFrame` 也不存在）。
---   真正的银行存储 = `6..14` = `CharacterBankTab_1..9`，已购 1 个 ⇒ `6:48 槽 / 25 件 / 23 空`，
---   未购买的 7..14 全 0 槽 ⇒ **索引与物理格子 1:1，不存在"同一格出现在多个索引"**（那条旧担忧作废）。
-local BANK_PAGE_CANDIDATES = { -2, -3 }   -- -1 是钥匙扣，见上（保留 -2/-3 只为将来客户端有内容时自动接上）
+-- 银行容器索引实测（1.60.1）：`-1` = 钥匙扣（32 槽，**不是银行页**，扫进来会污染空格计数）；
+-- `-2` / `-3` = Character/Accountbanktab，本客户端 0 槽；真正存储 = `6..14` = CharacterBankTab_1..9，
+-- 索引与物理格子 1:1。候选交给 Scan，只有 `GetContainerNumSlots > 0` 才算数。
+local BANK_PAGE_CANDIDATES = { -2, -3 }
 
 -- 「整理」按钮（背包档「剩余空间」标题行右端）：纯图标钮 20 宽（10px 图标 + 两侧 5）、
 -- 右内边距 8、与货币文字间隔 6。
@@ -76,8 +62,7 @@ local CURRENCY_CGAP    = 8
 local CURRENCY_MAXCELL = 8
 
 -- ---- 模式（背包 / 银行）：窗口键与存档位置都带模式前缀 --------------------------
--- 以前银行是**原地替换**背包（同一批 cat.key 的窗），所以"位置不能和背包重叠"这件事
--- 在结构上做不到。`bank:` 前缀把两套窗、两份位置账、两个总控 ✕ 彻底分开。
+-- `bank:` 前缀把两套窗、两份位置账、两个总控 ✕ 彻底分开（同前缀的键不会互相覆盖）。
 local activeMode = "bags"
 
 local function WinKey(catKey)
@@ -157,56 +142,43 @@ local function IsTravelItem(it)
 end
 
 -- ============================================================================
--- 分类规则（2026-11-01 重写，判定链口径照 RealUI_Inventory）
+-- 分类规则
 -- ============================================================================
 --
--- 两个序号，**必须解耦**（RealUI `Filters.lua:95-124` 的教训）：
---   * `rank`  决定**归属**：一条物品只归 rank 最小的那条。rank 越小越优先。
---   * `order` 决定**窗口显示顺序**。以后允许玩家拖换窗口顺序时，只动 order，
---     不动 rank —— 否则"改显示顺序"会连带改分类结果。
+-- 两个序号必须解耦（RealUI `Filters.lua:95-124` 的口径）：
+--   * `rank` 决定归属，越小越优先，**与窗口顺序无关**；
+--   * `order` 只决定窗口显示顺序，玩家改顺序时不动 rank。
+-- 二者合一会让"任务用的消耗品"被 use 抢走（use 的 rank 排在 quest 前面）。
 --
--- 为什么不用"第一条命中即归属"（本文件原来的写法）：那时分类结果**依赖列表顺序**，
--- 而顺序同时在表达"哪个窗口在上"，两件事被塞进一个序号里。后果是任务用的消耗品
--- 会被 `use` 抢走（`use` 排在 `quest` 前面），装备方案里的装备也压不过 `gear`。
---
--- 判定优先级（rank 由小到大，**与窗口顺序无关**）：
---   垃圾 0 > 新物品 1 > 任务 3 > 传送 4 > 消耗品 10 > 套装 20 > 战团绑 21 >
+-- 判定优先级：垃圾 0 > 新物品 1 > 任务 3 > 传送 4 > 消耗品 10 > 套装 20 > 战团绑 21 >
 --   装备 22 > 容器 23 > 材料 30 > 收藏 40 > 心能 50 > 其他 99
---
--- 窗口显示顺序（order 由小到大 = 从上到下；2026-11-20 作者指定）：
---   新物品 / 战团绑 / 容器 / 收藏 / 心能 / **垃圾 / 材料 / 传送 / 其他 / 消耗品 / 任务 / 装备 / 剩余空间**
---   底部往上 = 剩余空间 → 装备 → 任务 → 消耗品 → 其他 → 传送 → 材料 → 垃圾；
---   前面五类作者未点名，保持原有相对次序、放在指定块上方。
---   ⚠ 玩家拖过的窗口走 RestoreDragged 单独还原，不随 order 变；要回默认顺序需清掉那些位置。
+-- 显示顺序（order 由小到大 = 从上到下）：新物品 / 战团绑 / 容器 / 收藏 / 心能 /
+--   垃圾 / 材料 / 传送 / 其他 / 消耗品 / 任务 / 装备 / 剩余空间。
+-- 玩家拖过的窗口走 RestoreDragged 单独还原，不随 order 变。
 --
 local CATEGORIES = {
     -- 灰色**且有卖价**（无卖价的灰装不混进可卖垃圾，与 RealUI:Filters.lua:251 同口径）
     { key = "junk",  label = "垃圾",   rank = 0,  order = 6,
       match = function(it) return it.quality == Q_POOR and (it.sellPrice or 0) > 0 end },
 
-    -- 新物品：C_NewItems 的标记只在背包格子上存在，不能从 itemID 推
+    -- 新物品：C_NewItems 的标记只存在于背包格子，不能从 itemID 推
     { key = "new",   label = "新物品", rank = 1,  order = 1,
       match = function(it) return it.isNew == true end },
 
-    -- 任务优先于消耗品/材料：任务要交的东西多数也是消耗品或材料（旧版的顺序把它分错了）
+    -- 任务优先于消耗品/材料：任务要交的东西多数也是消耗品或材料
     { key = "quest", label = "任务",   rank = 3,  order = 11,
       match = function(it) return it.isQuest or it.classID == IC.Questitem end },
 
-    -- 传送类：炉石 / 传送卷轴 / 传送器 / 传送披风戒指等。这类物品的 classID 五花八门
-    -- （消耗品 / 玩具 / 装备），从 classID 推不出来，只能靠白名单 + 名字模式。
+    -- 传送类 classID 五花八门（消耗品 / 玩具 / 装备），只能靠白名单 + 名字模式
     { key = "travel", label = "传送",  rank = 4,  order = 8,
       match = function(it) return IsTravelItem(it) end },
 
     { key = "use",   label = "消耗品", rank = 10, order = 10,
       match = function(it) return it.classID == IC.Consumable or it.classID == IC.ItemEnhancement end },
 
-    -- 装备方案里的装备：**这一类暂不做**。RealUI 用
-    -- `C_EquipmentSet.GetItemLocations` 拿位置后交给 `EquipmentManager_GetLocationData`
-    -- 解码成 bag/slot（`FilterData.lua:13-39`，按格子而不是按 itemID 记，同名物品放别处不算）。
-    -- 1.60 快照里**没有** `EquipmentManager_GetLocationData`（api-lookup 实测无匹配），
-    -- 解不开位置就只能按 itemID 匹配 —— 那会把背包里的同名装备误判成套装件。
-    -- 所以等有可靠解码方式再加，宁可少一个窗口。
-    -- 战团绑定（12.x 的"装备前战团绑定"）：能寄给小号、不能卖
+    -- 装备方案类暂不做：本客户端没有 `EquipmentManager_GetLocationData`，
+    -- 解不开格子位置就只能按 itemID 匹配，会把同名装备误判成套件。
+    -- 战团绑定（12.x）：能寄给小号、不能卖
     { key = "warbound", label = "战团绑", rank = 21, order = 2,
       match = function(it) return it.isWarboundUntilEquip == true end },
 
@@ -237,30 +209,20 @@ local CATEGORIES = {
 local CATEGORY_BY_KEY = {}
 for _, cat in ipairs(CATEGORIES) do CATEGORY_BY_KEY[cat.key] = cat end
 
---- 「剩余空间」：一张**伪分类**（玩家 2026-11-03 要的那一行空格子）。
---- 故意不写进 `CATEGORIES`：那张是**判定表**，`AssignCategory` 会逐条 `match`，
---- 混进去等于"所有物品都归剩余空间"（而且它没有 match 函数，pcall 直接报错吞掉）。
---- 它只借窗口机制：有 label 就有一扇窗、`order` 最大就排在最后、`LayoutWindows` 一列堆下来，
---- 不必为它另写一套建窗/排版/存档的代码。
-local FREE_CAT = { key = "free", label = "剩余空间", order = 100 }  -- 底部（order 最大）
+--- 「剩余空间」是伪分类，故意不进 `CATEGORIES`（那张是判定表，混进去所有物品都会被它吞掉）。
+--- 它只借窗口机制：有 label 就有一扇窗、order 最大排最后。
+local FREE_CAT = { key = "free", label = "剩余空间", order = 100 }
 CATEGORY_BY_KEY[FREE_CAT.key] = FREE_CAT
 
---- 显示顺序：按 `order` 排，**和分类优先级（rank）无关**。
---- 排窗口、列标题一律走这张表，不要用 `CATEGORIES` 的数组顺序 ——
---- 那张是判定表，动它的顺序等于动归属（RealUI 把两件事分开的全部意义就在这）。
+--- 窗口显示顺序只认 `order`，与 rank 无关；列标题/排窗一律走这张表。
 local ORDERED = {}
 for _, cat in ipairs(CATEGORIES) do ORDERED[#ORDERED + 1] = cat end
 ORDERED[#ORDERED + 1] = FREE_CAT
 table.sort(ORDERED, function(a, b) return a.order < b.order end)
 
---- 装备位三段判定（照 RealUI:Slots.lua:138-151）：容器 / 箭袋 = 容器；
---- NonEquip = 其它；**其余全是装备** —— 职业工具 / 可装备法术 / 圣物都在这条路上。
---- 旧版用 `classID == Armor or Weapon`，把职业工具和圣物归到了"其他"。
----
---- **用数字枚举，不要赌 `itemEquipLoc` 的字符串名**（实机 2026-11-01）：
---- 这台客户端不可装备物品返回的是 `INVTYPE_NON_EQUIP_IGNORE`，不是 `INVTYPE_NON_EQUIP`，
---- 字符串精确匹配会把炉石 / 配方 / 材料全判成装备（当时装备窗 183 高、"其他"空着）。
---- 数字侧是 `Enum.InventoryType`，RealUI 也正是这么判的。
+--- 装备位三段判定：容器 / 箭袋 = 容器，NonEquip = 其它，其余全是装备。
+--- 必须用 `Enum.InventoryType` 数字，别赌 `itemEquipLoc` 字符串 ——
+--- 本客户端不可装备物品返回 `INVTYPE_NON_EQUIP_IGNORE`，字符串匹配会把炉石/材料判成装备。
 local function EquipKind(invType)
     if type(invType) ~= "number" or Secrets.IsSecret(invType) then return "other" end
     if invType == Enum.InventoryType.IndexNonEquipType then return "other" end
@@ -286,12 +248,10 @@ local function BuildItem(bag, slot, info)
     it.texture = info.iconFileID
 
     if info.hyperlink and C_Item and C_Item.GetItemInfo then
-        -- 返回顺序（客户端文档 ItemDocumentation.lua:GetItemInfo）：
-        --   1 itemName  2 itemLink  3 itemQuality  4 itemLevel  5 itemMinLevel
-        --   6 itemType  7 itemSubType  8 itemStackCount  9 itemEquipLoc
-        --  10 itemTexture  11 sellPrice  12 classID  13 subclassID ...
-        -- 第 8 项之后这里曾经少写了一个占位符，于是 equipLoc 拿到的是堆叠数、
-        -- classID 拿到的是卖价 —— 分类（装备/材料/收藏）永远不命中，图标也全是空的。
+        -- 返回顺序（ItemDocumentation:GetItemInfo）：
+        --   1 name 2 link 3 quality 4 ilvl 5 minLevel 6 type 7 subType
+        --   8 stackCount 9 equipLoc 10 texture 11 sellPrice 12 classID 13 subClassID
+        -- 占位符少一个就会整体错位（equipLoc 拿到 stackCount），分类永不命中。
         local ok, name, link, quality, ilvl, _, _, _, _, equipLoc, tex, sellPrice,
               classID, subClassID = pcall(C_Item.GetItemInfo, info.hyperlink)
         if ok then
@@ -320,10 +280,7 @@ local function BuildItem(bag, slot, info)
         if ok then it.isNew = isNew and true or false end
     end
 
-    -- 装备位三段判定：**用数字枚举**（`C_Item.GetItemInventoryTypeByID`），
-    -- 不要用 `it.equipLoc` 的字符串名 —— 本客户端不可装备物品返回的是
-    -- `INVTYPE_NON_EQUIP_IGNORE`，字符串精确匹配会把炉石/配方/材料全判成装备
-    -- （实机 2026-11-01：装备窗 183 高、"其他"空着）。拿不到就退回 "other"。
+    -- 数字枚举判定装备位（理由见 EquipKind）；拿不到退回 "other"。
     local invType
     if C_Item and C_Item.GetItemInventoryTypeByID and it.itemID then
         local okInv, t = pcall(C_Item.GetItemInventoryTypeByID, it.itemID)
@@ -349,9 +306,7 @@ local function BuildItem(bag, slot, info)
     return it
 end
 
---- 归属判定：**rank 最小的赢**，不是"列表里第一条命中"。
---- 好处是两个序号解耦：`rank` 只表达优先级，`order` 只表达窗口显示顺序，
---- 调显示顺序不会改分类结果（RealUI:Filters.lua:115-124 的口径）。
+--- 归属判定：rank 最小的赢（与列表顺序无关）。
 local function AssignCategory(it)
     local bestKey, bestRank = "other", math.huge
     for i = 1, #CATEGORIES do
@@ -429,14 +384,9 @@ local function Scan(bagIndexes)
     return groups, free, empties
 end
 
--- Quest items take the amber ring regardless of quality; poor/common keep the plain edge (Andromeda likewise demotes common to black).
--- Declared above AcquireButton: its hover closure uses QualityBorder as an upvalue.
--- 品质色**不在这里算**（2026-11-03 收口）：全仓只留一处真值来源 `Skin:QualityColor(q)`（Utils/Skin.lua）——
--- 它先问 `C_Item.GetItemQualityColor`，问不到才落那六个手调数，所以背包 ring 与格子的品质边、
--- 鼠标提示里的品质文字色从此是同一个答案（以前这里另有一张手调表，1.60 上客户端一改就会出现
--- "背包格一圈绿、商人格一圈另一个绿"）。返回值**按品质是同一张表**，下面的 hover 闭包按引用透传，
--- 每次现造新表等于每 0.5 秒重涂一遍全部边框。形状 `{ r=, g=, b= }`，0 / 1 品质返回 nil = 素边。
-local QUEST_COLOR = { r = 0.80, g = 0.80, b = 0.00 }   -- task amber（背包自己的语言，不是品质色，留在本文件）
+-- 品质色唯一真值来源是 `Skin:QualityColor(q)`（Utils/Skin.lua），本文件不再维护手调表，
+-- 否则背包格与商人格的品质色会分叉。返回值按品质复用同一张表，供 hover 闭包按引用透传。
+local QUEST_COLOR = { r = 0.80, g = 0.80, b = 0.00 }   -- 任务琥珀色（背包自有语义，非品质色）
 
 --- Border for an item: quest amber first, then quality hue, else nil (plain edge).
 local function QualityBorder(rec)
@@ -445,32 +395,22 @@ local function QualityBorder(rec)
     return Skin:QualityColor(rec.quality or 0)
 end
 
--- --- 模板槽层压平（收养案 2026-10-25）：模板自带暗色槽底 + IconMask 蒙版 + 默认绘制层，
--- --- 不解锁就把图标整个蒙成"缺纹理斜纹方块"（实机 snap：只有按探针暴力解的格子出图）。
--- --- 幂等：Acquire 建钮时跑一遍，UpdateButton 每次重绘再跑（SetItemButtonTexture/disable
--- --- 会把蒙版/顶点色重新带上）。一律**方法调用**，不写模板按钮属性（污染红线）。
+-- --- 模板槽层压平：模板自带暗色槽底 + IconMask 蒙版 + 默认绘制层，不解锁就把图标蒙成
+-- --- "缺纹理"斜纹。幂等：建钮与每次重绘都跑（SetItemButton* 会把蒙版带回来）。
+-- --- 一律方法调用，不写模板按钮属性（污染红线）。
 local function FlattenSlotArt(btn)
     -- 实现已上移 Utils/Skin.lua 的 Skin:FlattenSlotArt（商人 / 交易窗同一份）。
     Skin:FlattenSlotArt(btn)
-    -- 玩家 2026-11-02：背包图标放大一点 + 裁切到合适尺寸 —— 统一 8% 裁切档
-    -- （与动作条 / 商人 / 交易一致）：暴雪自带的描边圈消失，同框内容放大 ~17%。
-    -- CropIcon 的轮询账本每 0.5s 重压 texcoord，物品换贴图不会退回全幅。
+    -- 统一 8% 裁切档（与动作条 / 商人 / 交易一致）；CropIcon 的轮询账本每 0.5s 重压一次。
     if btn and btn.icon then
         Skin:CropIcon(btn.icon, 0.08, 0.92, 0.08, 0.92)
     end
 end
 
--- 收养改写（2026-10-25 案「右键提示被禁用」）：此前手绘按钮 OnClick 调 UseContainerItem，
--- 调用发生在我们的执行栈上，客户端按「谁在调」判越权，弹「MonetUI 已被禁用，因为该功能
--- 只对暴雪的 UI 开放」（与动作条 action 属性同键模型：**调用链上下文**说了算，API 本身
--- 不保护）。改 Ellesmere 收养路线（EllesmereUIBags_Grid.lua:70-128 / RenderButton :167-181）：
--- 壳框 + 模板 ItemButton，OnClick 是暴雪模板自己的（右键使用 / 左键抓取 / 拖放全原生），
--- bag/slot 身份装在 shell/btn 的 ID 上（模板 OnClick 读 self:GetID() + 父壳 GetID()）。
--- 我们的 OnEnter/OnLeave 用 SetScript 覆盖模板自己的（tooltip / 高亮 / 冷却照旧走 rec）。
--- 两个硬边界：模板按钮**战斗中不能出生**（战斗里建的按钮天生被污染，进本第一次右键就
--- FORBIDDEN；EllesmereUIBags_Grid.lua:72-76 同一结论）→ 战斗中返回 nil，FillWindow 跳过
--- 该名额，BAG_UPDATE 在脱战后自然重排；自己的簿记 rec/上次边框全部入 ns:Mark 旁表，
--- 模板按钮上不写自定义字段。
+-- 收养模板按钮：手绘 OnClick 调 UseContainerItem 会被判越权（调用栈是插件上下文），
+-- 所以壳 + `ContainerFrameItemButtonTemplate`，右键使用 / 拖放全原生。
+-- 两个硬边界：模板按钮**战斗中不能出生**（建出来即污染，右键 FORBIDDEN）→ 战斗中返回 nil，
+-- 脱战后 BAG_UPDATE 自然重排；簿记一律进 ns:Mark 旁表，不写按钮字段。
 local function AcquireButton(parent)
     if InCombat() then return nil end
 
@@ -491,17 +431,14 @@ local function AcquireButton(parent)
     -- 模板自有美术层压平（建钮时第一遍；每次重绘还会再跑，见 UpdateButton）。
     FlattenSlotArt(btn)
 
-    -- 任务标 '!'：像素字没有 BOLD 标志，**THICKOUTLINE** 就是它的加粗档（实机三版对比：
-    -- OUTLINE 太细、叠印糊成一坨、THICKOUTLINE 粗细正好 —— 玩家 2026-10-27 反馈"太细"）。
+    -- 任务标 '!'：像素字没有 BOLD 档，THICKOUTLINE 就是它的加粗（OUTLINE 太细、叠印会糊）。
     local quest = Widget:Font(btn, 12, "pixel", { r = 1, g = 0.82, b = 0 }, "CENTER", nil,
                               "THICKOUTLINE, MONOCHROME")
     quest:SetPoint("CENTER", btn, "CENTER", 0, 0)
     Mark(shell, "questF", quest)
 
-    -- 物品数量：**我们自己画**。模板的 SetItemButtonCount 写的是它自己的 Count 字体串，
-    -- 而 FlattenSlotArt 把图标抬到 OVERLAY 7 层 —— 计数被图标整个盖住（玩家 2026-10-27 报的
-    -- "数量不显示"）。这里补一条 OVERLAY 9 层的白字，位置与模板默认一致（右下角内缩）。
-    -- white 键：堆叠数恒纯白、不随主题变（HUD 数字语义）；字号 12 是功能档，不动。
+    -- 物品数量自己画：模板的 Count 被抬到 OVERLAY 7 的图标盖住。补一条 OVERLAY 9 白字，
+    -- 位置与模板默认一致；white 键 = 纯白不随主题变（HUD 数字语义）。
     local count = Widget:Font(btn, 12, "pixel", "white", "RIGHT", "OVERLAY")
     count:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2, 2)
     count:SetDrawLayer("OVERLAY", 9)
@@ -510,10 +447,8 @@ local function AcquireButton(parent)
     local cd = Widget:Cooldown(btn)
     Mark(shell, "cdF", cd)
 
-    -- 物品等级：左上角 10px 点阵 + 描边，走主题亮色（不是品质色 —— 紫装上的紫字读不出来，
-    -- 而边框已经替品质说过一次话了）。字体档与 CharacterFrame / 交易格共用 `Skin:SlotInfoFont`。
-    -- ilvl 只有 `C_Item.GetItemInfo` 第 4 返回有（本客户端**没有** GetInventoryItemLevel 一族），
-    -- 材料/布料的 ilvl 是 0 或 nil ⇒ 一个字都不写，不画"0"（取词走共享 `Skin:SlotInfoText`）。
+    -- 物品等级：左上角点阵走主题亮色（紫装上的紫字读不出来，品质已由边框表达）。
+    -- 只有 `C_Item.GetItemInfo` 第 4 返回有 ilvl；材料/布料是 0 或 nil ⇒ 不画 "0"。
     local ilvl = Skin:SlotInfoFont(btn)
     Mark(shell, "ilvlF", ilvl)
 
@@ -532,13 +467,9 @@ local function AcquireButton(parent)
             pcall(tip.SetBagItem, tip, rec.bag, rec.slot)
             pcall(tip.Show, tip)
             if qc and tip.SetBackdropBorderColor then
-                -- 原色**只有四个数全部读得出才存**（2026-11-03 收口）。GameTooltip 是暴雪框，
-                -- 这类 getter 在 1.60 上可能给机密值：`pr or 0` 呸不掉它（本仓判例：type() 判不出
-                -- 机密字符串），一旦把它装进 tipPrev，OnLeave 喂回去就是一次受限调用 —— 最坏结果
-                -- 不是崩而是静默：OnLeave 里那次 pcall（现 :490）兜着，抛完 tipPrev 被清，提示框边框就此卡在
-                -- 我们的品质色上，外加一条 ADDON_ACTION_BLOCKED 历史。
-                -- 读不出 = "我们没改过它"：不存也不还原（宁可不还原，也不拿秘密值进表）。
-                -- 附带好处：拿不到 alpha 时不再存 0 —— 那等于把提示框边框整个抹掉。
+                -- 原色只有四个数全部读得出才存。GameTooltip 的 getter 可能返回机密值，
+                -- `type()` 判不出机密字符串，装进 tipPrev 就是一次受限调用。
+                -- 读不出 = "我们没改过它"：不存也不还原；拿不到 alpha 时不存 0（那会把边框抹掉）。
                 local prev
                 if tip.GetBackdropBorderColor then
                     local okC, r0, g0, b0, a0 = pcall(tip.GetBackdropBorderColor, tip)
@@ -592,8 +523,7 @@ local function UpdateButton(shell, rec)
         btn:SetID(0)
         pcall(SetItemButtonTexture, btn, nil)
         pcall(SetItemButtonCount, btn, 0)
-        -- 图标贴图也要显式置 nil：`SetItemButtonTexture(btn, nil)` 在本客户端**不会**清掉
-        -- icon 上已有的贴图（见下面空格那段注释），回收再复用时旧物品图标会留着。
+        -- `SetItemButtonTexture(btn, nil)` 不会清 icon 上已有的贴图，必须显式置 nil。
         if btn.icon then pcall(btn.icon.SetTexture, btn.icon, nil) end
         if quest then quest:SetText("") end
         if count then count:SetText("") end
@@ -608,21 +538,14 @@ local function UpdateButton(shell, rec)
     -- 模板点击链的身份：slot 在按钮上，bag 在父壳上（模板 OnClick 的取法）。
     shell:SetID(rec.bag or 0)
     btn:SetID(rec.slot or 0)
-    -- 把身份喂全，照暴雪自己建格子的那套（`ContainerFrameItemButtonMixin:Initialize` 里就是
-    -- `SetBagID(bag)` + `SetID(slot)` + `UpdateExtended()`）：`SetBagID` 写的是 `bagid` **属性**，
-    -- 属性的 OnAttributeChanged 再把 `self.bagID` 填上。我们以前只 `SetID`，
-    -- `GetBagID()` 走的是 `self.bagID or self:GetParent():GetID()` 的后半截兜底 —— 拾取够用，
-    -- 但掉落脚本可能读的是前者。方法不存在就跳过（不同客户端模板齐不齐是常态）。
-    -- 这些按钮是我们自己造的，写属性不涉及"往暴雪对象写字段"那条禁令。
+    -- 身份照暴雪建格子的那套喂全：`SetBagID` 写的是 `bagid` 属性，由 OnAttributeChanged
+    -- 回填 `self.bagID`；只 SetID 时 `GetBagID()` 只能走父壳兜底。方法不在就跳过。
     if type(btn.SetBagID) == "function" then pcall(btn.SetBagID, btn, rec.bag or 0) end
     if type(btn.UpdateExtended) == "function" then pcall(btn.UpdateExtended, btn) end
     pcall(SetItemButtonTexture, btn, rec.texture)
-    -- 空格子（`rec.texture == nil`）：模板自带的**默认图标贴图**会留在 icon 上
-    -- （1.60 实测 fileID 8187737 —— 那圈"缺贴图"斜纹就是它），而
-    -- `SetItemButtonTexture(btn, nil)` **不会**把它清掉；格子被回收给另一个空格时，
-    -- 上一位的物品图标同样会留着。⇒ 显式置 nil（图标仍 Show，无贴图即什么都不画；
-    -- 不能靠 Hide —— `Skin:FlattenSlotArt` 里是无条件 `icon.Show()`）。
-    -- 2026-11-06 玩家报的"空格美化问题"= 我们的凹槽上盖着一层暴雪斜纹，就是这条。
+    -- 空格子：模板自带的默认图标（fileID 8187737，“缺贴图”斜纹）不会被
+    -- `SetItemButtonTexture(btn, nil)` 清掉，必须显式 SetTexture(nil)；
+    -- 不能靠 Hide —— `Skin:FlattenSlotArt` 里无条件 `icon.Show()`。
     if rec.texture == nil and btn.icon then
         pcall(btn.icon.SetTexture, btn.icon, nil)
     end
@@ -643,12 +566,10 @@ local function UpdateButton(shell, rec)
         ilvlFs:SetText(Skin:SlotInfoText(rec.ilvl))
     end
     pcall(SetItemButtonDesaturated, btn, rec.locked and true or false)
-    -- SetItemButton* 会把蒙版/顶点色/槽底美术重新带上（实机：蒙版回来了就是缺纹理
-    -- 斜纹方块），每次重绘后再平一次 —— 全是幂等方法调用，开销可忽略（几十格）。
+    -- SetItemButton* 会把蒙版/槽底美术重新带上，每次重绘后再平一次（幂等，几十格）。
     FlattenSlotArt(btn)
-    -- 去饱和补挂（2026-10-25 实锤：SetItemButtonDesaturated 走 shader 层 SetDesaturated，
-    -- 不写顶点色，白顶点覆盖不掉它——此前"被白色顶点色覆盖"是误诊。在这里再补一次，
-    -- 防 SetItemButtonTexture 内部重置的时序；幂等）。
+    -- 去饱和再补一次：SetItemButtonDesaturated 走 shader 层，白顶点色覆盖不掉；
+    -- SetItemButtonTexture 内部可能重置，所以在它之后再补（幂等）。
     if btn.icon and btn.icon.SetDesaturated then
         pcall(btn.icon.SetDesaturated, btn.icon, rec.locked and true or false)
     end
@@ -659,15 +580,13 @@ local function UpdateButton(shell, rec)
     if qc then Widget:SetBorderState(shell, qc.r, qc.g, qc.b, 1)
     else Widget:SetBorderState(shell, nil) end
 
-    -- 冷却遮罩走共享原语 `Skin:ApplySlotCooldown`：GetItemCooldown 的返回值在受限环境里
-    -- **可能是机密值**（实测报 "bad argument ... SetCooldown: Secret values are only allowed
-    -- during untainted execution"），原语内部三个数全过 Secrets.Number、拿不到明文就不画；
-    -- 没有 itemID（空格子）时也显式收 —— 按钮是**复用池**，上一件留下的遮罩不清就会画在空位上。
+    -- 冷却走共享原语 `Skin:ApplySlotCooldown`：`GetItemCooldown` 返回值可能是机密值，
+    -- 原语内部全过 Secrets.Number，拿不到明文就不画；空格子（无 itemID）显式清 ——
+    -- 按钮是复用池，上一位的遮罩不清就会画在空位上。
     Skin:ApplySlotCooldown(cd, rec.itemID)
 
-    -- 实机父链探针实锤：模板按钮**出生即隐藏**（btn shown=false、icon vis=false 但几何/贴图 ATP 全通
-    -- ——那是图标全黑 + tooltip 失联的真凶：按钮藏着，OnEnter 也不会触发）。壳 Show 不带上按钮，
-    -- 必须显式 Show；自建按钮（非暴雪生成的受保护按钮），Show/Hide 不受战斗 lockdown 限制。
+    -- 模板按钮**出生即隐藏**（icon 几何/贴图全通但按钮藏着，OnEnter 也不触发），
+    -- 壳 Show 不带上按钮，必须显式 Show；自建按钮不受战斗 lockdown 限制。
     btn:Show()
     shell:Show()
 end
@@ -675,9 +594,8 @@ end
 -- Each category with items gets its own framed, movable window holding a grid; windows the user dragged keep their spot, the rest tile from the saved anchor.
 
 local windows = {}   -- key -> window frame
---- 我们的分类窗口开没开。**前向声明**在这里：`LayoutWindows`（下面）的补扫闭包要读它，
---- 而真正的赋值语句在文件后半「暴雪背包框」那一节 —— 声明写在它后面，Lua 在编译期就把它
---- 当**全局 nil**（AGENTS：静态闸门抓不到"引用了还没声明的 local"），那条补扫永远不触发。
+--- 前向声明：`LayoutWindows` 的补扫闭包要读它，真正赋值在文件后半「暴雪背包框」一节；
+--- 声明晚于使用会被编译成全局 nil，补扫永远不触发。
 local shown
 --- 当前带 ✕ 的「总控分类窗」键，**按模式各一份**（`bags` / `bank`）。黏性：它只要还显示就继续当
 --- 总控，物品在不同分类之间挪动时 ✕ 不会到处跳；它消失了才顺延到下一扇（见 DesignateMaster）。
@@ -710,9 +628,8 @@ local function EnsureWindow(key)
     -- 框名里不用冒号（键用 `bank:` 前缀，名字里换成 `bank_`）。
     local name = "MonetUIBagWindow_" .. tostring(key):gsub("bank:", "bank_")
     win = Widget:CreateFrame(name, UIParent, 120, 60)
-    -- **建框当场就登记**：这句原本排在函数末尾，于是中间任何一句抛错都会留下
-    -- "全局名已占、表里没记"的状态，下一次重绘再建同名框 = CreateFrame already exists
-    -- （11-04 harness 银行阶段实测的 ×6 全是这一个错的下游）。
+    -- 建框当场登记：排在函数末尾时，中间抛错会留下"名已占、表里没记"，
+    -- 下一次重绘同名 CreateFrame 直接报 already exists。
     windows[key] = win
     win.catKey = key
     Widget:Theme(win, { thickness = 1, bgAlpha = 0.92 })
@@ -1076,25 +993,14 @@ local function FillWindow(win, items)
 end
 
 
---- 画「剩余空间」。规则改过三次：玩家 2026-11-03 定"最多一行 + `+N`"；
---- 2026-11-04 作者改判成**真槽位、最多 84 格**（多行），因为占位壳没有容器身份、
---- 拖放落不到空位上；**2026-11-06 作者再改回"一行 + `+N`"** —— 前提已经变了：
---- 空格是真 ItemButton（绑 bag/slot，三向拖放实机验过，见 HANDOFF §8.57），所以"单行"
---- 不再等于"没有落点"，代价只剩一条：**第 N+1 个之后的空位看不见、也够不到**。
---- 那个代价是作者明确接受的（多行 84 格会把银行窗撑成 3 行、比所有分类窗高一大截）。
--- 只画几行（1 = 玩家 11-06 定的口径）。`columns * FREE_ROWS` 就是可视空位数。
+--- 画「剩余空间」：格子里是真 ItemButton（绑 bag/slot），不是占位壳 —— 占位壳没有
+--- 容器身份，拖放没有落点。只画一行 + `+N`：第 N+1 个之后的空位看不见也够不到，
+--- 这是作者接受的代价（多行会把银行窗撑得比分类窗高一大截）。
 local FREE_ROWS = 1
 
---- 「剩余空间」窗：格子里放的是**真 ItemButton**（绑 bag/slot），不是占位壳。
---- 占位壳没有容器身份 ⇒ 拖放没有落点，玩家"能拖出来、放不进空格"（11-04 实机报的缺陷，
---- 背包侧自始如此：暴雪自己的框被我们长期 alpha 0 停着，唯一能落东西的面就没了）。
---- 身份为什么够：1.60 的 `ContainerFrameItemButtonMixin:GetBagID()` 写的是
---- `return self.bagID or self:GetParent():GetID()` —— 壳就是父级、`UpdateButton` 里
---- `shell:SetID(rec.bag)` + `btn:SetID(rec.slot)` 正好喂到它读的那两个口。
---- 兼容旧调用：传数字（`HideModeWindows` 传 0）= 全清。
---- `keepTitle` = 一个空格都没有时仍留标题行（那行挂着动作钮：银行的"一键存入 /
---- 栏位管理"、背包的"整理"；包满的时候恰恰是最想点它们的时候）。窗宽按满行算，
---- 空/不空之间不跳宽度。2026-11-09 起两种模式都传 true。
+--- 身份为什么够：`GetBagID()` 读 `self.bagID or self:GetParent():GetID()`，
+--- 壳是父级，`UpdateButton` 里的 shell:SetID(bag) + btn:SetID(slot) 正好喂到。
+--- 兼容旧调用：empties 传数字 = 全清；keepTitle = 零空格时仍留标题行（那行挂动作钮）。
 local function FillFreeWindow(win, empties, keepTitle)
     local size    = Setting("iconSize")
     local gap     = Setting("gap")
@@ -1128,9 +1034,8 @@ local function FillFreeWindow(win, empties, keepTitle)
         local count = Marked(shell, "countF")
         if count then
             -- 溢出提示写在最后一格正中（我们没有 markF 了，countF 在空格上没人用）。
-            -- **这一格仍是真槽位**：`+N` 只是它的说明文字，拖进去照样落到它绑的 bag/slot。
-            -- N = `total - draw` = **没画出来的**空位数；11-03 那版写的是 `total - draw + 1`
-            -- （它把最后一格当纯指示器、自身也算进去），现在最后一格可落东西，不能再算进去。
+            -- 这一格仍是真槽位，`+N` 只是说明文字，拖进去照样落到它绑的 bag/slot。
+            -- N = total - draw（没画出来的空位数，最后一格本身不算指示器）。
             count:SetPoint("CENTER", shell, "CENTER", 0, 0)
             count:SetText((i == draw and hidden > 0) and ("+" .. tostring(hidden)) or "")
         end
@@ -1161,9 +1066,8 @@ local function FillFreeWindow(win, empties, keepTitle)
 end
 
 --- Place windows the user has dragged back where they left them.
---- 定义在 LayoutWindows **之前**：LayoutWindows 的降级补扫闭包要调用它，
---- 而闭包在文本里早于原来的定义位置 —— 那样会解析成全局 nil，
---- 报错还会被 PollWatch 的 pcall 吞掉（review 2026-10-29 H5）。
+--- 定义在 LayoutWindows 之前：后者的补扫闭包要调用它，晚声明会解析成全局 nil，
+--- 而报错还会被 PollWatch 的 pcall 吞掉。
 local function RestoreDragged()
     for key, win in pairs(windows) do
         local pos = WindowPosition(key)
@@ -1175,10 +1079,8 @@ local function RestoreDragged()
     end
 end
 
---- 选总控窗并只显示它那一个 ✕。**黏性**：当前总控窗只要还显示就继续当，避免物品在分类间移动
---- 时 ✕ 跳到别的窗上；它空了（该分类没货被 FillWindow 收掉）才顺延到 ORDERED 里第一个还显示的
---- 分类窗。「剩余空间」窗永远不当总控 —— 它是补位的那一行空格子，不是装东西的窗。
---- 在 Rebuild 末尾调用（LayoutWindows / RestoreDragged 之后，此刻各窗显隐已定）。
+--- 选总控窗（唯一带 ✕ 的那扇）。黏性：当前总控还显示就继续当，空了才顺延到
+--- ORDERED 里第一个显示的；「剩余空间」永远不当总控。在 Rebuild 末尾调用。
 local function DesignateMaster()
     -- 每个模式各选各的总控：背包和银行同屏时屏幕上两个 ✕（各收各的一套），
     -- 而不是银行一开就把背包那枚 ✕ 抢走。
@@ -1210,11 +1112,9 @@ local function DesignateMaster()
     end
 end
 
---- 锚框「在」≠「能用」（2026-11-10 作者判例）：QuestTracker 关掉时只是
---- `tracker:Hide()`，全局框 `MonetUIQuestTracker` 依然在 `_G` 里；模块还没建框时
---- 则压根没有这个全局名，或者框建了但还没布局。这两种都不能往上锚 ——
---- 隐藏/无矩形的框会把整列背包算到屏幕边缘。与 Utils/Mover.lua 的 AnchorUsable
---- 同口径：IsShown + 有效矩形 + 矩形落在屏幕内。
+--- 锚框「在」≠「能用」：QuestTracker 关掉时只是 Hide，全局框仍在 _G 里；
+--- 模块没建框时则没有这个名字。隐藏/无矩形的框会把整列算到屏幕边缘。
+--- 口径与 Utils/Mover.lua 的 AnchorUsable 一致：IsShown + 有效矩形 + 落在屏幕内。
 local function TrackerUsable(frame)
     if not frame or type(frame.GetRect) ~= "function"
         or type(frame.IsShown) ~= "function" then return false end
@@ -1320,9 +1220,8 @@ local function LayoutWindows(mode)
         end
     end
 
-    -- 补扫：只要这次是降级落点，就等锚框「重新可用」（模块重开 / 面板重建 /
-    -- 首帧布局完成）再贴回首选布局并自我注销。旧版只在 `_G` 里没这个框时挂，
-    -- 模块关掉时框还在但 hidden ⇒ 永远等不到，背包就一直留在屏幕边缘。
+    -- 补扫：这次是降级落点就等锚框重新可用（模块重开 / 面板重建 / 首帧布局完成）
+    -- 再贴回首选布局并自我注销。必须按 IsShown 判，不能只看全局名是否存在。
     -- 最多等 30 次（低频 2s = 1 分钟），模块一直关着就不空转；开关本身走
     -- MONETUI_MODULE_STATE_CHANGED 即时重排。
     if not Marked(_G.UIParent, "bagsRetry") then
@@ -1346,26 +1245,19 @@ local function LayoutWindows(mode)
     end
 end
 
---- 最近一次银行重绘的**实际条数**（park 暴雪银行框的唯一前置判据：我们一张都没画出来
---- 就说明候选索引 / GameRule / LoD 有问题，那一刻绝不收暴雪的框 —— 宁可见两套，不可看不见）。
---- 两列都重排，**背包在前、银行在后**：银行列的 x 要按"当时背包列的真实宽度"算。
---- 只重排当前模式是结构性的错：银行开完之后再重排背包（多开一扇窗、或银行关闭回到
---- 背包模式），背包列变宽就没人重算银行列 ⇒ 两列重叠（11-04 实机报的"银行材料/银行容器
---- 界面有重叠"就是这个；重叠的不是两扇银行窗彼此，是横向撞上）。
+--- 两列都重排（背包在前、银行在后）：银行列的 x 依赖背包列当场的真实宽度，
+--- 只重排当前模式会让背包变宽后银行列没人重算 ⇒ 两列横向重叠。
 local function LayoutBothModes()
     LayoutWindows("bags")
     LayoutWindows("bank")
 end
 
+--- 最近一次银行重绘的实际条数：为 0 时绝不收暴雪银行框（宁可见两套，不可看不见）。
 local bankDrawn = 0
--- `bankFree`（最近一次银行扫描的空格数）**必须声明在 Rebuild 之前**：原先它写在文件下半段
--- （银行工具那一段），而 Rebuild 在上面就 `bankFree = free` 了 —— 那个赋值落到**全局**上，
--- 本地这份永远是 0（2026-11-06 `wuxian check` 的 `global-write` 警告抓出来的）。
+-- 前向声明区：这些都必须排在 Rebuild 之前，否则 Rebuild 的赋值会落到全局上。
+-- 后面一律用**赋值**写（写成 `local function` 等于另建同名局部，Rebuild 抓到的仍是 nil）。
 local bankFree = 0
-local ParkBlizzardBank   -- 前置声明：函数体排在 CloseAllBags 之后（依赖那条链）
--- `EnsureBankTitleTools` 也一样：它定义在银行工具件那一段（Rebuild 之后），
--- 而 Rebuild 要调它 ⇒ 必须先在这儿占位，后面用**赋值**写（写 `local function` 等于另建一个
--- 同名局部，Rebuild 抓到的仍是全局 nil —— AGENTS 那条判例，2026-11-06 又被探针抓了一次）。
+local ParkBlizzardBank
 local EnsureBankTitleTools
 -- 「整理」钮同理：函数体排在银行工具件那一段（要复用 BankHeadButton），
 -- Rebuild 在上面就得调，所以先占位，后面用赋值写。
@@ -1417,16 +1309,8 @@ local function Rebuild(bagType)
         bankDrawn = drawn
         bankFree = free
     end
-    -- 「剩余空间」排在最后（FREE_CAT 在 ORDERED 里 order 最大，LayoutWindows 自然把它堆在末尾）。
-    -- 传**真实坐标表**而不是数量：那些格子得是能落东西的真槽位。
-    -- 2026-11-06：**银行侧也开了** —— 索引语义已定性（`6..14` = CharacterBankTab_1..9、
-    -- 与物理格子 1:1、钥匙扣 `-1` 已从扫描里剔除），原先"银行索引没定性、真槽位可能绑错格"
-    -- 这条阻塞消失。显示口径（2026-11-06 作者定）= **只画一行**（`FREE_ROWS = 1` × `columns`），
-    -- 其余空位在最后一格写 `+N`（见 FillFreeWindow）。代价：第 N+1 个之后够不到 —— 已接受。
-    -- 两套模式的「剩余空间」标题行都挂着动作钮：银行两颗（一键存入 / 栏位管理，
-    -- 2026-11-06 作者定），背包一颗（整理，2026-11-09 18:18 作者加）。所以**即使一个
-    -- 空格都没有也要留标题行** —— 否则「包满了想整理」恰好是按钮消失的时刻。
-    -- keepTitle 的语义由「只有银行」扩成「两套都要」。
+    -- 「剩余空间」排在最后（order 最大），传真实坐标表而不是数量：格子要能落东西。
+    -- 银行侧与背包同口径。
     local freeWin = EnsureWindow(WinKey(FREE_CAT.key))
     FillFreeWindow(freeWin, empties, true)
     if activeMode ~= "bank" then EnsureSortButton(freeWin) end
@@ -1437,32 +1321,23 @@ local function Rebuild(bagType)
 
     if activeMode == "bank" then
         EnsureBankTitleTools(freeWin)
-        -- 接管**默认 on**（2026-11-06 作者拍板，DEFAULTS.bags.hideBlizzardBank = true）：
-        -- 空格子是真 ItemButton、三向拖放已逐格实测（HANDOFF §8.57）。前提不变 ——
-        -- 只有**真画出银行物品**时才停车（`bankDrawn > 0`），零物品时绝不接管（否则等于藏了个空框）。
+        -- 接管默认 on：只在**真画出银行物品**时停车，零物品绝不接管（否则等于藏了个空框）。
         ParkBlizzardBank((Setting("hideBlizzardBank") and true or false) and bankDrawn > 0)
     end
 end
 
--- ---- 暴雪背包框：预停车（2026-10-28 定案）---------------------------------------
--- 本客户端实机探针（2026-10-28）：按 B 开背包，BAG_OPEN / BAG_CLOSED **不发**，
--- 连 BAG_UPDATE 都不发 —— "开背包"这件事在事件层是静默的，IsShown 边沿是唯一信号。
--- 旧方案（守卫见到显示的就 Hide()）两个代价：Show → Hide 之间有可见闪帧；暴雪自己的
--- 更新逻辑会再 Show 回来，跟守卫打拉锯（"两套同屏"的老病灶）。
--- 新方案：模块开着就**常驻停车** —— alpha 0 + 全子树禁鼠标。暴雪的 Show 照样成功
--- （IsShown 为真，我们拿它当边沿信号），但屏幕上永远看不见、鼠标事件穿过去；
--- 没有 Hide 这一刀，拉锯战不存在。SetAlpha / EnableMouse 不是受保护调用（AGENTS.md
--- 藏暴雪 HUD 的正路），战斗中也可用；不往框上写字段，记账用弱键旁表（ns:Mark 同款）。
+-- ---- 暴雪背包框：常驻停车 -----------------------------------------------------
+-- 本客户端按 B 开背包时 BAG_OPEN / BAG_CLOSED / BAG_UPDATE 都不发，"开"在事件层是静默的，
+-- 只有 IsShown 边沿可作信号。所以模块开着就常驻停车：alpha 0 + 全子树禁鼠标。
+-- 不用 Hide：暴雪自己的更新会再 Show 回来，形成拉锯和可见闪帧。
+-- SetAlpha / EnableMouse 不是受保护调用，战斗中也可用；记账走弱键旁表。
 local parked = setmetatable({}, { __mode = "k" })
 local bagsVisualOpen = false    -- 上次扫描：暴雪框是否有任何一个在显示（边沿检测）
 shown = false                   -- 我们的分类窗口开没开（**local 声明在窗口那一节**，见上文前向声明）
 
---- 战斗中为真。暴雪背包框里有受保护子按钮，战斗里对它们 EnableMouse 会被拦
---- （QuestTracker 2026-10-26 实机记录过同类 ×29）；鼠标这一半要跳战斗、脱战补做。
---- 判定用文件顶部的 InCombat()（InCombatLockdown 在登录当拍可能还是旧的 false）。
-
---- 暴雪的背包框：零售 12.x 默认是**合并背包**（ContainerFrameCombinedBags），
---- 老客户端才是 ContainerFrame1..N。两个都得管；BackpackTokenFrame 跟着背包一起出现。
+--- 暴雪背包框里有受保护子按钮，战斗中对其 EnableMouse 会被拦；鼠标那半跳战斗、脱战补做。
+--- 判定用文件顶部的 InCombat()。零售 12.x 是合并背包（ContainerFrameCombinedBags），
+--- 老客户端是 ContainerFrame1..N，两种都管；BackpackTokenFrame 跟随背包出现。
 local function BlizzardBagFrames()
     local frames = {}
     for index = 1, 13 do
@@ -1476,21 +1351,15 @@ local function BlizzardBagFrames()
     return frames
 end
 
---- 开关边沿的**信号源**：只认真容器框，不认货币条。
---- BackpackTokenFrame 是 ContainerFrameCombinedBags 的子框。玩家在暴雪「货币 → 在背包显示」
---- 勾过任意货币后它常驻 IsShown=true；父框 Hide 不改变子框自身的 IsShown
---- （2026-11-10 实机：容器框全 Hide 后它仍 true）。把它算进 anyShown 会让下降沿永远不来，
---- 症状就是「勾了货币显示之后按 B 关不掉背包」。它仍留在 BlizzardBagFrames() 里参与
---- 停车（alpha 0 + 整树禁鼠标），否则一排代币按钮会浮在看不见的背包上收鼠标 / 弹 tooltip。
+--- 开关边沿的信号源：只认真容器框，不认货币条。BackpackTokenFrame 在玩家勾过
+--- 「货币 → 在背包显示」后常驻 IsShown=true（父框 Hide 不改变它），算进来会让下降沿
+--- 永远不来（症状：勾了货币显示后按 B 关不掉背包）。它仍参与停车，否则代币按钮会浮着收鼠标。
 local function IsBagSignalFrame(frame)
     return frame ~= nil and frame ~= _G.BackpackTokenFrame
 end
 
---- ✕ 的实际动作：收整套。先把还显示着的暴雪框 Hide 一次 —— 停车只压 alpha、从不 Hide，
---- 此刻暴雪框仍 IsShown；不先收它，守卫的边沿会停在"开"，玩家要按两下 B 才能重新打开。
---- 战斗中不能 Hide 暴雪框（里面有受保护子按钮，会被拦），那就只收我们的窗，
---- 下一次 B 的边沿自然把整套带回来（我们的窗本来也归 shown 管）。
---- mode = "bags"（默认，收背包并关暴雪背包）/ "bank"（只收银行那几扇 + 放开暴雪银行框）。
+--- ✕ 的实际动作：收整套。停车只压 alpha 不 Hide，此刻暴雪框仍 IsShown，
+--- 不先收它守卫边沿会停在"开"（玩家要按两下 B）。战斗中不能 Hide 暴雪框，只收我们的窗。
 CloseAllBags = function(mode)
     if mode == "bank" then
         HideModeWindows("bank")
@@ -1615,8 +1484,7 @@ end
 --   （2026-11-06 起：`bank:free` 标题行上的「栏位管理」钮就是这条通道，原来那个「包裹管理」面板已删）。
 local function BankFrameCandidates()
     local out = {}
-    -- 名字只走 Skin:Need 这一个漏斗（取不到 = 账本里的一行 ✗，不静默跳过）；
-    -- WarbandBankFrame 目前是缺席项（还没解析到根），留着它就是为了那一行 ✗ 能被看见。
+    -- 名字只走 Skin:Need 这一个漏斗（取不到 = 账本里一行 ✗，不静默跳过）。
     local bank = Skin:Need("BankFrame")
     if bank then out[#out + 1] = bank end
     local warband = Skin:Need("WarbandBankFrame")
@@ -1641,25 +1509,19 @@ ParkBlizzardBank = function(park)
     end
 end
 
--- ---- 银行标题行工具件（2026-11-06 作者定：动作从「包裹管理」面板搬进标题行） --------
--- 两件事各一颗钮，挂在「银行 · 剩余空间」窗的**标题行右端**：
---   ① 一键存入（`C_Bank.AutoDepositItemsIntoBank`，文档无 [受限] 标记）；
---   ② 栏位管理 —— 只做"把暴雪银行框还给你"，**不代调 `C_Bank.PurchaseBankTab`**
---      （快照标 [受限]，我们点它 = 历史 `UseContainerItem` 那一族越权）。
--- 原来的「包裹管理」折叠面板整块删除（作者 11-06 拍板）：两个动作只剩这一处入口，
--- 一行账（栏位 n/max · 空格 · 物品）在 `/mui bags probe` 里已经有，不再占一扇窗。
+-- ---- 银行标题行工具件 ----------------------------------------------------------
+-- 两颗钮挂在「银行 · 剩余空间」窗标题行右端：
+--   ① 一键存入（`C_Bank.AutoDepositItemsIntoBank`，文档无受限标记）；
+--   ② 栏位管理 —— 只把暴雪银行框还给玩家，**不代调 `C_Bank.PurchaseBankTab`**（受限）。
 local bankFreeWin, bankDepositBtn, bankTabBtn
---- 标题行工具钮（银行两颗 / 背包「整理」共用）。iconKey = Media.texture 的键：
---- 有图标就**只画图标不带文字** —— 18px 高的钮里图标 + 10px 像素字会把字挤成竖排
---- （2026-11-11 作者实机反馈），图标本身够表意（整理条 / 入盘箭头 / 栏位格阵）。
---- 没传图标时退回居中文字（当前三颗调用方都传了图标）。
+--- 标题行工具钮（银行两颗 / 背包「整理」共用）。有图标就只画图标：18px 高的钮里
+--- 图标 + 像素字会把字挤成竖排，图标本身够表意。
 local function BankHeadButton(parent, label, width, onClick, iconKey, iconSize)
     -- kind 必须是 "Button"：`Widget:CreateFrame` 不传 kind 默认建 Frame，Frame 没有
     -- RegisterForClicks / OnClick（建出来那一刻就 attempt to call nil）。
     local button = Widget:CreateFrame(nil, parent, width, 18, nil, "Button")
     Widget:Theme(button, { thickness = 1, bgAlpha = 0.9 })
-    -- 纯图标功能钮：不铺织纹底（weaveAlpha 0）。原来 0.25 的斜纹在放大图标后
-    -- 从小钮边缘露出来，喧宾夺主（玩家 11-17 报「按钮带斜纹」）。只留 Theme 纯色底板。
+    -- 纯图标功能钮不铺织纹底：0.25 的斜纹会在图标边缘露出来，喧宾夺主。
     Widget:ButtonMaterial(button, { alpha = 0, weaveAlpha = 0 })
     button:EnableMouse(true)
     button:RegisterForClicks("AnyUp")
@@ -1740,15 +1602,12 @@ local SetBankToolsSetting = function(key, value)
     db.bags[key] = value
 end
 
--- ---- 背包「整理」钮（2026-11-09 18:18 作者加）--------------------------------
--- 只用 `C_Container.SortBags()`：本机 API 快照（docs/api/FUNCTIONS.md:1336）里它无
--- [受限] 标记，暴雪自己 Mainline/ContainerFrame.lua:740 的清理按钮也是直调它。
--- 银行档**不建**这颗钮：那边整理走 `C_Container.SortBank(bankType)`，语义不同且
--- 这个客户端未实机验过，别顺手把两套行为绑在一起（作者要的是「背包」）。
+-- ---- 背包「整理」钮 ------------------------------------------------------------
+-- 只用 `C_Container.SortBags()`（快照无受限标记，暴雪自己的清理钮也是直调）。
+-- 银行档不建这颗钮：那边语义是 `C_Container.SortBank(bankType)`，本客户端未实机验过。
 local sortBtn
 
---- 受限窗口（六类，Core 的 `ns:IsRestricted`）里不整理：整理会搬动物品，硬调可能吃
---- ADDON_ACTION_BLOCKED。留一句回执，玩家分得清「没接上鼠标」和「被限制拦了」。
+--- 受限窗口里不整理（会搬物品，硬调可能吃 ADDON_ACTION_BLOCKED），留一句回执照。
 local function RestrictedNow()
     if type(ns.IsRestricted) == "function" then return ns:IsRestricted() end
     return InCombat()
@@ -1784,8 +1643,7 @@ end
 
 
 --- 玩家又按了 B（关我们的窗）。一次开背包暴雪会 Show 好几个框，边沿天然合并成一次；
---- TOGGLE_DEBOUNCE 挡掉重载瞬间的抖动。**不再 toggle**：开/关都显式，免得"回光返照"
---- 把我们自己切来切去（2026-10-26 实机 bug 的根）。
+--- TOGGLE_DEBOUNCE 挡掉重载瞬间的抖动。开/关都显式，不做 toggle。
 local function StartBlizzardGuard()
     if blizzardSubId then return end
     blizzardSubId = Scheduler:Every(GUARD_INTERVAL * 1000, function()
@@ -1809,14 +1667,12 @@ local function StartBlizzardGuard()
     end)
 end
 
--- ---- 更新触发（2026-10-28 补强）------------------------------------------------
--- 玩家报"背包物品更新不及时"：本客户端 BAG_UPDATE 覆盖不全（邮件取件 / 商人购买后
--- 窗口停在旧内容，要重开背包才更新）。三层保险：
---   ① 事件（Initialize 里注册；EventBus 对本客户端不认识的事件名会静默跳过，零成本）；
---   ② 公开刷新入口 M:Refresh()（其它模块 / /mui bags refresh 显式触发）；
---   ③ 开窗期间的签名轮询：每 0.5s 对一次"槽位=itemID x 数量"指纹，变了才重建 ——
---      "及时"最终不赌事件派发（本客户端事件缺口已经不止一次：PLAYER_REGEN_* 当拍
---      标志是旧值、事件不补发，见 HANDOFF 3.26）。
+-- ---- 更新触发 -------------------------------------------------------------------
+-- 本客户端 BAG_UPDATE 覆盖不全（邮件取件 / 商人购买后窗口停在旧内容）。三层保险：
+--   ① 事件（EventBus 对本客户端不认识的事件名静默跳过，零成本）；
+--   ② 公开入口 M:Refresh()；
+--   ③ 开窗期间每 0.5s 对一次"槽位 = itemID x 数量"指纹，变了才重建 ——
+--      不赌事件派发（本客户端事件缺口不止一次，见 HANDOFF 3.26）。
 local POLL_INTERVAL = 0.5
 
 --- 轻量指纹：一组背包槽位的 itemID+数量串。只读数量字段，不碰贴图/链接。
@@ -1843,9 +1699,8 @@ end
 
 local pollSubId, bagSig, bankSig
 
--- 战斗里 reload 的收尾：模板物品按钮不能出生（AcquireButton 返回 nil），窗口只剩标题；
--- 而签名轮询只认"背包内容指纹"——空窗口和满窗口的指纹一样，所以脱战后**不会**自己补。
--- 这里强制把指纹清掉并重建一次（玩家 2026-10-31 报的那条就是这个缺口）。
+-- 战斗里 reload 的收尾：模板按钮不能出生，窗口只剩标题；而空窗口与满窗口的指纹一样，
+-- 脱战后不会自己补 —— 这里强制清指纹重建一次。
 EventBus:Register("PLAYER_REGEN_ENABLED", function()
     if not ns:IsModuleEnabled("Bags") then return end
     bagSig, bankSig = nil, nil
