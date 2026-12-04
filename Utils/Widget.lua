@@ -23,6 +23,41 @@ local Scheduler = ns.Scheduler  -- Scheduler.lua 在本文件之前加载（见 
 
 local Widget = {}
 
+-- Skin:Rollback 的登记入口（Utils 在 Skin 之前加载，运行期取，不在加载期抓局部）。
+local function SkinRecord(fn)
+    if ns.Skin and type(ns.Skin.Record) == "function" then ns.Skin:Record(fn) end
+end
+
+--- 状态钩覆盖（EUI `ThumbWatcher` 同款：Enable / Disable / SetEnabled 三个入口都钩）。
+--- 只给**我们自建**的控件用：暴雪对象钩方法槽 = 写字段 = 污染调用链（AGENTS 明禁）。
+--- 回调必须只读状态 + 重涂我们自己的背板；钩本身是 post-call，卸载不了，所以回滚只关旗标。
+--- 返回是否装成；任一入口失败都按失败处理，让调用方保留轮询兜底。
+function Widget:StateHooks(frame, fn)
+    if not frame or type(fn) ~= "function" or type(hooksecurefunc) ~= "function" then return false end
+    local installed = Marked(frame, "stateHooks")
+    if installed == fn then return true end
+    if installed and installed ~= fn then return false end
+
+    local active = true
+    local function onState() if active then fn() end end
+    local okAll = true
+    for _, name in ipairs({ "Enable", "Disable", "SetEnabled" }) do
+        if type(frame[name]) == "function" then
+            local ok = pcall(hooksecurefunc, frame, name, onState)
+            if not ok then okAll = false end
+        end
+    end
+    if not okAll then
+        -- 已挂上的那几个入口卸不掉：先停旗，避免"钩成功一半 + 轮询兜底"双份重涂。
+        active = false
+        return false
+    end
+
+    Mark(frame, "stateHooks", fn)
+    SkinRecord(function() active = false; Mark(frame, "stateHooks", nil) end)
+    return true
+end
+
 -- 主题参数常量：单点定义。bgAlpha **不**收进来：0.9/0.92/0.85/0.55/0.6/0.25 各按表面语义挑（面板 / 施法条 / 条底 / 按钮底）。
 Widget.BORDER   = 1   -- 1px Monet 发丝边（框 / 条 / 牌 / 按钮的内嵌边）
 -- 文字行与条顶边之间的空隙。单一来源（Nameplates / UnitFrames 都读它），别在调用点再写裸 3。
@@ -253,9 +288,14 @@ local function VisibilityOf(frame, src)
     return false, false
 end
 
+--- poll 的可见性缓存：与 hover / show 同口径 0.3s。12-04 归因证实框架每拍开销的大头是
+--- VisibilityOf 的两次 pcall；poll 默认 0.2s 一拍 ⇒ 缓存后读次数减半以上。
+local pollVis = setmetatable({}, { __mode = "k" })
+
 --- 受限窗口换边（进战斗 / 脱战 / 地图 / 聊天锁定…）时把手里的框全部放行，下一拍各真读一次；Utils 比 Core 先加载，只能订阅内部事件。
 ns.EventBus:Register("MONETUI_RESTRICTION_CHANGED", function()
     for frame in pairs(pausedUntil) do pausedUntil[frame] = nil end
+    for frame in pairs(pollVis) do pollVis[frame] = nil end
 end)
 
 --- 现在哪些框被暂停了 + 各自是谁登记的（`/mui restrict` 用）：告警每框只印一条、很快被聊天顶掉，这本账一直在。
@@ -435,8 +475,23 @@ function Widget:ShowWatch(frame, fn)
     return fn
 end
 
+--- dev 归因：登记点取一行 debugstack（发布版不进这段，连 debugstack 都不问）。
+--- 按"文件:行"聚合：同一处给多个框挂回调也算同一路，正好回答"哪一类订阅最贵"。
+local function CallbackSite()
+    if not ns.dev or type(_G.debugstack) ~= "function" then return nil end
+    -- pcall 不算栈层：1=debugstack, 2=CallbackSite, 3=PollWatch, 4=真正的登记处。
+    local ok, at = pcall(_G.debugstack, 4, 1, 1)
+    if not ok or type(at) ~= "string" then return nil end
+    -- debugstack 末尾带 `...下一层` 和尾换行：只取首行，才是这一个登记点。
+    at = at:gsub("[\r\n].*$", "")
+    at = at:gsub("Interface[/\\]AddOns[/\\]MonetUI[/\\]", ""):gsub("^%s+", "")
+    return at ~= "" and at or nil
+end
+
 --- 通用轮询：默认每 0.2 秒对登记的框调一次 fn，第三个参数给每个回调**自己的间隔**（秒）。2026-12-03：与 hoverWatch / showWatch 对齐成弱键。
 local pollWatch, pollId = setmetatable({}, { __mode = "k" }), nil
+-- 每拍每个到期的框都 Snapshot 一张表 ⇒ 纯分配开销。驱动是单线程且不重入：一块复用表即可。
+local pollSnap = {}
 local POLL_INTERVAL = 0.2
 --- 驱动帧自己的门：早先它**每帧**走一遍 pollWatch（每拍每框两次 pcall），几十次/帧换来的回调最快也只 0.2 秒一次。
 --- 2026-11-07 起改用**绝对到期时间**（`cb.due`）：不在期的框连可见性都不读，门槛只决定"多久看一次到期表"。
@@ -467,6 +522,14 @@ function Widget:PollWatch(frame, fn, interval)
     end
     local entry = { fn = fn, interval = tonumber(interval) or POLL_INTERVAL,
                     due = (GetTime() or 0) + (tonumber(interval) or POLL_INTERVAL) }
+    -- dev 计时壳：只包执行，不动 entry.fn 的身份（Unwatch 按原 fn 匹配）；发布版 ns.dev=false，
+    -- Profile 壳根本不生成，热路径零开销。key 带登记点，/mui perf 直接看是哪一路最贵。
+    if ns.dev and type(Scheduler.Profile) == "function" then
+        local site = CallbackSite()
+        if site then
+            entry.profiled = Scheduler:Profile("widget:poll:" .. site, "轮询:" .. site, fn)
+        end
+    end
     list[#list + 1] = entry
     if pollId then return entry end
     pollId = Scheduler:Every(POLL_TICK * 1000, function()
@@ -482,15 +545,25 @@ function Widget:PollWatch(frame, fn, interval)
             end
             if due then
                 local shown, readable
-                if type(f) == "table" and f.IsVisible then shown, readable = VisibilityOf(f, "poll") end
+                local vis = pollVis[f]
+                if vis and now < vis.untilTime then
+                    shown, readable = vis.shown, vis.readable
+                else
+                    if type(f) == "table" and f.IsVisible then shown, readable = VisibilityOf(f, "poll") end
+                    if not vis then vis = {}; pollVis[f] = vis end
+                    vis.shown, vis.readable, vis.untilTime = shown, readable, now + WATCH_VIS_TTL
+                end
                 -- **快照**：回调里可能自己 `Widget:Unwatch`，`table.remove` 掉正在遍历的 `cbs` ⇒ `cbs[i]` 直接是 nil。
-                local snap = Snapshot(cbs)
+                -- 复用同一张表（驱动单线程不重入），先清旧尾再拷当前批，避免每拍分配。
+                for i = #pollSnap, 1, -1 do pollSnap[i] = nil end
+                for i = 1, #cbs do pollSnap[i] = cbs[i] end
+                local snap = pollSnap
                 for i = 1, #snap do
                     local cb = snap[i]
                     if Live(cb) and now >= cb.due then
                         if shown and readable then
                             cb.due = now + cb.interval
-                            pcall(cb.fn, f)
+                            pcall(cb.profiled or cb.fn, f)
                         else
                             -- 隐藏 / 读不出来：**不累加间隔**，0.3 秒后再看一次（既不补执行一堆，也不拖满一个周期）。
                             cb.due = now + POLL_HIDDEN_RETRY

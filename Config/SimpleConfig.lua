@@ -175,7 +175,7 @@ local function MakeCheckbox(parent, label, yOffset, getter, setter)
         cb:SetChecked(getter() and true or false)
     end
     -- 自建复选框不加入 MonetUI 的回滚清单。
-    SkinOwn(function() if ns.Skin then ns.Skin:CheckButton(cb) end end)
+    SkinOwn(function() if ns.Skin then ns.Skin:CheckButton(cb, { stateHooks = true }) end end)
 
     local text = Widget:Font(parent, 12, "pixel", "neutral", "LEFT")
     text:SetPoint("LEFT", cb, "RIGHT", 6, 0)

@@ -172,9 +172,9 @@ has(skin, /Widget:HoverWatch\(control, apply, apply, function\(\)\s*\n\s*pressed
     'OnDown 走 HoverWatch 轮询（不再 HookScript）');
 has(skin, /pressed = false; apply\(\)\s*\n\s*end\)/, 'OnUp 走 HoverWatch 轮询');
 check('不再往暴雪控件挂 OnDown/OnUp 脚本', !/HookScript\("OnDown"|HookScript\("OnUp"/.test(skin));
-check('不再 hooksecurefunc 控件 Enable', !/hooksecurefunc\(control, "Enable"/.test(skin));
-has(skin, /Widget:PollWatch\(control, function\(\)[\s\S]{0,400}IsEnabled/,
-    'enabled 状态走 PollWatch（暴雪切状态不经过任何脚本，只能比）');
+check('不再在 Skin.lua 里直接 hooksecurefunc', !/hooksecurefunc\(/.test(codeOnly(skin)));
+has(skin, /Widget:PollWatch\(control, checkState\)/,
+    'enabled 兜底仍走 PollWatch（自建控件改走 StateHooks，暴雪控件只能比状态）');
 // 2026-11-12 校准：Skin:Button 的 self:ControlState 在 L1287，函数头在 L1251，
 // 旧的 1200 字符窗已经量不到（CheckButton 那条用 2500 一直过）。按函数体实际长度给。
 check('ControlState 从不在 Skin:Button 里被跳过',
@@ -600,12 +600,75 @@ check('品质驱动的等级/冷却复用当拍已解析的 itemKey',
 if (cropDriver) {
   const b = cropDriver[1];
   check('每拍读遮罩数，>0 就补摘（不再只摘第一次）',
-        /GetNumMaskTextures/.test(b) && /n > 0 then CropMasksOff\(icon\)/.test(b));
+        /GetNumMaskTextures/.test(b) && /n > 0 then\s*\n?\s*CropMasksOff\(icon\)/.test(b)
+        || /n > 0 then CropMasksOff\(icon\)/.test(b));
   check('补摘排在 SetTexCoord 之前', b.indexOf('CropMasksOff(icon)') < b.indexOf('icon.SetTexCoord, icon, c[1]'));
+  check('遮罩数量也过 Secrets.Number（机密数不能直接比较）',
+        /local n = Secrets\.Number\(rawN\)/.test(b) && /if n and n > 0 then/.test(b));
+  // 12-04：隐藏图标跳过 + 稳定退避（实机「皮肤:裁切」4067 次 / 7.45s）。
+  check('隐藏图标早退（IsShown 机密布尔走 Secrets.Bool）',
+        /pcall\(icon\.IsShown, icon\)/.test(b) && /hidden = not Secrets\.Bool\(shown, true\)/.test(b)
+        && /if not hidden and \(/.test(b));
+  check('退避计数放弱键旁表（绝不写暴雪贴图字段）',
+        /local cropIdle = setmetatable\(\{\}, \{ __mode = "k" \}\)/.test(skin));
+  check('遮罩回流 / 坐标漂移立即回 0.5s 复查',
+        /st\.stable, st\.next = 0, cropTick \+ 1/.test(b)
+        && /if masked or drifted then/.test(b));
+  check('连续 4 拍干净才退避到 2s',
+        /CROP_STABLE_TICKS = 4/.test(skin) && /CROP_IDLE_TICKS = 4/.test(skin)
+        && /st\.next = cropTick \+ \(st\.stable >= CROP_STABLE_TICKS and CROP_IDLE_TICKS or 1\)/.test(b));
 }
 const cropIcon = /function Skin:CropIcon\(icon, x0, x1, y0, y1\)([\s\S]*?)\nend/.exec(skin);
 check('CropIcon 走同一个摘遮罩入口', !!cropIcon && /CropMasksOff\(icon\)/.test(cropIcon[1])
       && !/Skin:StripMasks\(icon\)/.test(cropIcon[1]));
+
+// 12-04：EUI 覆盖策略只给自建控件用，暴雪控件仍轮询。
+const stateHooks = /function Widget:StateHooks\(frame, fn\)([\s\S]*?)\nend/.exec(widget);
+check('Widget:StateHooks 已定义（自建控件的三入口覆盖）', !!stateHooks);
+if (stateHooks) {
+  const b = stateHooks[1];
+  check('钩 Enable / Disable / SetEnabled 三个入口（Disable/Enable 不走 SetEnabled）',
+        /"Enable", "Disable", "SetEnabled"/.test(b) && /hooksecurefunc, frame, name, onState/.test(b));
+  check('幂等：同 fn 不重复钩，异 fn 不抢',
+        /if installed == fn then return true end/.test(b) && /if installed and installed ~= fn then return false end/.test(b));
+  check('全部入口 pcall 成功才装成（失败停旗并让调用方留轮询兜底）',
+        /local okAll = true/.test(b) && /if not ok then okAll = false end/.test(b)
+        && /if not okAll then/.test(b) && /active = false/.test(b));
+  check('回滚只停旗标（安全钩不可卸载）',
+        /local active = true/.test(b) && /if active then fn\(\) end/.test(b)
+        && /SkinRecord\(function\(\) active = false/.test(b));
+}
+const controlState = /function Skin:ControlState\(control, opts\)([\s\S]*?)\nend/.exec(skin);
+check('ControlState 默认仍轮询（只有 opts.stateHooks 才改钩）',
+      !!controlState && /if not \(opts\.stateHooks and Widget:StateHooks\(control, checkState\)\) then\s*\n\s*Widget:PollWatch\(control, checkState\)/.test(controlState[1]));
+check('自建配置勾 / 信息栏勾启用 StateHooks',
+      /Skin:CheckButton\(cb, \{ stateHooks = true \}\)/.test(srcOf('Config/SimpleConfig.lua'))
+      && /CheckButton, ns\.Skin, check, \{ stateHooks = true \}/.test(srcOf('Modules/InfoBar/Currency.lua')));
+
+// 12-04：dev 轮询回调归因（发布版零开销）。
+console.log('\n[27] dev 回调归因探针');
+const pollWatch = /function Widget:PollWatch\(frame, fn, interval\)([\s\S]*?)\nend/.exec(widget);
+check('PollWatch 已定义', !!pollWatch);
+if (pollWatch) {
+  const b = pollWatch[1];
+  check('登记点取一行 debugstack，按文件:行聚合',
+        /local function CallbackSite\(\)/.test(widget) && /debugstack, 4, 1, 1/.test(widget)
+        && /at:gsub\("\[\\r\\n\]\.\*\$", ""\)/.test(widget)
+        && /local site = CallbackSite\(\)/.test(b));
+  check('只在 dev 且有 Profile 时套计时壳',
+        /if ns\.dev and type\(Scheduler\.Profile\) == "function" then/.test(b)
+        && /entry\.profiled = Scheduler:Profile\(/.test(b));
+  check('entry.fn 留原函数身份（Unwatch 不失效）',
+        /local entry = \{ fn = fn,/.test(b) && /pcall\(cb\.profiled or cb\.fn, f\)/.test(widget));
+}
+check('发布版不进 debugstack / Profile 路径', /if not ns\.dev or type\(_G\.debugstack\)/.test(widget));
+check('poll 可见性读有 0.3s TTL 缓存，受限换边即清',
+      /local pollVis = setmetatable\(\{\}, \{ __mode = "k" \}\)/.test(widget)
+      && /for frame in pairs\(pollVis\) do pollVis\[frame\] = nil end/.test(widget)
+      && /vis\.shown, vis\.readable, vis\.untilTime = shown, readable, now \+ WATCH_VIS_TTL/.test(widget));
+check('poll 快照表复用（每拍不再新建表）',
+      /local pollSnap = \{\}/.test(widget) && /for i = 1, #cbs do pollSnap\[i\] = cbs\[i\] end/.test(widget)
+      && /local snap = pollSnap/.test(widget));
 
 // 11-27：人物面板装备格的耐久百分比（品质边框已由 ItemQualityBorder 统一画）。
 console.log('\n[20] 角色装备格：品质边 + 耐久');

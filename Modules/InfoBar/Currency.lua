@@ -489,7 +489,7 @@ local function BuildPanel()
         check:SetSize(16, 16)
         check:SetPoint("LEFT", button, "LEFT", 0, 0)
         check:EnableMouse(false)
-        if ns.Skin then pcall(ns.Skin.CheckButton, ns.Skin, check) end
+        if ns.Skin then pcall(ns.Skin.CheckButton, ns.Skin, check, { stateHooks = true }) end
 
         local icon = button:CreateTexture(nil, "ARTWORK")
         icon:SetSize(16, 16)

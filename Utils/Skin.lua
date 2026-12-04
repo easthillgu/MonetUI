@@ -1538,15 +1538,11 @@ function Skin:ControlState(control, opts)
         Widget:Refresh(bg)
     end
 
-    -- **不再 HookScript / hooksecurefunc**：两个都会往暴雪框体的脚本/方法槽里写东西，把框体标脏（法术书图标那条 OnIconEnter → ClearOnBarHighlightMarks 就是这么被污染的）。
-    -- 改用轮询：hover/down/up 由 Widget:HoverWatch 提供，enabled 状态每 0.2 秒比一次。
+    -- **暴雪控件绝不 HookScript / hooksecurefunc**：两个都会往暴雪框体的脚本/方法槽里写东西，把框体标脏（法术书图标那条 OnIconEnter → ClearOnBarHighlightMarks 就是这么被污染的）。
+    -- 自建控件（opts.stateHooks）走 Widget:StateHooks 的三入口覆盖：Enable / Disable / SetEnabled 都回调，
+    -- 免掉 0.2s 轮询；钩不上就留轮询兜底。hover/down/up 仍走 HoverWatch（那三个入口没有可钩的方法）。
     local lastEnabled = nil
-    Widget:HoverWatch(control, apply, apply, function()
-        pressed = true; apply()
-    end, function()
-        pressed = false; apply()
-    end)
-    Widget:PollWatch(control, function()
+    local function checkState()
         local enabled = true
         if type(control.IsEnabled) == "function" then
             local ok, value = pcall(control.IsEnabled, control)
@@ -1556,7 +1552,15 @@ function Skin:ControlState(control, opts)
             lastEnabled = enabled
             apply()
         end
+    end
+    Widget:HoverWatch(control, apply, apply, function()
+        pressed = true; apply()
+    end, function()
+        pressed = false; apply()
     end)
+    if not (opts.stateHooks and Widget:StateHooks(control, checkState)) then
+        Widget:PollWatch(control, checkState)
+    end
 
     apply()
 end
@@ -1641,7 +1645,8 @@ function Skin:Button(button, opts)
     end
 
     self:HoverHighlight(button, { alpha = opts.borderAlpha or 1 })
-    self:ControlState(button, { alpha = opts.borderAlpha or 1, bgAlpha = opts.bgAlpha or 0.9 })
+    self:ControlState(button, { alpha = opts.borderAlpha or 1, bgAlpha = opts.bgAlpha or 0.9,
+                                stateHooks = opts.stateHooks })
     return button
 end
 
@@ -3094,7 +3099,8 @@ function Skin:CheckButton(check, opts)
 
     -- The stock highlight is gone, so hover feedback rides on the plate border.
     self:HoverHighlight(check, { alpha = (opts and opts.borderAlpha) or 1 })
-    self:ControlState(check, { alpha = (opts and opts.borderAlpha) or 1, bgAlpha = (opts and opts.bgAlpha) or 0.55 })
+    self:ControlState(check, { alpha = (opts and opts.borderAlpha) or 1, bgAlpha = (opts and opts.bgAlpha) or 0.55,
+                               stateHooks = opts and opts.stateHooks })
 
     local text = self:GetText(check) or check.Text
     if text then self:Font(text, (opts and opts.size) or 12, "pixel", nil, "neutral") end
@@ -3131,7 +3137,8 @@ function Skin:RadioButton(radio, opts)
     end
 
     self:HoverHighlight(radio, { alpha = (opts and opts.borderAlpha) or 1 })
-    self:ControlState(radio, { alpha = (opts and opts.borderAlpha) or 1, bgAlpha = (opts and opts.bgAlpha) or 0.55 })
+    self:ControlState(radio, { alpha = (opts and opts.borderAlpha) or 1, bgAlpha = (opts and opts.bgAlpha) or 0.55,
+                               stateHooks = opts and opts.stateHooks })
 
     local text = self:GetText(radio) or radio.Text
     if text then self:Font(text, (opts and opts.size) or 12, "pixel", nil, "neutral") end
@@ -3379,6 +3386,11 @@ end
 --- **不 hooksecurefunc(icon, "SetTexture")**：那会让暴雪每次换贴图都跑我们的代码、把链标脏（后果是 `Tainted value written to global ON_BAR_HIGHLIGHT_MARKS` ← `SpellBookItem.lua:521 OnIconEnter`，之后所有
 --- 动作按钮的施法高亮更新都被拒）。改成自己的驱动帧每 0.5 秒重压 texcoord。
 local cropped = setmetatable({}, { __mode = "k" })
+-- 退避计数放旁表：绝不往暴雪贴图写字段。
+local cropIdle = setmetatable({}, { __mode = "k" })
+local cropTick = 0
+local CROP_STABLE_TICKS = 4   -- 连续 4 拍（2s）无漂移才退避
+local CROP_IDLE_TICKS = 4     -- 退避后每 4 拍（2s）复查
 local cropId
 
 --- 摘掉一张贴图上的**全部**遮罩，返回被摘掉的清单（供回滚重新挂回）。
@@ -3447,17 +3459,45 @@ end
 local function EnsureCropDriver()
     if cropId then return end
     cropId = Scheduler:Every(500, function()
+        cropTick = cropTick + 1
         for icon, c in pairs(cropped) do
             if type(icon.SetTexCoord) == "function" then
-                -- **每拍都要看遮罩有没有被挂回来**：有些模板在贴图更新时重新 AddMaskTexture，而带遮罩的贴图 SetTexCoord 会被客户端直接拒（"Cannot set tex coords
-                -- when texture has mask"）。以前这里用 `stripped[icon]` 只摘第一次，之后遮罩一回来裁剪就永久失效 —— 这正是"LoD 图标裁切失效"的第二条根因。
-                if type(icon.GetNumMaskTextures) == "function" then
-                    local okN, n = pcall(icon.GetNumMaskTextures, icon)
-                    if okN and type(n) == "number" and n > 0 then CropMasksOff(icon) end
+                local st = cropIdle[icon]
+                -- 隐藏的图标不做任何读写：LoD 窗口没开时账上有几十个图标，全在空转。
+                -- 读不出来（forbidden）照旧处理，不能因为一次读失败就永久停摆。
+                local hidden = false
+                if type(icon.IsShown) == "function" then
+                    local okS, shown = pcall(icon.IsShown, icon)
+                    -- 受限时 IsShown 会返回机密布尔：直接 `shown == false` 就是一次被拦的比较
+                    -- （实机 12-04「Scheduler 订阅 #10」）。交给 Secrets.Bool，机密按可见处理。
+                    if okS and type(shown) == "boolean" then hidden = not Secrets.Bool(shown, true) end
                 end
-                -- 清单#6：坐标没漂移就不重压 —— 省掉常态下每 0.5s 对全部裁切图标的上百次无条件 SetTexCoord（行为等价：漂移时照旧写）。
-                if CropDrifted(icon, c) then
-                    pcall(icon.SetTexCoord, icon, c[1], c[2], c[3], c[4])
+                if hidden and st then st.stable, st.next = 0, 0 end
+                if not hidden and (not st or cropTick >= st.next) then
+                    if not st then st = { stable = 0, next = 0 }; cropIdle[icon] = st end
+                    -- **每拍都要看遮罩有没有被挂回来**：有些模板在贴图更新时重新 AddMaskTexture，而带遮罩的贴图 SetTexCoord 会被客户端直接拒（"Cannot set tex coords
+                    -- when texture has mask"）。以前这里用 `stripped[icon]` 只摘第一次，之后遮罩一回来裁剪就永久失效 —— 这正是"LoD 图标裁切失效"的第二条根因。
+                    local masked = false
+                    if type(icon.GetNumMaskTextures) == "function" then
+                        local okN, rawN = pcall(icon.GetNumMaskTextures, icon)
+                        local n = Secrets.Number(rawN)   -- 数量也可能是机密数，先过值级门
+                        if n and n > 0 then
+                            CropMasksOff(icon)
+                            masked = true
+                        end
+                    end
+                    -- 清单#6：坐标没漂移就不重压 —— 省掉常态下每 0.5s 对全部裁切图标的上百次无条件 SetTexCoord（行为等价：漂移时照旧写）。
+                    local drifted = CropDrifted(icon, c)
+                    if drifted then
+                        pcall(icon.SetTexCoord, icon, c[1], c[2], c[3], c[4])
+                    end
+                    -- 连续 N 拍无漂移 / 无遮罩回流才退避；任一信号出现就回 0.5s 复查，最多晚一拍。
+                    if masked or drifted then
+                        st.stable, st.next = 0, cropTick + 1
+                    else
+                        st.stable = st.stable + 1
+                        st.next = cropTick + (st.stable >= CROP_STABLE_TICKS and CROP_IDLE_TICKS or 1)
+                    end
                 end
             end
         end
