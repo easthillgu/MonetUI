@@ -7,9 +7,8 @@ local Toggle     = AB.Toggle
 local BindingFor = AB.BindingFor
 
 --- 快捷键太长会顶出按钮（SHIFT-1、MOUSEWHEELUP…），缩成 s1 / MU 这类写法。
---- 修饰键和按键**分两段处理**。以前是一条 gsub 链，跨段命中过：`BUTTON` → M 作用在
---- LEFTBUTTON 上把 M 拼到尾巴（按钮角实测显示 `LEFTM`），而往链尾追加 UP / DOWN / LEFT
---- 又会把 PAGEDOWN 缩成 PAGED、LEFTBRACKET 缩成 LBRACKET。所以先按 `-` 切段，
+--- 修饰键和按键**分两段处理**（不能一条 gsub 链）：链式替换会跨段命中 —— `BUTTON` → M 把
+--- LEFTBUTTON 拼成 LEFTM，追加 UP/DOWN 又会把 PAGEDOWN 缩成 PAGED。先按 `-` 切段，
 --- 修饰段查前缀表、按键段查 token 表，认不出的一段原样留着。
 local KEY_MODIFIER = {
     SHIFT = "s", CTRL = "c", CONTROL = "c", ALT = "a", META = "m", COMMAND = "m",
@@ -30,8 +29,7 @@ local KEY_TOKEN = {
 local function ShortenKeyPart(seg)
     local token = KEY_TOKEN[seg]
     if token then return token end
-    -- "词 + 后缀" 的两类：侧键 BUTTON4、小键盘 NUMPAD7。旧写法无条件 gsub 前缀，
-    -- 于是 LEFTBUTTON 被拼成 LEFTM；这里只认**以它开头**的段，后缀继续查同一张表
+    -- "词 + 后缀"：侧键 BUTTON4、小键盘 NUMPAD7。只认以它开头的段，后缀继续查同一张表
     -- （NUMPADENTER → N + En，NUMPADSLASH → N + /）。
     local rest = seg:match("^BUTTON(.+)$")
     if rest then return "M" .. ShortenKeyPart(rest) end
@@ -49,8 +47,7 @@ local function ShortenKey(text)
         out[#out + 1] = KEY_MODIFIER[seg] or ShortenKeyPart(seg)
     end
     if #out == 0 then return text end
-    -- 段与段之间**不加**分隔符：旧写法把 `SHIFT%-` 连字符一起吃掉，出来的就是 s1 / csA，
-    -- 而 `s-1` 这种写法在 12px 字号下更容易顶出按钮，还会让 SHIFT-MINUS 读成 "s--"。
+    -- 段间**不加**分隔符：带连字符的 `s-1` 在 12px 下更容易顶出按钮，SHIFT-MINUS 会读成 "s--"。
     return table.concat(out, "")
 end
 

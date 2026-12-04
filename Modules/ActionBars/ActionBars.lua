@@ -366,12 +366,10 @@ M.SlotOf = SlotOf
 --- 全部 pcall：这个客户端对受保护按钮的某些方法会拒绝，失败就保持原生样子，不能崩。
 --- 收养按钮的图标：内缩 1px + 裁掉暴雪那 8% 边框，并且**摘掉 IconMask**。
 ---
---- **为什么以前"看起来没裁切"**：ActionButtonTemplate 的 `.icon` 被一块 MaskTexture 套着
---- （`IconMask`，atlas `UI-HUD-ActionBar-IconFrame-Mask`，SmallActionButtonMixin_OnLoad 里固定
---- SetSize(45,45)）。SetTexCoord 只改采样区域，那圈"图标框"遮罩照样画在图标上，而且它固定
---- 45×45、我们的按钮只有 28–30 —— 所以看上去还是暴雪那个带框的样子。
---- 先 RemoveMaskTexture；摘不掉就把遮罩缩到按钮大小兜底。
---- 成功才写 `adoptedIcon` 标记，图标晚到（或当时还没建出来）会由下面的轮询重试。
+--- **为什么"看起来没裁切"**：ActionButtonTemplate 的 `.icon` 被一块 MaskTexture（`IconMask`）
+--- 套着，SetTexCoord 只改采样区域，那圈"图标框"遮罩照样画在图标上，而且固定 45×45、
+--- 我们的按钮只有 28–30。先 RemoveMaskTexture；摘不掉就把遮罩缩到按钮大小兜底。
+--- 成功才写 `adoptedIcon` 标记，图标晚到会由下面的轮询重试。
 local function EnsureAdoptedIcon(btn)
     if not btn or GetFFD(btn).adoptedIcon then return end
 
@@ -448,15 +446,12 @@ local function EnsureAdoptedIcon(btn)
     GetFFD(btn).adoptedIcon = icon
 end
 
---- 暴雪在动作按钮上叠的**全部**美术层：把它们全压成 alpha 0（只压、不 Hide、不写字段）。
---- 以前只压了 5 层，漏掉的正好是最容易看见的几张：
----   * SlotArt      —— 槽位底纹（ui-hud-actionbar-iconframe-slot，铺满整格）
----   * CheckedTexture —— 自动施法开启时按钮是"选中"态，这张 hover 图会盖在图标上
----   * Highlight/Pushed/NewAction/SpellHighlight —— 悬停 / 按下 / 新技能 / 高亮
---- 玩家 2026-10-30 报"裁切有了，但暴雪那层贴图还在"就是这几张。
---- 暴雪自己的刷新有时会把 alpha 写回 1，所以收养按钮上有一次 2 秒的低频重压。
---- 名单里的每一张都在本客户端实机存在（`/mui actionbars probe art`）。
---- **不在这里**的两个名字：`AutoCastShine` / `AutoCastable` 本客户端根本没有（探针实机确认），
+--- 暴雪在动作按钮上叠的**全部**美术层：全压成 alpha 0（只压、不 Hide、不写字段）。
+--- 漏一层就是玩家看到"裁切有了，但暴雪那层贴图还在"—— SlotArt / CheckedTexture /
+--- Highlight / Pushed / NewAction / SpellHighlight 是最容易看见的几张。
+--- 暴雪自己的刷新有时把 alpha 写回 1，所以收养按钮上有一次 2 秒的低频重压。
+--- 名单每张都在本客户端实机存在（`/mui actionbars probe art`）。
+--- **不在这里**的两个名字：`AutoCastShine` / `AutoCastable` 本客户端根本没有；
 --- 自动施法的美术全在 `AutoCastOverlay` 的子件里。整块 overlay 不能压 —— 它的 `Corners`
 --- 是"这个技能可以自动施法"的角标，要留着；旋转蚂蚁由 PetBar 的 SuppressAutoCastShine 单压。
 local ADOPTED_ART = {
@@ -635,8 +630,8 @@ local function SkinAdoptedButton(btn)
         Widget:PollWatch(btn, MaintainAdoptedButton, 2)
     end
 
-    -- 收养按钮（宠物/姿态）的热键与堆叠数：和自绘按钮同一套 —— Super Effective + 主题色
-    -- （2026-10-30 玩家要求）。暴雪自己的 FontString，只调字体与颜色，不写字段。
+    -- 收养按钮（宠物/姿态）的热键与堆叠数：和自绘按钮同一套字体与边框色。
+    -- 暴雪自己的 FontString，只调字体与颜色，不写字段。
     ApplyAdoptedTextStyle(btn, data)
 
     -- 冷却**交给暴雪自己**：我们那套渲染会给它的冷却框 SetHideCountdownNumbers(true) 再自己画字，
@@ -957,7 +952,7 @@ function M:Apply()
                     -- 和长出来的 Bar4 叠在一起。
                     AB.PositionBar(bar)
                     AB.SetBarShown(bar, true)
-                    -- 和宠物条同一套"平时 0.3 / 悬停 1"（玩家 2026-10-26 要求，见 SetupHoverOnly）。
+                    -- 和宠物条同一套"平时 0.3 / 悬停 1"（见 SetupHoverOnly）。
                     AB.SetupHoverOnly(bar, def.hover and Config().stanceHover ~= false)
                 else
                     AB.SetBarShown(bar, false)

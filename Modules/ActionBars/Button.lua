@@ -62,16 +62,11 @@ local function BuildButtonIcon(button)
 end
 
 -- 热键 / 堆叠数 / 宏名三个文本。
--- 字体与颜色（2026-10-30 → 2026-11-01 玩家定迭代）：
---   * 2026-10-30：三个都用 Super Effective + **主题色**（edge 槽），对比度由 OUTLINE 兜底。
---   * 2026-11-01：字体政策改为"字号说了算"——这些是 ≤14px 的偏小文字，走 `Media:FontFor`
---     "key 不再决定字体"的新口径（热键/堆叠/宏名 → `pixel`，冷却时间 → `cooldown` 例外）。
---   * 2026-11-01：颜色不再写死 `"edge"`，跟随「边框颜色」设置（`Color:GetBorder()`），
---     再提亮一档（`TEXT_BRIGHTEN`）压在暗底上看得清。
+-- 字体：≤14px 的偏小文字走 `Media:FontFor`（热键/堆叠/宏名 → pixel，冷却时间 → cooldown）。
 --- 动作条文字色（热键 / 堆叠数 / 宏名）：**跟随边框槽，再提亮一档**。
 ---
 --- 不写死 `edge`：边框色由「边框颜色」设置（`Color:GetBorder()`）决定，写死的话
---- 玩家把设置切到 ambient / highlight 时文字和边框就分家了（2026-11-01 玩家要求「跟随」）。
+--- 玩家把设置切到 ambient / highlight 时文字和边框就分家了。
 --- 提亮是为了小字压在暗底上看得清；`TEXT_BRIGHTEN` 是向白混合的量（0 = 原色，1 = 纯白）。
 local TEXT_BRIGHTEN = 0.35
 
@@ -90,9 +85,8 @@ local function ButtonTextColor()
     }
 end
 
---- 把 ButtonTextColor() 上到字体串。主题换了要重染：Widget:Font 只在创建时
---- 上一次色，没有主题重染链路，所以主题事件里走 M:UpdateHotkeys 重新上一遍。
---- （2026-11-28 清理：单条 butterfly 函数 TintButtonLabel 没人调用，改由 M:UpdateHotkeys 统一重染。）
+--- 把 ButtonTextColor() 上到字体串。Widget:Font 只在创建时上一次色，没有主题重染链路，
+--- 所以主题事件里走 M:UpdateHotkeys 重新上一遍。
 
 local function BuildButtonFonts(button)
     -- 热键
@@ -127,9 +121,7 @@ end
 
 -- 按下 / 悬停反馈贴图（默认必须是隐藏的）。
 local function BuildButtonFeedback(button)
-    -- 按下 / 悬停：默认**必须是隐藏的**，由按钮自己的事件来显隐。
-    -- 以前这两张贴图建出来就一直 shown（全仓没有一处切 visible），45% 黑 + 15% 白常年压在
-    -- 图标上：对比度掉一半、整体发灰发白。
+    -- 按下 / 悬停必须是隐藏的：建出来就 shown 会让 45% 黑 + 15% 白常年压在图标上，整体发灰。
     local pushed = button:CreateTexture(nil, "OVERLAY")
     pushed:SetPoint("TOPLEFT", button, "TOPLEFT", BORDER, -BORDER)
     pushed:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -BORDER, BORDER)
@@ -174,10 +166,8 @@ local function UpdateButtonContent(button, slot)
         pcall(button.icon.Hide, button.icon)
     end
 
-    -- 堆叠数量：本客户端的 C_ActionBar.GetActionDisplayCount 返回的是**字符串**
-    -- （use count 或充能数，超出上限时是 "*"，见 docs/api/FUNCTIONS.md），不是数字 ——
-    -- 以前判 type(count)=="number"，所以数字从来没显示出来过。
-    -- 受限环境下它整体是机密值，而机密串的 type() 照样是 "string"：判完类型必须再过
+    -- 本客户端 GetActionDisplayCount 返回**字符串**（use count / 充能数，超出上限是 "*"），
+    -- 不是数字。受限环境下整体是机密值，而机密串 type() 照样是 "string" ⇒ 判完类型必须再过
     -- issecretvalue，否则 SetText / 比较会抛 invalid value (secret)。
     local count
     if Toggle("showCount") and ActionBar and ActionBar.GetActionDisplayCount
@@ -237,10 +227,8 @@ end
 -- 托盘提示只打印一次（每个会话），不刷屏。
 local hintedFlyout
 
---- 拖出 / 拖入。动作条走 PickupAction/PlaceAction。
---- 这些全是受保护全局，战斗中会被客户端拒，所以一律先看 InCombatLockdown。
---- （宠物条不在这里：它收养的是暴雪 PetActionButton，拖放由暴雪自己处理，
----  原来的 isPet 分支在 def.pet 提前 return 之后就已经走不到了。）
+--- 拖出 / 拖入。动作条走 PickupAction/PlaceAction（受保护全局，战斗中会被拒，先看 InCombatLockdown）。
+--- 宠物条不在这里：收养的是暴雪 PetActionButton，拖放由暴雪自己处理。
 local function InstallDrag(bar, button, index)
     local data = GetFFD(button)
     if data.dragReady then return true end
@@ -301,8 +289,7 @@ local function EnsureFlyoutMixin(button)
         end
     end
     if not button.ClosePopup then
-        -- 托盘如果曾经挂在我们身上（旧版行为），这里仍要能干净放手，否则暴雪按钮再弹会撞
-        -- assertsafe("FlyoutPopup already has a button set.")。
+        -- 旧版可能把托盘挂在我们身上：这里要能干净放手，否则暴雪按钮再弹会撞 assertsafe。
         button.ClosePopup = function(self)
             local popup = _G.SpellFlyout
             if popup and popup.flyoutButton == self then

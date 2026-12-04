@@ -405,17 +405,10 @@ local function RestorePetArtRegion(button, key)
     return original
 end
 
---- 摁掉暴雪的旋转蚂蚁。暴雪每次刷新按钮状态都会把它再点亮，所以这里把方法本身换掉，
--- 顺带把已经点亮的旧动画停掉。
---- 关掉暴雪的自动施法旋转蚂蚁。
---- **只调方法，不写字段。** 以前这里做的是
----   overlay.monetShineSuppressed = true
----   overlay.monetShineUpdate = overlay.UpdateShineAnim
----   overlay.UpdateShineAnim = function() end
---- —— 三行都是往暴雪的 AutoCastOverlay 上写字段。本客户端按"键"判污染：写过就脏，
---- 之后暴雪自己的 PetActionButton:UpdateShownButtons → SetShown 在战斗中全被拒
---- （taint.log: "blocked in combat because of taint from MonetUI - PetActionButton5:SetShown()"）， -- TAINT-OK: 同上，注释非代码
---- 连带 PetActionBar/MainActionBar 的整体重排也被拒。停动画 + 藏起来就够了，不需要改它的函数。
+--- 摁掉暴雪的旋转蚂蚁：**只调方法，不写字段**。往 `AutoCastOverlay` 上写字段
+--- （monetShine* 或替换 UpdateShineAnim）会按"键"判污染 —— 之后暴雪自己的
+--- PetActionButton:UpdateShownButtons → SetShown 在战斗中全被拒（taint.log 有实案），
+--- 连带动作条整体重排也被拒。停动画 + 藏起来就够了。
 local function SuppressAutoCastShine(button)
     local overlay = button.AutoCastOverlay
     if not overlay then return end
@@ -445,9 +438,8 @@ end
 
 --- 槽位的三个状态（照 Andromeda pet-bar.lua:110 的取值顺序）：
 --- name, texture, isToken, isActive, autoCastAllowed, autoCastEnabled, spellID。
---- **注意位置**：isActive 是第 4 个、allowed 第 5、enabled 第 6。
---- 以前这里 pcall 后数了 6 个占位符，拿到的其实是 spellID —— 于是"有 spellID 就发光"，
---- 自动施法关掉的技能也会亮（2026-10-30 修正）。
+--- **注意位置**：isActive 第 4、allowed 第 5、enabled 第 6；把第 6 个当 spellID 会让
+--- "自动施法关掉的技能也发光"。
 local function PetActionState(index)
     if not GetPetActionInfo then return nil end
     local ok, _, _, _, isActive, allowed, enabled = pcall(GetPetActionInfo, index)
@@ -455,7 +447,7 @@ local function PetActionState(index)
     return isActive, allowed, enabled
 end
 
--- （2026-11-28 清理：PetAutoCastEnabled 从未被调用，自动施法状态改由引擎自己的按钮/像素环表达。）
+-- （PetAutoCastEnabled 已清理：自动施法状态改由引擎自己的按钮/像素环表达。）
 
 --- 「可自动施法」角标：照 Andromeda 的参数（12×12，右下角 +2/-2，贴图整幅不裁）。
 --- 本客户端挂在 `AutoCastOverlay.Corners` 上；老结构的 `button.AutoCastable` 在这里不存在
@@ -518,9 +510,8 @@ local function PetGlowSide(button, entry)
     return side
 end
 
---- 自动施法开启时的提示：**像素环**（照 Andromeda：自动施法只走 PixelGlow）。
---- 以前这里还把边框染成 highlight 色，参考插件并不这么做 —— 边框留给主题，
---- 状态信号只有两个：金色蒙版 = "当前生效的宠物动作"，像素环 = "这个技能已开自动施法"。
+--- 自动施法开启时的提示：**像素环**（照 Andromeda，只走 PixelGlow）。边框留给主题，
+--- 状态信号只有两个：金色蒙版 = 当前生效的宠物动作，像素环 = 已开自动施法。
 local function SetAutoCastLook(button, enabled)
     if not button then return end
     if GetFFD(button).autoCastLook == enabled then return end

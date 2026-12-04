@@ -65,12 +65,9 @@ local function IndexAtCursor(bar)
 end
 
 -- ---- 接住器的鼠标结算：一条共享轮询，不是每条动作栏一条 ------------------------
--- 以前 `EnsureDropCatcher` 给每颗接住器各注册一条 `Scheduler:Every(100, ...)`，并且
--- **从不注销**：`dropCatchers` 是弱键，但那条订阅的闭包抓着 catcher，条目实际永不回收。
--- barCount 默认 3、上限 8 ⇒ 常驻 30–80 拍/秒，每拍都要 InCombatLockdown +
--- UnitAffectingCombat + IsShown + GetCursorInfo —— 玩家从不拖东西时也照跑。
--- 现在整个模块只有一条：战斗门只判一次，账空了就自己摘订阅（Scheduler 的主框随之隐藏，
--- 空闲时一个回调都不跑），有新接住器再由 EnsurePoller 挂回来。
+-- 旧写法给每颗接住器各注册一条 100ms 订阅且从不注销（弱键表抓不住闭包）：3–8 条常驻
+-- 30–80 拍/秒，每拍 InCombatLockdown + UnitAffectingCombat + IsShown + GetCursorInfo。
+-- 现在整个模块只有一条：战斗门只判一次，账空了就摘订阅；有新接住器再由 EnsurePoller 挂回来。
 local pollId = nil
 local PollCatchers, EnsurePoller
 local pendingCatchers = {}
