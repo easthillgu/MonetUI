@@ -638,64 +638,129 @@ local function WatchVisibility(st, frame, now)
     return shown, readable
 end
 
+--- 状态落定 + 派发（HoverPass 与 OnEnter/OnLeave 事件共用）：`inside` 变了才跑 enter/leave。
+local function SettleInside(st, frame, inside, readable)
+    local list
+    if inside or inside ~= st.inside then
+        list = Snapshot(readable and st.list or idleList)
+    end
+    if inside == st.inside then return list end
+    st.inside = inside
+    if inside then
+        for i = 1, #list do
+            local e = list[i]
+            if Live(e) and e.enter then pcall(e.enter, frame) end
+        end
+    else
+        if st.pressed then
+            st.pressed = false
+            for i = 1, #list do
+                local e = list[i]
+                if Live(e) and e.up then pcall(e.up, frame) end
+            end
+        end
+        for i = 1, #list do
+            local e = list[i]
+            if Live(e) and e.leave then pcall(e.leave, frame) end
+        end
+    end
+    return list
+end
+
+--- 鼠标按下 / 抬起（只是"在框上"这个状态下的附属监听，只有 inside 的框才跑）。
+local function DrivePress(st, frame, down, readable)
+    local list = Snapshot(readable and st.list or idleList)
+    local wantsDown = false
+    for i = 1, #list do
+        local e = list[i]
+        if Live(e) and e.down then wantsDown = true break end
+    end
+    if not wantsDown then return end
+    if down and not st.pressed then
+        st.pressed = true
+        for i = 1, #list do
+            local e = list[i]
+            if Live(e) and e.down then pcall(e.down, frame) end
+        end
+    elseif not down and st.pressed then
+        st.pressed = false
+        for i = 1, #list do
+            local e = list[i]
+            if Live(e) and e.up then pcall(e.up, frame) end
+        end
+    end
+end
+
+--- 悬停事件化（2026-12-04 第四轮，这一段的成本已经从 VisibilityOf 变成逐框 IsMouseOver：41136 次 × 0.365ms）：
+--- 给 hoverWatch 的框挂 `OnEnter` / `OnLeave`，进框立刻落定，**离框不立刻落定** ——
+--- 子控件 EnableMouse 时父框也会收到 OnLeave，立刻落定会让 hover 高亮在子控件上闪断。
+--- 所以 OnLeave 只记一个"可疑离开"（`leaveAt`），由 HoverPass 下一拍（≤100ms）用 IsMouseOver 复核：
+--- 真离开才派发 leave，还在子控件上就清掉标记、保持 inside。
+--- 另加 `HOVER_HOOK_RECHECK` 秒一次全量真读兜底：暴雪之后 `SetScript("OnEnter")` 会顶掉我们的钩子（静默失效），
+--- 以及"框在静止光标底下凭空出现"这类事件不触发的情况。
+local hoverHooked = setmetatable({}, { __mode = "k" })
+local HOVER_HOOK_RECHECK = 2.0
+
+local function HoverEntered(frame)
+    local st = hoverWatch[frame]
+    if not st then return end
+    st.leaveAt = nil
+    SettleInside(st, frame, true, true)
+end
+
+local function HoverExited(frame)
+    local st = hoverWatch[frame]
+    if not st then return end
+    st.leaveAt = GetTime() or 0
+end
+
+--- 挂一次（每框）。判据与显隐通道同一份（HookAllowed），不满足就静默退回逐框轮询 —— 行为不变，只是没变快。
+local function InstallHoverHook(frame)
+    if hoverHooked[frame] then return true end
+    if type(frame) ~= "table" or type(frame.HookScript) ~= "function" then return false end
+    if not HookAllowed(frame) then return false end
+    local ok1 = pcall(frame.HookScript, frame, "OnEnter", HoverEntered)
+    local ok2 = pcall(frame.HookScript, frame, "OnLeave", HoverExited)
+    if ok1 and ok2 then
+        hoverHooked[frame] = true
+        return true
+    end
+    return false
+end
+
 --- hover 段（每 100ms）。**注意**：进入这里时 `now` 已经由驱动取过，本段不再调 GetTime。
 local function HoverPass(now, down)
     if HoverPrune(now, down) then return end
     for _, frame in pairs(Keys(hoverWatch)) do
             local st = hoverWatch[frame]
             if st then
+            if hoverHooked[frame] then
+                -- 事件驱动：inside 由 OnEnter/OnLeave 维护，这里只做三件事
+                -- ① 可疑离开复核 ② 2 秒兜底复核 ③ 按下状态（只有 inside 的框才跑，通常 1~3 个）。
+                local probe = false
+                if st.leaveAt then
+                    st.leaveAt = nil
+                    probe = true
+                elseif now >= (st.checkAt or 0) then
+                    st.checkAt = now + HOVER_HOOK_RECHECK
+                    probe = true
+                end
+                if probe then
+                    local real = MouseOver(frame)
+                    if real ~= st.inside then SettleInside(st, frame, real, true) end
+                end
+                if st.inside then DrivePress(st, frame, down, true) end
+            else
             -- 可见性：挂了事件通道的框吃 pollVis（见 WatchVisibility）。
             local shown, readable = WatchVisibility(st, frame, now)
             -- 暂停中的框：shown=false → inside=false，状态照常推进但 list 为空，一个回调都不跑（回调全是往这个框写）。
             -- **快照**只在**真要跑回调**时才拷，代价是"每拍 × 每个在册框一张表"（10Hz，全仓 77 处登记点）。
             local inside = shown and MouseOver(frame)
-            local list
-            if inside or inside ~= st.inside then
-                list = Snapshot(readable and st.list or idleList)
-            end
-            if inside ~= st.inside then
-                st.inside = inside
-                if inside then
-                    for i = 1, #list do
-                        local e = list[i]
-                        if Live(e) and e.enter then pcall(e.enter, frame) end
-                    end
-                else
-                    if st.pressed then
-                        st.pressed = false
-                        for i = 1, #list do
-                            local e = list[i]
-                            if Live(e) and e.up then pcall(e.up, frame) end
-                        end
-                    end
-                    for i = 1, #list do
-                        local e = list[i]
-                        if Live(e) and e.leave then pcall(e.leave, frame) end
-                    end
-                end
-            end
+            local list = SettleInside(st, frame, inside, readable)
             if inside then
-                local wantsDown = false
-                for i = 1, #list do
-                    local e = list[i]
-                    if Live(e) and e.down then wantsDown = true break end
-                end
-                if wantsDown then
-                    if down and not st.pressed then
-                        st.pressed = true
-                        for i = 1, #list do
-                            local e = list[i]
-                            if Live(e) and e.down then pcall(e.down, frame) end
-                        end
-                    elseif not down and st.pressed then
-                        st.pressed = false
-                        for i = 1, #list do
-                            local e = list[i]
-                            if Live(e) and e.up then pcall(e.up, frame) end
-                        end
-                    end
-                end
+                DrivePress(st, frame, down, readable)
             end
+            end -- if hooked
             end -- if st
     end
 end
@@ -708,6 +773,7 @@ function Widget:HoverWatch(frame, onEnter, onLeave, onDown, onUp)
         st = { list = {}, inside = false, pressed = false }
         hoverWatch[frame] = st
         InstallVisHook(frame)
+        InstallHoverHook(frame)
         BumpKeys()
         labelOf(frame)                -- 名字趁还能读记下来
         Origin("hover", frame)
