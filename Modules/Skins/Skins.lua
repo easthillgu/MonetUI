@@ -1006,9 +1006,9 @@ SkinIconButton = function(child, withInfo)
                             okTex, texKind = pcall(tex.GetObjectType, tex)
                         end
                         if okTex and texKind == "Texture" then
-                            -- 只裁切；1px 边由 ItemQualityBorder 接管（品质色 / 素边兜底，
-                            -- 翻页换物品后轮询重读，Bags 同款语言）。
-                            pcall(Skin.Icon, Skin, tex)
+                            -- 物品格：一次性裁切 + 给这颗按钮挂"换图标即补"的钩子（`SetItemButtonTexture`），
+                            -- 之后不再进 1 秒兜底账本。EUI `ItemButton` / `ItemCrop` 同一套机制。
+                            pcall(Skin.KeepIconCrop, Skin, target, tex)
                         end
                     end
                     pcall(Skin.ItemQualityBorder, Skin, target, withInfo)

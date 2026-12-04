@@ -3402,15 +3402,28 @@ end
 --- 给图标写裁剪（去掉暴雪图标自带那圈边框），参数 (x0, x1, y0, y1) 按 SetTexCoord(left, right, bottom, top) 落。
 --- 纹素坐标是"秘密值"：必须**紧跟 SetTexture 之后**写，顺序反了客户端会把图标拉成一条竖缝（12.1.5 实测）。
 --- **不 hooksecurefunc(icon, "SetTexture")**：那会让暴雪每次换贴图都跑我们的代码、把链标脏（后果是 `Tainted value written to global ON_BAR_HIGHLIGHT_MARKS` ← `SpellBookItem.lua:521 OnIconEnter`，之后所有
---- 动作按钮的施法高亮更新都被拒）。改成自己的驱动帧每 0.5 秒重压 texcoord。
+--- 动作按钮的施法高亮更新都被拒）。
+---
+--- 裁切后的保活分两条路（2026-12-04 对齐 EllesmereUI BlizzardSkin 的 `ItemCrop`）：
+---   ① **物品按钮**（背包 / 商人 / 拾取 / 角色面板那一族）：`Skin:KeepIconCrop` 给那颗按钮挂
+---      `hooksecurefunc(btn, "SetItemButtonTexture")`，暴雪换图标那一拍就地补裁，不进下面的账本。
+---      与 EUI 唯一不同：只挂我们自己扫到过的按钮（不挂全局 `SetItemButtonTexture`），影响面是已知的。
+---      回调体只对一颗登记过的贴图读一次 `GetTexCoord`、必要时重写 —— 不读暴雪状态、不写任何全局表。
+---   ② **其余图标**（动作条 / 光环 / 姓名板 / 模板件）：进 `cropped` 账本，1 秒一趟兜底复查。
 local cropped = setmetatable({}, { __mode = "k" })
 -- 退避计数放旁表：绝不往暴雪贴图写字段。
 local cropIdle = setmetatable({}, { __mode = "k" })
 local cropTick = 0
-local CROP_STABLE_TICKS = 4   -- 连续 4 拍（2s）无漂移才退避
-local CROP_IDLE_TICKS = 4     -- 退避后每 4 拍（2s）复查
-local CROP_HIDDEN_TICKS = 2   -- 隐藏的图标每 2 拍（1s）复检可见性（原先每拍都问 IsShown）
+local CROP_STABLE_TICKS = 2   -- 连续 2 拍（2s）无漂移才退避
+local CROP_IDLE_TICKS = 4     -- 退避后每 4 拍（4s）复查
+local CROP_HIDDEN_TICKS = 2   -- 隐藏的图标每 2 拍（2s）复检可见性
 local cropId
+
+-- 物品按钮的"换图标即补裁"（EUI `ItemCrop` 同机制）：三张旁表按框弱键。
+-- 回调体 `ReapplyCrop` 定义在 `CropMasksOff` 之后（它要用那个 local，写在前面就是全局 nil）。
+local cropOwner  = setmetatable({}, { __mode = "k" })   -- btn  -> icon
+local cropCoords = setmetatable({}, { __mode = "k" })   -- icon -> { x0, x1, y0, y1 }
+local cropHooked = setmetatable({}, { __mode = "k" })   -- btn  -> true
 
 --- 摘掉一张贴图上的**全部**遮罩，返回被摘掉的清单（供回滚重新挂回）。
 -- 客户端**拒绝给带遮罩的贴图 SetTexCoord**（"Cannot set tex coords when texture has mask"）⇒ 不摘遮罩裁剪永远静默失败。**倒序**是必须的：摘掉一个会让后面的索引整体前移。读写全 pcall（forbidden 上会抛）。
@@ -3455,8 +3468,21 @@ local function CropMasksOff(icon)
     end)
 end
 
+--- 暴雪重设贴图之后：坐标被冲回 (0,1) 才补一次，否则什么都不做（EUI `ItemCrop.OnTexture` 同判据）。
+local function ReapplyCrop(btn)
+    local icon = cropOwner[btn]
+    if not icon then return end
+    local c = cropCoords[icon]
+    if not c then return end
+    local ok, l, _, _, _, r = pcall(icon.GetTexCoord, icon)
+    -- 读不出来按"需要补"处理（与 CropDrifted 同口径）；已经是我们的裁切就放手。
+    if ok and not (l == 0 and r == 1) then return end
+    CropMasksOff(icon)
+    pcall(icon.SetTexCoord, icon, c[1], c[2], c[3], c[4])
+end
+
 --- 裁切按需写：先读回 GetTexCoord（8 个角点）与目标比较（容差 1e-4），只有漂移才返回 true；读不出 / 机密 / 比较抛错一律按"漂移"处理（等价于无条件写）。纵向允许两种上下口径（`SetTexCoord` 按 left,right,bottom,top 落、角点序按 UL/LL/UR/LR 读），不赌客户端的 y 方向。
--- 比较函数提到外面：驱动每 0.5s 对每个裁切图标判一次，旧写法每次现造两个闭包（实机 375 次累计 0.86s）。
+-- 比较函数提到外面：驱动每拍对每个裁切图标判一次，旧写法每次现造两个闭包（实机 375 次累计 0.86s）。
 local function CoordNear(a, b) return math.abs(a - b) <= 1e-4 end
 local function CropCoordSame(ulx, uly, llx, lly, urx, ury, lrx, lry, c)
     if not (CoordNear(ulx, llx) and CoordNear(urx, lrx)
@@ -3477,7 +3503,9 @@ end
 
 local function EnsureCropDriver()
     if cropId then return end
-    cropId = Scheduler:Every(500, function()
+    -- 1 秒一趟（原 0.5s）：账本里只剩"没有换图标钩子可用"的那批（动作条 / 光环 / 姓名板 / 模板件）——
+    -- 物品按钮走 `KeepIconCrop` 的钩子，换图当拍就补，不进这里。
+    cropId = Scheduler:Every(1000, function()
         cropTick = cropTick + 1
         for icon, c in pairs(cropped) do
             -- `cropped` 只收过 `SetTexCoord` 存在的图标（CropIcon 门口就挡了），这里不再逐拍 type 检查。
@@ -3558,6 +3586,29 @@ function Skin:CropCircularIcon(icon, parent)
         pcall(frame.CircleMask.Hide, frame.CircleMask)
     end
     return self:CropIcon(icon)
+end
+
+--- 物品按钮专用入口：裁一次 + 给这颗按钮挂"换图标即补"的钩子，并把它从 1 秒兜底账本里摘出去。
+--- 与 EUI `WSkin.KeepIconCrop` 同一套机制，差别只有一处：钩子只挂在我们**已经扫到并处理过**的按钮上
+--- （不挂全局 `SetItemButtonTexture`），影响面是已知的那批物品格。
+--- 挂在方法槽（`SetItemButtonTexture`），回调体只对一颗登记过的贴图读一次 `GetTexCoord`、必要时重写 ——
+--- 不读暴雪状态、不写任何全局表，与 `OnIconEnter → ClearOnBarHighlightMarks` 那条判例不是一类。
+--- @return Texture|nil 真正裁到的贴图（atlas / 不可裁时返回 nil，调用方不必另行判断）
+function Skin:KeepIconCrop(btn, icon)
+    if not (btn and icon) then return nil end
+    self:Icon(icon)                       -- 走统一入口：atlas 门 + 幂等标记
+    if not Marked(icon, "icon") then return nil end   -- atlas / 这张不裁
+    local c = cropped[icon]
+    if not c then return nil end                    -- 已被前一趟 KeepIconCrop 摘出账本
+    cropOwner[btn]  = icon
+    cropCoords[icon] = c
+    cropped[icon]   = nil                           -- 有钩子盯着，不再进 1 秒兜底
+    cropIdle[icon]  = nil
+    if not cropHooked[btn] and type(btn.SetItemButtonTexture) == "function" then
+        cropHooked[btn] = true
+        pcall(hooksecurefunc, btn, "SetItemButtonTexture", ReapplyCrop)
+    end
+    return icon
 end
 
 -- ---------------------------------------------------------------------------  品质色边（Bags 案共享版）：FlattenSlotArt 压掉了原生 IconBorder，品质色由我们自绘。

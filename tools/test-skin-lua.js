@@ -617,9 +617,20 @@ if (cropDriver) {
   check('遮罩回流 / 坐标漂移立即回 0.5s 复查',
         /st\.stable, st\.next = 0, cropTick \+ 1/.test(b)
         && /if masked or drifted then/.test(b));
-  check('连续 4 拍干净才退避到 2s',
-        /CROP_STABLE_TICKS = 4/.test(skin) && /CROP_IDLE_TICKS = 4/.test(skin)
+  check('稳定后按拍退避（周期 1 秒，稳定 2 拍 / 退避 4 拍）',
+        /CROP_STABLE_TICKS = 2/.test(skin) && /CROP_IDLE_TICKS = 4/.test(skin)
         && /st\.next = cropTick \+ \(st\.stable >= CROP_STABLE_TICKS and CROP_IDLE_TICKS or 1\)/.test(b));
+check('物品按钮走 KeepIconCrop：裁一次 + 挂钩子 + 退出兜底账本',
+        /function Skin:KeepIconCrop\(btn, icon\)/.test(skin)
+        && /hooksecurefunc, btn, "SetItemButtonTexture", ReapplyCrop/.test(skin)
+        && /cropped\[icon\]   = nil/.test(skin)
+        && /Scheduler:Every\(1000, function\(\)/.test(skin));
+check('钩子回调只对登记过的那颗贴图读一次坐标、必要时重写',
+        /local function ReapplyCrop\(btn\)/.test(skin)
+        && /local ok, l, _, _, _, r = pcall\(icon\.GetTexCoord, icon\)/.test(skin)
+        && /if ok and not \(l == 0 and r == 1\) then return end/.test(skin));
+check('物品格调用点走 KeepIconCrop（不再裸调 Skin.Icon）',
+        /pcall\(Skin\.KeepIconCrop, Skin, target, tex\)/.test(srcOf('Modules/Skins/Skins.lua')));
 }
 const cropIcon = /function Skin:CropIcon\(icon, x0, x1, y0, y1\)([\s\S]*?)\nend/.exec(skin);
 check('CropIcon 走同一个摘遮罩入口', !!cropIcon && /CropMasksOff\(icon\)/.test(cropIcon[1])
