@@ -105,11 +105,11 @@ local function Truthy(value) return value and true or false end
 
 --- 宠物是不是"被选中"（当前目标 / 焦点）：`UnitIsUnit` 标着 SecretWhenUnitComparisonRestricted，真值测试会被拦成 UNKNOWN()。
 --- **读不出来时按"选中"处理** —— 宁可多显示一条框，也不要凭空把宠物血条藏掉（藏掉等于看不见血量）。
+local PET_SELECT_UNITS = { "target", "focus" }   -- 10Hz 轮询每拍调用，常量表放模块级
 local function PetSelected()
     if not UnitIsUnit then return false end
-    local units = { "target", "focus" }
-    for i = 1, #units do
-        local got, is = pcall(UnitIsUnit, units[i], "pet")
+    for i = 1, #PET_SELECT_UNITS do
+        local got, is = pcall(UnitIsUnit, PET_SELECT_UNITS[i], "pet")
         if got then
             local ok, yes = pcall(Truthy, is)
             if not ok or yes then return true end
