@@ -98,18 +98,20 @@ local function RecordCost(id, dt)
 end
 
 --- pcall 在这里、不在调用点：一个订阅的失败不能影响同拍其余订阅。每帧订阅收 elapsed，定频订阅**不收参数**（有的回调看 `...`）。
+--- 计时只在 dev 版做：`Now()` 内部是 `pcall(debugprofilestop)`，每帧订阅每拍两次调用，发布版纯开销，
+--- 且 `/mui perf` 本来也只在 dev 版可用。
 local function Invoke(id, sub, elapsed)
-    local before = Now()
+    local before = ns.dev and Now() or nil
     local ok, err
     if sub.intervalSec <= 0 then
         ok, err = pcall(sub.fn, elapsed)
     else
         ok, err = pcall(sub.fn)
     end
-    local after = Now()
     -- 回调可能**把自己注销**（Toast 播完就摘掉动画订阅）：那一拍 Unregister 刚把 `timings[id]` / `failures[id]` 删掉，
     -- 这里再记一笔就会把它们复活成"僵尸账"（calls 停在 1、永不更新，在 /mui perf 里照样占一行）。只在**仍活着**时落明细，错误照旧报。
-    if sub.active then
+    if before and sub.active then
+        local after = Now()
         RecordCost(id, (before and after) and (after - before) or nil)
     end
     if not ok then ReportFailure(id, err, not sub.active) end
