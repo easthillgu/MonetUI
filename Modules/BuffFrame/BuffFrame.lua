@@ -106,8 +106,7 @@ local function UpdateCollapseButton(visible, hidden, foldable)
 end
 
 local function CreateCollapseButton()
-    -- kind 必须是 "Button"：Frame 不支持 OnClick 脚本（2026-11-22 重载实判：
-    -- "script type not supported by this object"，BuffFrame 整个模块初始化中断）。
+    -- kind 必须是 "Button"：Frame 不支持 OnClick 脚本（会中断整个模块初始化）。
     local b = Widget:CreateFrame("MonetUICollapseButton", UIParent, BUFF_SIZE, BUFF_SIZE, nil, "Button")
     b.text = Widget:Font(b, 12, "pixel", "white", "CENTER")
     b.text:SetAllPoints()
@@ -137,10 +136,9 @@ local pending
 local lastBuffs, lastDebuffs = {}, {}
 
 --- Read + sort the auras of one unit.
---- 逐索引 pcall：私密/机密光环（不少 proc 属于这一类）会让 GetAuraDataByIndex 直接抛出
---- "attempt to access a secret value"。以前整轮读取包在一个 Measure 里，一个坏索引就把
---- 已读到的全丢掉 → 三个容器一起变空，表现就是"战斗中一出 proc 整块 Buff 消失"。
---- 现在撞上坏索引就停在原地，把手上的部分交出去，第二个返回值标记"这轮没读全"。
+--- 逐索引 pcall：机密光环（不少 proc）会让 GetAuraDataByIndex 直接抛。
+--- 撞上坏索引就停在原地、交出已读部分，第二个返回值标记"这轮没读全"（整轮 pcall 会让
+--- 一块坏索引清空三个容器 = "战斗中一出 proc 整块 Buff 消失"）。
 local function CollectAuras(unit, filter)
     local list = {}
     if not Secrets.CanReadAuras() then return list, false end
@@ -186,16 +184,12 @@ local function CreateIconButton(parent, size)
     -- The swipe follows the icon rather than the button, so it never tints the border band.
     button.cooldown = Widget:Cooldown(button)
     button.cooldown:SetAllPoints(button.icon)
-    -- 时长交给 Cooldown 模块渲染：它按剩余时间自动缩放 + 变色（分钟蓝、小时绿、最后几秒
-    -- 变红并放大），和动作条冷却完全同一套；模块缺席或关闭时才退回 Blizzard 那行死白数字。
-    -- 我们自己不再画 timer（以前那版是固定金色、不会变色）。
+    -- 时长交给 Cooldown 模块渲染：自动缩放 + 变色，和动作条同一套；模块缺席时退回暴雪白字。
     local cooldowns = ns:GetModule("Cooldown")
     if cooldowns and cooldowns.StyleCooldown then
         -- compact = true：28px 的图标放不下 "31:50"，用 "31m" 这种短格式；
         -- 颜色（分钟蓝 / 秒红）、临近到期放大等逻辑和动作条冷却是同一套。
-        -- 字体用点阵苹方（`pixel` 键）：和正文同一套，12px 网格下字形最清晰。
-        -- 2026-11-01 试过 Super Effective（12px 图标上 "2M" 就吃掉近 80%）和一款 16px 点阵宋
-        -- （小字号还要额外维护 10px 下限，不值），实机都不满意，字体文件已删。
+        -- 字体用点阵苹方（pixel）：和正文同一套，12px 网格最清晰（其他点阵字体实测都不满意）。
         cooldowns:StyleCooldown(button.cooldown, 12, true, "pixel")
     end
 
@@ -403,27 +397,18 @@ local function SplitBuffs(buffs)
 end
 
 -- ============================================================================
--- 战斗中的玩家光环：**引擎 AuraContainer 顶班 + 我们的皮肤**（2026-10-25 二期，按 ArcAuras
--- 的实机纪律重做；一期"交给暴雪原生框"保留为兜底）
+-- 战斗中的玩家光环：**引擎 AuraContainer 顶班 + 我们的皮肤**；建不出来时退回暴雪原生框。
 -- ----------------------------------------------------------------------------
--- 背景：战斗中客户端把光环数据标成机密，插件**硬禁读**——
---   C_UnitAuras.GetAuraDataByIndex → "Auras cannot be accessed when secret while tainted by 'MonetUI'"
--- 所以自绘网格在战斗里没有数据源；唯一能拿到实时数据的是客户端自己（引擎 AuraContainer）。
+-- 战斗里客户端把光环数据标成机密，插件**硬禁读**（GetAuraDataByIndex 直接拒），自绘网格没有
+-- 数据源；唯一能读实时数据的是引擎容器。
+-- 一期失败的两条判例：① 容器 Hide 后战斗里再 Show，引擎首次布局没跑过 → 整块空白；
+-- ② 战斗中新建按钮的换肤整段包 pcall，任何一步抛错就连 SetIcon 一起跳过 → 按钮在、没图标。
 --
--- 一期为什么失败（判例，别再犯）：
---   1) 容器创建后 Hide() 再在战斗里 Show()：引擎的首次布局/刷新从未跑过 → 整块空白
---      （补 UpdateAllAuras 后已有光环可见）；
---   2) 战斗中**新建的按钮**（新 proc）执行 initializeFrame 里的换肤时，整段被一个 pcall
---      包着：任何一步（时长染色曲线等）抛错就**连 SetIcon 一起跳过** → 按钮在、能悬停、
---      没有图标。
---
--- 二期做法（对照 ArcAuras `AD_DriverAura.lua:777-883`、`AD_DriverUnitAuras.lua:354-386`）：
---   * 容器在**登录/脱战**时建好（战斗里建容器引擎会拒绝），`SetEnabled(true)` 让它参与引擎流程；
---   * 按钮样式改成**必需件先注册**（SetIcon / SetDurationCooldown / SetApplicationCount），
---     装饰件（边框 / 时长文本 / 染色）排在后面且各自 pcall 隔离 —— 任何装饰失败都不再
---     影响"图标是否注册"（见 UnitFrames `StyleAuraButton`）；
---   * 机密期不做颜色曲线（`C_CurveUtil` 会被拒），退回冷却自带数字；
---   * 引擎容器不可用时（建不出来）自动退回一期方案：暴雪原生 Buff 框 alpha 1 顶上。
+-- 二期做法：
+--   * 容器在登录/脱战时建好（战斗里建会被拒），SetEnabled(true) 参与引擎流程；
+--   * 按钮样式**必需件先注册**（SetIcon / SetDurationCooldown / SetApplicationCount），
+--     装饰件（边框 / 时长 / 染色）排在后面且各自 pcall，任何装饰失败不影响图标；
+--   * 机密期不做颜色曲线（C_CurveUtil 被拒），退回冷却自带数字。
 -- ============================================================================
 
 local combatDebuffs
@@ -668,10 +653,8 @@ local function EngineCombatReady()
     return combatAurasEnabled and combatBuffs ~= nil and combatDebuffs ~= nil
 end
 
---- 换主题：**绝不重建引擎容器**（2026-10-25 判例）。旧的 RebuildCombatAuras 已删除 ——
---- 它没有任何调用点，而它做的事（ClearAllPoints + Hide + 置空后重建）恰恰是那条判例禁止的：
---- 重建会留下一世代仍 SetEnabled(true) 的旧容器，战斗里引擎每次写它的按钮都被记成 MonetUI。
---- 现在的口径：边框颜色保持创建时那一套，换主题后 /reload 跟新主题。
+--- 换主题：**绝不重建引擎容器**（判例）。重建会留下一世代仍 SetEnabled(true) 的旧容器，
+--- 战斗里引擎每次写它的按钮都被记成 MonetUI。现在边框颜色保持创建时那一套，换主题后 /reload 跟上。
 
 --- 战斗显示开关：只切 alpha（容器常显，引擎才会持续更新；见 CreateCombatAura 的注释）。
 local function SetCombatContainersAlpha(alpha)
@@ -959,10 +942,9 @@ function M:Update()
     if not ns:IsModuleEnabled("BuffFrame") or not buffContainer then return end
 
     if not Secrets.CanReadAuras() then
-        -- 加密/受限环境（战斗中）：**插件被硬禁读**——2026-10-25 插件上下文实测：
-        --   GetAuraDataByIndex(): Auras cannot be accessed when secret while tainted by 'MonetUI'
-        -- 不是"返回机密字段"，是整个 API 直接拒。所以战斗显示只能交给客户端自己：
-        -- 首选引擎 AuraContainer（我们的皮肤，见 CreateCombatAura），不可用时退回暴雪原生框。
+        -- 加密/受限环境（战斗中）：**插件被硬禁读**——GetAuraDataByIndex 直接拒，
+        -- 不是"返回机密字段"。所以战斗显示只能交给客户端自己：首选引擎 AuraContainer
+        -- （我们的皮肤），不可用时退回暴雪原生框。
         SetCombatMode(true)
         local total, hideable = CombatCollapseCounts()
         if Collapsed() then
@@ -1022,10 +1004,9 @@ function M:Update()
     UpdateRow(debuffButtons, debuffContainer, debuffs, DEBUFF_SIZE, "HARMFUL")
     FitContainer(debuffContainer, #debuffs, DEBUFF_SIZE)
 
-    -- debuff 行自己算落点，**不锚在 proc 行上**：proc 行空的时候被 FitContainer 压成 0×0
-    -- 并且被 SetShown(false)，锚到它上面整行拿不到矩形（GetLeft() 返回 nil）—— 实机症状是
-    -- "debuff 明明在（按钮 shown、冷却在跑），屏幕上什么都没有"。
-    -- 间距和以前完全一致：buff 底 +4 是 proc 行，proc 底 +8 是 debuff 行（proc 空时高度算 0）。
+    -- debuff 行自己算落点，**不锚在 proc 行上**：proc 行空时被压成 0×0 + SetShown(false)，
+    -- 锚上去整行拿不到矩形（GetLeft 返回 nil），表现为"debuff 明明在，屏幕上什么都没有"。
+    -- 间距：buff 底 +4 是 proc 行，proc 底 +8 是 debuff 行（proc 空时高度算 0）。
     local function RowHeight(count, size)
         if count <= 0 then return 0 end
         return math.ceil(count / PerRow(size)) * (size + ICON_GAP) - ICON_GAP
@@ -1072,14 +1053,10 @@ function SuppressBlizzard()
         local blizzard = _G[name]
         if blizzard then
             found = found + 1
-            -- **不 Hide()、不 UnregisterAllEvents、不写脚本槽**，也只用根框的 alpha + 鼠标
-            -- （depth 0：那些框的子节点是光环按钮，关鼠标会把暴雪自己的提示也一起关掉）：
-            --   * Hide() 会被暴雪自己的 Show() 顶回来（一边补、一边顶 = 一闪一闪）；
-            --   * 写脚本槽 / 注销事件都是"动过这个框"，之后它自己的代码全算成 MonetUI 的污染。
-            -- alpha 0 的框一直算"显示着"，不触发它的 Show 逻辑，也就不打架（见 AGENTS.md）。
-            -- **战斗策略（2026-10-25 二期）**：战斗中优先让**引擎 AuraContainer**（我们的皮肤）
-            -- 顶班；它不可用时才退回**暴雪原生 Buff 框**（alpha 1 + 可鼠标，客户端自己更新）。
-            -- 脱战中一律 alpha 0 藏起来，用我们自绘那套。
+            -- **不 Hide()、不 UnregisterAllEvents、不写脚本槽**，只用根框 alpha + 鼠标
+            -- （depth 0：子节点是光环按钮，关鼠标会把暴雪自己的提示也关掉）：
+            -- Hide() 会被暴雪 Show() 顶回来（一闪一闪）；写脚本槽/注销事件会让它的代码算成我们的污染。
+            -- 战斗中优先让引擎 AuraContainer 顶班；不可用时才退回暴雪原生框（alpha 1 + 可鼠标）。
             local useNative = combatMode and not EngineCombatReady()
             if useNative then
                 Widget:Unmute(blizzard, { depth = 0, combat = "write" })
@@ -1141,10 +1118,8 @@ function M:Initialize()
             end)
         end
     end)
-    -- 换主题：**不重建引擎容器**（2026-10-25 17:54 实机判例）。
-    -- 重建 = 新一批引擎按钮被我们碰过，之后引擎在战斗里写它们就被记成 MonetUI，
-    -- 冒 ADDON_ACTION_BLOCKED UNKNOWN()（×11 一次）。代价：战斗容器（以及目标/焦点光环）
-    -- 的边框颜色停留在创建时那一套，靠 /reload 跟上新主题 —— 换来"0 拦截"这条底线。
+    -- 换主题不重建引擎容器：重建 = 新一批引擎按钮被我们碰过，战斗里引擎写它们会记成
+    -- MonetUI（ADDON_ACTION_BLOCKED）。代价：边框颜色停在创建时那一套，靠 /reload 跟上新主题。
     EventBus:Register("MONETUI_THEME_CHANGED", function()
         M:Update()
     end)
@@ -1197,11 +1172,9 @@ function M:SetEnabled(enabled)
     end
 end
 
--- 只读探针（2026-11-03，上线日验收用）：`/mui buffframe probe`
--- **只数子框个数，一个 aura 字段都不读**。战斗里读光环数据是硬禁读
--- （`Auras cannot be accessed when secret while tainted by 'MonetUI'`），
--- 但 GetChildren 拿的是"容器里有几个框"，不碰 aura API，所以战斗里跑也安全。
--- 判据：我们的容器有子框 = 引擎在喂数据；0 或读不出 = 这一趟战斗显示是空的。
+-- 只读探针：`/mui buffframe probe`。**只数子框个数，一个 aura 字段都不读** ——
+-- 战斗里读光环数据是硬禁读，但 GetChildren 拿的是"容器里有几个框"，所以战斗里跑也安全。
+-- 判据：容器有子框 = 引擎在喂数据；0 或读不出 = 这一趟战斗显示是空的。
 local function CountKids(frame)
     if type(frame) ~= "table" then return nil end
     -- `GetChildren` 返回**多返回值**不是表：`pcall(frame.GetChildren, frame)` 只接到第一个
