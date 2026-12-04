@@ -151,11 +151,7 @@ local function CVarRecord(cvar)
 end
 
 local function ReadCVar(cvar)
-    local getter = _G.C_CVar and _G.C_CVar.GetCVar or _G.GetCVar
-    if type(getter) ~= "function" then return nil end
-    local ok, value = pcall(getter, cvar)
-    if ok then return value end
-    return nil
+    return (ns.Compat:ReadCVar(cvar))
 end
 
 --- @return table|nil { value, default, locked, secure, readonly }；nil = 客户端没答

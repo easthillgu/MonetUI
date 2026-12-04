@@ -311,6 +311,17 @@ function Compat:SecureClickEvents()
     return "AnyUp"
 end
 
+--- 读 CVar：优先 `C_CVar.GetCVar`，退回老全局 `GetCVar`；返回 `value, ok`。
+--- 接口缺失 / 被拒都是 `nil, false`；`ok` 用来区分"读不到"与"读到 nil"（Init 的账目清理要用）。
+function Compat:ReadCVar(name)
+    local api = _G.C_CVar
+    local getter = api and api.GetCVar or _G.GetCVar
+    if type(getter) ~= "function" then return nil, false end
+    local ok, value = pcall(getter, name)
+    if not ok then return nil, false end
+    return value, true
+end
+
 --- 列全部能力（`/mui compat caps`）：只报**已经问过**的和「未探测」，绝不在这里造任何实例 —— 报告命令不许改变运行期状态。
 function Compat:ListCapabilities()
     local keys = {}

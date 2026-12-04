@@ -1062,11 +1062,7 @@ end
 -- The value we push is remembered: if the player then moves the game's own slider, the CVar
 -- no longer matches what we wrote, and MonetUI hands the scale back instead of fighting them.
 local function ReadCVar(name)
-    local getter = _G.C_CVar and _G.C_CVar.GetCVar or _G.GetCVar
-    if not getter then return nil end
-    local ok, value = pcall(getter, name)
-    if not ok or type(value) ~= "string" then return nil end
-    return value
+    return (ns.Compat:ReadCVar(name))
 end
 
 local function WriteCVar(name, value)

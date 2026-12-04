@@ -145,10 +145,7 @@ local function Text(value)
 end
 
 local function ReadCVar(cvar)
-    if not GetCVar then return nil end
-    local ok, value = pcall(GetCVar, cvar)
-    if ok then return value end
-    return nil
+    return (ns.Compat:ReadCVar(cvar))
 end
 
 --- 客户端对"这个 CVar 插件能不能写"给了正规问法：`C_CVar.GetCVarInfo(name)` 返回
@@ -698,16 +695,6 @@ end
 local fadedNodes = setmetatable({}, { __mode = "k" })       -- obj -> { base, alpha }
 local pendingRestores = setmetatable({}, { __mode = "k" })  -- base -> true
 local restoreRetryAt = setmetatable({}, { __mode = "k" })   -- base -> guard clock
-
---- `GetChildren` 返回的是**多返回值**不是表，必须包表；包表统一走 Widget:ChildrenOf。
-local function ChildrenOf(frame)
-    local _, kids = ns.Widget:ChildrenOf(frame)
-    return kids
-end
-
-local function RegionsOf(frame)
-    return { frame:GetRegions() }
-end
 
 local function FadeNativeNode(obj, base, plate, deep)
     if not obj or obj == plate or type(obj.SetAlpha) ~= "function" then return end

@@ -73,12 +73,7 @@ local function SameCVar(a, b)
 end
 
 local function ReadCVar(name)
-    local api = _G.C_CVar
-    local getter = api and api.GetCVar or _G.GetCVar
-    if type(getter) ~= "function" then return nil, false end
-    local ok, value = pcall(getter, name)
-    if not ok then return nil, false end
-    return value, true
+    return ns.Compat:ReadCVar(name)
 end
 
 local function CVarInfo(name)
