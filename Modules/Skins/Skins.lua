@@ -141,9 +141,8 @@ function M:Apply(entry)
     if not self:IsApplicable(entry) then return end
     if not self:IsEnabled(entry.key) then return end
 
-    -- 2026-12-03 按需建档：声明了 frames 的档，在**一个都不存在**时先不跑。
-    -- 登录期 47 档里有大批 LoD 窗还没出生，以前钱全烧在 Need 查找与空转上；
-    -- ADDON_LOADED 突发与该窗自己的 ShowWatch 会在它真正出现时再跑这一档。
+    -- 按需建档：声明了 frames 的档在一个都不存在时先不跑；ADDON_LOADED 与 ShowWatch 会在它
+    -- 真正出现时再跑。
     if type(entry.frames) == "table" and #entry.frames > 0 then
         local objects = {}
         pcall(Skin.With, entry.key, function()
@@ -179,10 +178,8 @@ function M:Apply(entry)
 
     local ok, err = pcall(Skin.With, entry.key, entry.apply, entry)
     if not ok then
-        -- Report a given panel once, not once per pass.  A pack that throws on this client is re-applied
-        -- by every ApplyAll, every ADDON_LOADED burst, every PLAYER_ENTERING_WORLD and its own
-        -- QUEST_LOG_UPDATE / WORLD_MAP_UPDATE hook, so an unguarded print turns one broken frame name
-        -- into dozens of identical lines per session.
+        -- 每档只报一次：坏档会被每次 ApplyAll / ADDON_LOADED / 世界事件反复重跑，
+        -- 不设守卫会把一个坏名字刷成几十行。
         if not entry.__applyFailed then
             entry.__applyFailed = true -- TAINT-OK: entry 是自建注册表记录（纯 Lua table），非暴雪对象
             ns:Print("界面美化「" .. tostring(entry.key) .. "」应用失败: " .. tostring(err))
@@ -190,11 +187,8 @@ function M:Apply(entry)
     end
 end
 
---- 全量换肤。一次性跑完 47 档实测要 350–500ms、卡主线程半秒（2026-11-21 实测，
---- 其中 playerspells/professions/character 三家占 65%，且多数 LoD 窗还没出生、钱烧在
---- Need 查找而非真画）。有 Async 任务器时改按帧预算切片：每帧最多 12ms，空闲摘驱动；
---- 没有任务器（离线 harness / 老构建）退回同步循环，行为逐位不变。
---- 防重入：重复触发先 Cancel 上一片再起新的（和 Skin:ScanScrollArrows 同一条纪律）。
+--- 全量换肤一次性跑完 47 档要 350–500ms，且多数 LoD 窗还没出生。有 Async 时按帧预算切片
+--- （每帧最多 12ms，空闲摘驱动）；没有任务器退回同步循环。防重入：重复触发先 Cancel 再起新片。
 local applyAllJob
 
 function M:ApplyAll()
@@ -277,11 +271,8 @@ function M:SweepChrome(frame)
     end
 end
 
---- 窗口大板织纹默认档（2026-12-01 作者口径「全部纯色不好看」）：
---- 面板织纹走 ADD 后 0.12 ≈ 12/255 核心线差、且暗底亮底一致（BLEND 在塔纳利斯只有 3/255）。
---- 比内容凹槽（0.14）淡一档 —— 大板只在标题／边框那一圈露出，太浓会抢内容。
---- 复用既有 monet_stripe_weave（零新增材质），挂在 Skin:Panel 自己的背板上（零新增层），
---- 主题切换随 themed 表重涂。要关传 panel = { weave = false }。
+--- 窗口大板织纹默认档：面板织纹走 ADD 后 0.12，比内容凹槽（0.14）淡一档，只在标题/边框一圈露出。
+--- 复用 monet_stripe_weave + Skin:Panel 自己的背板，主题切换随 themed 表重涂；`panel = { weave = false }` 关闭。
 local WINDOW_WEAVE_ALPHA = 0.12
 
 --- The common window treatment: fade the frame's *own* chrome (not its children, so icons stay intact), hang a Monet backplate under it, restyle title and close button.
@@ -322,10 +313,7 @@ function M:SkinWindow(frame, opts)
         end
     end
 
-    -- 肖像：**一律剥掉**（2026-11-13 作者口径："各个界面的 portrait 都要剥除掉"）。
-    -- 以前是逐窗口 opt-in（`opts.portrait`），没写这个开关的窗口各留一张圆肖像；
-    -- 取法三种（`.Portrait` / `PortraitContainer` / `PortraitOverlay`）见 `Skin:HidePortraits`。
-    -- `portrait = false` 仍可单独豁免（给"那个位置其实不是肖像"的窗口留口子）。
+    -- 肖像一律剥掉（三种取法见 Skin:HidePortraits）；`portrait = false` 可单独豁免。
     if opts.portrait ~= false then Skin:HidePortraits(frame) end
 
     -- 标题字串和关闭按钮的位置各家不同：新框架挂在 TitleContainer 里，老框架直接挂在框上，
@@ -337,20 +325,15 @@ function M:SkinWindow(frame, opts)
             or frame.TitleText or frame.Title
             or (border and (border.TitleText or border.Title))
         if title then
-            -- 标题走层级入口（§4 的 15px + §3 的 `edge`）：以前这里是 12px，和正文同一档，
-            -- 窗口里就没有"眼睛的落点"（作者 11-14：「不够精细」）。
-            -- 窄窗可用 `titleSize` 塞回 12。
+            -- 标题走层级入口（15px + edge）：12px 和正文同档时窗口没有视觉落点；窄窗用 titleSize 塞回 12。
             Skin:TextTier(title, "title", opts.titleSize)
-            -- 标题下一条发丝线：**默认关**，逐窗口 opt-in（rule = true）。
-            -- 为什么默认关：皮肤是在窗口隐藏时跑的，线的位置要等它第一次显示才算得出来
-            -- （Widget:HeaderRule 内部用 ShowWatch 补），没在实机上确认过位置的窗口先别开，
-            -- 见 docs/DESIGN-LANGUAGE.md §5.2 与 §8 的验法。
+            -- 标题下发丝线默认关、逐窗口 opt-in（rule = true）：线位要等窗口第一次显示才算得出，
+            -- 没实机确认过的窗口先别开（见 docs/DESIGN-LANGUAGE.md §5.2）。
             if opts.rule then
                 ns.Widget:HeaderRule(frame, title, {
                     pad = opts.rulePad or 8,
                     gap = opts.ruleGap or 3,
-                    -- ruleTop 必须往下传：它是"标题矩形比字形小"那类窗口的唯一正确锚法，
-                    -- 上一版漏了这一句，TimeManager 的线就一直穿过"时钟"两个字。
+                    -- ruleTop 必须往下传：它是"标题矩形比字形小"那类窗口的唯一正确锚法（漏了线会穿字）。
                     ruleTop = opts.ruleTop,
                     rulePad = opts.rulePad,
                 })
@@ -371,17 +354,14 @@ function M:SkinWindow(frame, opts)
     end
 
     -- 右上角的"最大化 / 最小化"斜箭头。宿主位置不统一：`CommunitiesFrame` 挂在窗口本身，
-    -- `WorldMapFrame` 挂在 `BorderFrame` 上（§8.107 实测），**法术书的两颗直接挂在窗口下、没有容器字段**
-    -- —— 所以容器字段走一遍之后再来一次浅层扫（认 atlas 签名），并且登记"每次显示再扫一遍"：
-    -- 那两颗是 LoD 包打开时才建出来的，登录时这一层还是空的（11-13 作者实测：法术书的 max/min 没处理）。
+    -- `WorldMapFrame` 挂在 BorderFrame 上，法术书两颗直接挂窗口下、没有容器字段 ⇒ 容器字段走一遍后
+    -- 再浅扫一次（认 atlas 签名），并登记"每次显示再扫"。
     local maxFrame = frame.MaximizeMinimizeFrame or (border and border.MaximizeMinimizeFrame)
     if maxFrame then Skin:MaximizeMinimizeFrame(maxFrame) end
     Skin:WatchMaximizeMinimize(frame)
 
-    -- LoD 包的"显示那一拍补齐"：这些包（法术书 / 专业 / 日历 / 收藏 / 地下城手册…）里的
-    -- 滚动条、肖像、方向钮**往往是窗口第一次显示时才建出来的** —— 登录时 `M:Dress` 跑到的是空壳，
-    -- 于是作者看到的是"LoD 包的 close / maxmin / scroll 没处理"。关闭按钮本身由
-    -- `Skin:CloseButton → FadeChildBoxArt` 的 ShowWatch 自补；这里把另外三样一起补上。
+    -- LoD 包的 close / maxmin / scroll / 肖像往往是窗口第一次显示时才建出来的；登录时 Dress
+    -- 跑到的是空壳。close 由 Skin:CloseButton 的 ShowWatch 自补，这里补另外三样。
     if not Marked(frame, "winShowPass") then
         Mark(frame, "winShowPass", true)
         if Widget and Widget.ShowWatch then Widget:ShowWatch(frame, WindowShowPass) end
@@ -439,9 +419,8 @@ local DRESSERS = {
 --- 登记以帧去重：`M:Apply` 会被 QUEST_LOG_UPDATE / ADDON_LOADED / PLAYER_ENTERING_WORLD 反复触发，
 --- 不去重就是每触发一次多塞一条轮询回调。
 --- forbidden 对象的身份描述：类型 + 父链两级，**全部 pcall**（对这种对象连 `GetName`
---- 都可能抛）。为什么值得多这一句：以前这行只印"无名框"，读的人分不清两种完全不同的情况
---- ——`Widget:Readable` 把"没有 IsVisible 方法"也算 forbidden，所以"被引擎接管的安全框"和
---- "我们其实递进来一个非框体对象"长成同一条红字外的普通警告，处置方式却不一样。
+--- 都可能抛）。要区分"被引擎接管的安全框"（`Widget:Readable` 把没有 IsVisible 也算进去）
+--- 与"递进来的是非框体对象" —— 两者处置不同，只印"无名框"分不出来。
 local function UnreadableDesc(frame)
     local kind = select(2, pcall(function() return frame:GetObjectType() end)) or "?"
     if type(frame.IsVisible) ~= "function" then kind = kind .. "(无 IsVisible 方法)" end
@@ -459,8 +438,7 @@ end
 
 function M:SweepDeep(frame, controlOpts, withInfo, rowDepth)
     if not frame or type(frame.GetChildren) ~= "function" then return end
-    -- 读不出可见性 = forbidden 对象（被引擎接管的安全框那一类）。给它挂常驻轮询没有任何意义：
-    -- 驱动每拍都只能把它暂停掉，5 秒复检一次、永远检不回来，账本里多一条查不下去的"无名框"。
+    -- 读不出可见性 = forbidden 对象（被引擎接管的安全框）：挂常驻轮询只会永远检不回来。
     -- 直接放手：这个框保持暴雪原样，等下一次 Apply 它若能读了再补。
     if not Widget:Readable(frame) then
         local who = ("%s｜%s"):format(Widget:FrameLabel(frame), UnreadableDesc(frame))
@@ -493,16 +471,11 @@ function M:SweepDeep(frame, controlOpts, withInfo, rowDepth)
     fd.deepSweep = true
     Widget:PollWatch(frame, sweep)
 
-    -- 清单#4：深扫补上下拉 chevron 与输入框。以前这两类只有法术书/世界地图/LFG 三处
-    -- 显式补扫，其余深扫窗口的下拉一直是暴雪原样箭头。复用同一套 helper 与去重标记：
-    --   * 下拉走 `Skin:DropdownsIn`（atlas 认脸，DropdownButtonArt 自带 muiDropdownBtn
-    --     幂等 + Readable 守卫），**只扫直接子层**（WalkFrames depth=1，与 SkinButtonsIn
-    --     默认口径一致），不引入全树递归；
-    --   * 输入框走 as="editbox" 的同一个 dresser（IsAnyType 认 EditBox/SearchBox），
-    --     模块旁表标记去重，只处理直接子控件。
-    -- 1 秒一趟、不挤 0.2s 的 sweep 热路径：这两类控件懒建但不每帧变（SkinTemplates
-    -- 把 ExtrasIn 放 2 秒档是同一条理由）；模板层 ExtrasIn 仍照旧兜更深层，
-    -- Skin:EditBox 内部 Fade/Strip/ControlBg 自带幂等守卫，两边重叠也只是一次查表。
+    -- 清单#4：深扫补上下拉 chevron 与输入框（以前只有三处窗口显式补扫，其余一直是暴雪原样箭头）。
+    --   * 下拉走 `Skin:DropdownsIn`（atlas 认脸，自带幂等 + Readable 守卫），只扫直接子层；
+    --   * 输入框走 as="editbox" 的同一个 dresser（IsAnyType 认 EditBox/SearchBox），旁表去重；
+    --     Skin:EditBox 内部 Fade/Strip/ControlBg 自带幂等守卫，重叠只是一次查表。
+    -- 1 秒一趟：这两类懒建但不常变；模板层 ExtrasIn 仍照旧兜更深层。
     if not fd.deepControls then
         fd.deepControls = true
         local controls = function()
@@ -563,9 +536,7 @@ end
 
 --- 本仓唯一的"美化一个对象"入口：确认对象 → 剥暴雪原美术 → 挂我们的底衬 →
 --- 窗口件（标题 / 关闭）→ 子控件深扫 → 懒建内容在显示时补扫。
---- 以前这一段在每个皮肤文件里手抄一遍，而且**顺序各写各的**：有的先挂底衬再 Strip
---- （我们的底衬被自己剥掉），有的忘了补扫（懒建的 ScrollBox 把手永远是暴雪的 atlas）。
---- 新皮肤一律走这里，别再复制那五行。
+--- 顺序固定；新皮肤一律走这里，别再复制那五行（手抄版会先挂底衬再 Strip，把自己的底衬剥掉）。
 -- @param spec  对象、对象名（可点路径，每个都过 `Skin:Need` 记账）、或它们的列表
 -- @param opts  { window=true 走窗口装饰, panel={底衬参数}, strip={剥的参数}, noStrip,
 --               deep=true 扫直接子控件并在可见期间补扫, lazy=false 关掉补扫,
@@ -581,18 +552,11 @@ function M:Dress(spec, opts)
     opts = opts or {}
     local list = Skin:AsList(spec)
 
-    -- **非框体条目在门口就挡掉**。名单里会有"命中但不是框体"的东西（Mixin 表 / 函数 ——
-    -- `TRADE_MONEY_FRAMES` 里的 `TradePlayerInputMoneyFrame` 就是），它们带着共享的方法名，
-    -- 能一层层过掉 `type(x.GetChildren)=="function"` 这类判断，然后在**每一个**真正的方法调用上
-    -- 抛 `calling 'X' on bad self (Attempt to access forbidden object …)`。11-04 实机那行
-    -- 「无名框｜…Skins.lua:286…｜来源档 trade」就是这么长出来的：不是有个神秘禁框，
-    -- 是我们把一张表当成了框体递进去。
-    -- `Skin:IsScriptObject` 是唯一靠得住的前置（它 pcall `GetObjectType`，真取不到的也一并挡掉，
-    -- 那种东西本来一个美化都做不了）。身份留在 Need 台账里（`/mui skins diagnose bad` 能看到
-    -- `notObject:mixin 表`），这里只汇总成一行，不再逐次抛。
-    -- `AsList` 会把名字解析成对象、名字本身就丢了；跳过时若只有数量，明天分不清
-    -- "这 48 个是本来就不该进来的 Mixin 表"还是"我误伤了真框体"。所以这里自己解一遍，
-    -- 把 (原始名 → 解析结果) 成对拿着。
+    -- **非框体条目在门口就挡掉**：名单里会有"命中但不是框体"的东西（Mixin 表 / 函数，如
+    -- `TradePlayerInputMoneyFrame`），它们共享方法名、能过掉 `type(x.GetChildren)=="function"`，
+    -- 然后在每个真正的方法调用上抛 forbidden object。`Skin:IsScriptObject` 是唯一靠得住的前置。
+    -- 身份留在 Need 台账（`/mui skins diagnose bad` 能看到 `notObject:mixin 表`），这里只汇总一行。
+    -- AsList 会丢原始名，所以这里自己解一遍，把 (原始名 → 解析结果) 成对拿着。
     local raw = {}
     if type(spec) == "string" then
         raw[1] = spec
@@ -614,11 +578,8 @@ function M:Dress(spec, opts)
     end
     if #skipped > 0 then
         table.sort(skipped)
-        -- 这一行原来写成"以前它们每个方法调用都静默抛，一个像素也没涂上"—— 那是**说过头了**：
-        -- 这一批里 `InspectFrame` / `CollectionsJournal` / `AchievementFrame` / `EncounterJournal`
-        -- / `PlayerSpellsFrame` / `ClassTrainerFrame` / `CalendarFrame` / `ProfessionsFrame` 在
-        -- 1.60 的 FrameXML 里都是**声明过的窗**，此刻拿到的是 Mixin 表 ⇒ 更可能是"窗还没被造出来，
-        -- 这个名字现在指向 mixin 表"（LoD 时序），不是名字写错。真判定要靠开窗后复查。
+        -- 这一批里 InspectFrame / CollectionsJournal / AchievementFrame 等在 1.60 FrameXML 里
+        -- 都是声明过的窗，此刻拿到 Mixin 表 ⇒ 多半是"窗还没造出来"（LoD 时序），不是名字写错。
         Skin:WarnOnce("dressDrop:" .. tostring(Skin.scope or "-"),
             ("档「%s」此刻跳过 %d 个非框体条目：%s")
                 :format(tostring(Skin.scope or "-"), #skipped, table.concat(skipped, ", ")))
@@ -628,10 +589,8 @@ function M:Dress(spec, opts)
     end
     list = real
 
-    -- **一个控件炸了不能带走整面板**。2026-10-30 实机（12.1.5）：45 个窗口里 11 个整批红字，
-    -- 原因只是名单里某个老窗口名在这版客户端已经变成一张表 —— 它被当成 parent 交给 CreateFrame，
-    -- 抛 `Usage: CreateFrame(...)`，于是那个窗口一点没美化。逐对象 pcall + 一次性报名字，
-    -- 剩下的控件照常涂。
+    -- **一个控件炸了不能带走整面板**：名单里某个老窗口名变成表时，被当 parent 交给 CreateFrame
+    -- 会抛，整窗口一点没美化。逐对象 pcall + 一次性报名字，剩下的照常涂。
     local function dressOne(frame, what, fn)
         local ok, err = pcall(fn)
         if not ok then
@@ -827,8 +786,8 @@ function M:IconWidgetsIn(frame, depth, withInfo)
     if not frame or type(frame.GetChildren) ~= "function" then return end
     depth = depth or 0
     if depth > 4 then return end
-    -- GetChildren 也会撞 forbidden object（2026-11-02 实机红字判例：无名框枚举子层直接抛
-    -- "bad argument #1 ... self:GetChildren()"）——不裹起来整棵子树连同 body 一起炸。
+    -- GetChildren 也会撞 forbidden object（bad argument #1 ... self:GetChildren()）——
+    -- 不裹起来整棵子树连同 body 一起炸。
     local okKids, children = ns.Widget:ChildrenOf(frame)
     if not okKids or type(children) ~= "table" then return end
     for i = 1, #children do
@@ -848,13 +807,10 @@ function M:IconWidgetsIn(frame, depth, withInfo)
                             break
                         end
                     end
-                    -- **方形门**：铺平档只认近似方形的按钮——`.icon` 字段不是物品格专属，
-                    -- 训练师的技能列表行（ClassTrainerFrameSkillStepButton 316x40、滚动行
-                    -- 301x47）也带 `.icon`，误铺平会把图标 SetAllPoints 拉满整行（2026-11-02
-                    -- 实机判例：训练师列表全拉花）。物品格语义 = 宽高比在 1.5 以内。
-                    -- `sized` 与 `isSlot` 分开记：**尺寸还没落地**（LoD 包那拍 w/h = 0，或受限
-                    -- 窗口读出来是机密值）不是"按设计跳过"，不能落标记 —— 落了就等于把这个格子
-                    -- 永久排除，之后补扫进来也只读到 iconFlat=Y（与表头发丝线同一类缺陷）。
+                    -- **方形门**：铺平档只认近似方形（宽高比 ≤ 1.5）的按钮 —— `.icon` 不是物品格专属，
+                    -- 训练师列表行（316x40 / 301x47）也有，误铺平会把图标拉满整行。
+                    -- `sized` 与 `isSlot` 分开：尺寸还没落地（LoD 拍 w/h=0 或机密）不是"按设计跳过"，
+                    -- 不能落标记，否则永久排除该格。
                     local okW, w = pcall(target.GetWidth, target)
                     local okH, h = pcall(target.GetHeight, target)
                     local sized = okW and okH and type(w) == "number" and type(h) == "number"
@@ -865,10 +821,8 @@ function M:IconWidgetsIn(frame, depth, withInfo)
                         if ratio < 1 then ratio = 1 / ratio end
                         isSlot = ratio <= 1.5
                     end
-                    -- **Atlas 门**：图标纹理是 atlas（锤子 / 钱袋 / 回购箭头这类 UI 图形，
-                    -- 内容只占图集页一小块）就整钮跳过——FlattenSlotArt 的 SetTexCoord 0..1
-                    -- 和 Skin:Icon 的 0.08 裁切都按"整幅文件贴图"假设来，对 atlas 是整页
-                    -- 拉伸（2026-11-02 实机判例：商人修理 / 出售 / 回购三钮比例崩）。
+                    -- **Atlas 门**：图标是 atlas（锤子 / 钱袋等 UI 图形）就整钮跳过 —— SetTexCoord 0..1
+                    -- 与 Icon 的 0.08 裁切都按"整幅文件贴图"假设，对 atlas 是整页拉伸（商人三钮比例崩）。
                     -- 物品格图标是文件贴图（SetTexture fileID，GetAtlas 为 nil），不受影响。
                     local hasAtlas = false
                     for _, key in ipairs({ "icon", "Icon", "iconTexture", "IconTexture" }) do
@@ -881,13 +835,9 @@ function M:IconWidgetsIn(frame, depth, withInfo)
                             end
                         end
                     end
-                    -- **标记落在门之后**：只有"这一趟真做了事"或"按设计确定跳过"才落 iconFlat。
-                    -- 尺寸没落地的那一档不落标记，留给显示期补扫（IconPass）下一趟再来。
-                    -- **内容在 NormalTexture 上的按钮也整钮跳过**：外观页的部位导航钮
-                    -- （`WardrobeSlotButtonTemplate`，31x31、没有 `.icon` 字段）图标就是
-                    -- `NormalTexture` 的 `transmog-nav-slot-<部位>`，铺平档把它当 quickslot 槽框
-                    -- 压成 α0 ⇒ 整排部位图标消失（2026-11-16 玩家实机判例）。判据走**内容分类器**，
-                    -- 不是"有没有 atlas"——真物品格的圆角 quickslot 也是 atlas，那个必须照旧压掉。
+                    -- **标记落在门之后**：只有"真做了事"或"按设计确定跳过"才落 iconFlat。
+                    -- **内容在 NormalTexture 上的按钮也跳过**：外观页部位导航钮（31x31、无 `.icon`）
+                    -- 图标就是 NormalTexture，压 α0 会整排消失。判据走内容分类器，不是"有没有 atlas"。
                     local contentInNormal = false
                     if not hasAtlas and type(Skin.IsContentIcon) == "function"
                         and type(target.GetNormalTexture) == "function" then
@@ -910,9 +860,8 @@ function M:IconWidgetsIn(frame, depth, withInfo)
                         end
                     end
                     pcall(Skin.ItemQualityBorder, Skin, target, withInfo)
-                    -- 模板计数抬层（Bags 案判例：图标 OVERLAY 7 会盖住模板 count）。
-                    -- 注意 `.count` 不一定是字体串——商人窗实测是**数字**（本格数量），
-                    -- 先验 type(table) 再索引方法，否则 "attempt to index a number" 炸 body。
+                    -- 模板计数抬层（图标 OVERLAY 7 会盖住模板 count）。`.count` 不一定是字体串
+                    -- （商人窗实测是数字），先验 type(table) 再索引。
                     local okCount, count = pcall(function() return target.count end)
                     if okCount and type(count) == "table" and type(count.SetDrawLayer) == "function" then
                         pcall(count.SetDrawLayer, count, "OVERLAY", 8)
@@ -920,14 +869,12 @@ function M:IconWidgetsIn(frame, depth, withInfo)
                         pcall(count.SetPoint, count, "BOTTOMRIGHT", target, "BOTTOMRIGHT", -2, 2)
                     end
                     elseif sized then
-                        -- 尺寸读出来了但不是物品格（非方形 / atlas 图标）：按设计跳过，
-                        -- 落标记免得每趟重复读一遍宽高与 atlas。
+                        -- 尺寸可读但不是物品格（非方形 / atlas）：按设计跳过，落标记免得每趟重读。
                         Mark(child, "iconFlat", true)
                     end -- sized and isSlot and not hasAtlas
                 else
-                    -- 11-27：格子可能已被别的 deep 扫描先标了 iconFlat（那一趟没带 slotInfo），
-                    -- 角色面板这种点名 slotInfo 的档就被标记挡在外面 —— 等级数字和耐久
-                    -- 从来没加上过（实机 20 个装备格全是 ilvl=false / dura=false）。
+                    -- 格子可能已被别的 deep 扫描先标了 iconFlat（那趟没带 slotInfo），
+                    -- 角色面板这种点名 slotInfo 的档会被挡在外面 —— 等级数字和耐久从来没加上过。
                     -- ItemQualityBorder 幂等：已标过的格子只补信息件，不重铺美术 / 不抢 texcoord。
                     if withInfo then
                         local target = child
@@ -995,7 +942,7 @@ end
 --- 让 `fn` 在某个暴雪框从隐藏变显示的那一刻跑一次（懒建内容的皮肤靠这个补）。
 --- **不再 HookScript("OnShow")**：那是往暴雪框体的脚本槽里写我们的函数（污染源）。
 --- 改用 Widget:ShowWatch 轮询"从隐藏变显示"这一个瞬间。
---- 同一帧可以挂多个**不同**的回调（以前用标记位判重，第二个调用点会被静默丢掉，实机表现是
+--- 同一帧可以挂多个**不同**的回调（用标记位判重会把第二个调用点静默丢掉，实机表现是
 --- "皮肤时有时无"，取决于哪个 Apply 先跑）。因此**回调必须是稳定引用**：模块级函数，
 --- 或 `SweepDeep` 那样自己带去重的一次性登记。在 Apply 里现造的闭包每次都是新函数，
 --- 每触发一次 Apply 就多挂一条 —— 需要补扫子控件时用 M:SweepDeep，别在这里造闭包。
@@ -1272,16 +1219,15 @@ function M:Diagnose(onlyBad)
 
     ns:Print(("合计 %d 存在 / %d 缺失。"):format(totalFound, totalMissing))
     if totalMissing > 0 then
-        -- 这句以前写成"缺失的那些在本客户端用了别的名字：改字符串即可"—— 那是**错的归因**：
-        -- 登录当拍的缺失里，很大一块是 LoD 包还没加载 / 那个窗还没被造出来，名字本身没问题
-        -- （11-04 实机判例："225 存在 / 227 缺失"，离线对撞 1.60 FrameXML 后有名字可对上的过半）。
-        -- 所以口径必须是"先分清两种原因，再决定改不改名"，并给出可执行的下一步。
+        -- 缺失 ≠ 名字写错：登录当拍很大一块是 LoD 包还没加载 / 窗还没造出来，
+        -- 名字本身没问题（实机"225 存在 / 227 缺失"，离线对撞后过半有名字可对上）。
+        -- 所以先分清两种原因，再决定改不改名。
         ns:Print("缺失 ≠ 缺陷：分两种 —— ① 这客户端没这名字（要改名/摘掉）② 属 LoD 包或窗还没出生（开了那个窗再跑一次就会变成存在）。")
         ns:Print("要改名的那批，用「/mui compat find <片段>」在真客户端里扫真名，别照参考插件或记忆写。")
     end
 end
 
---- `/mui skins templates [片段]`（2026-11-03）：模板库账本。
+--- `/mui skins templates [片段]`：模板库账本。
 --- 不带参数：模板总数 / 有 skinAs 的条数 / Camelot 覆盖数 / 类型与 skinAs 分布；
 --- 带片段：按模板名或 skinAs 子串匹配，回答"这个控件会被认成什么"。
 --- 只读 `ns.TemplateDB`，不碰任何框，也不改识别结果。
@@ -1383,7 +1329,7 @@ function M:HandleCommand(rest)
         self:Diagnose()
         return true
     end
-    -- 模板库账本（2026-11-03）：不带参数看统计，带片段按名字 / skinAs 查映射。
+    -- 模板库账本：不带参数看统计，带片段按名字 / skinAs 查映射。
     if string.find(sub, "^templates?") then
         self:PrintTemplates(raw)
         return true
@@ -1399,8 +1345,7 @@ function M:HandleCommand(rest)
         end
         return true
     end
-    -- 只读探针（2026-11-03，上线日验收用）：换皮覆盖面三档清点，实现在 DevTools，
-    -- 这里只开一个入口，皮肤层本身一个字节都不写。
+    -- 只读探针：换皮覆盖面三档清点，实现在 DevTools；这里只开入口，皮肤层一个字节都不写。
     if sub == "closes" or sub == "inset" or sub == "arrows" then
         local DevTools = ns.GetModule and ns:GetModule("DevTools")
         if DevTools and type(DevTools.SkinsProbe) == "function" then
