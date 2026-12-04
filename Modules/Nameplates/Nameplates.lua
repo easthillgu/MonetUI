@@ -1356,16 +1356,22 @@ local guardJob = nil
 local GUARD_SCAN_INTERVAL = 0.25
 local RESTORE_RETRY_INTERVAL = 0.25
 local guardClock, guardScanElapsed = 0, 0
+-- 每帧复查都要列出待还原的 base：模块级复用表，避免每秒 60 次新建（长度按当拍收缩）。
+local guardBases = {}
 
 local function GuardTick(elapsed)
     local dt = elapsed or 0
     guardClock = guardClock + dt
 
-    local bases = {}
-    for base in pairs(pendingRestores) do bases[#bases + 1] = base end
-    local sawPending = #bases > 0
-    for i = 1, #bases do
-        local base = bases[i]
+    local count = 0
+    for base in pairs(pendingRestores) do
+        count = count + 1
+        guardBases[count] = base
+    end
+    for i = #guardBases, count + 1, -1 do guardBases[i] = nil end
+    local sawPending = count > 0
+    for i = 1, count do
+        local base = guardBases[i]
         if (restoreRetryAt[base] or 0) <= guardClock then
             RestoreNativeBase(base)
             if pendingRestores[base] then
