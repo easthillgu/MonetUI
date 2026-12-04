@@ -42,13 +42,9 @@ local RAID_ICON_SIZE   = 14
 local RAID_ICON_SHEET  = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
 
 -- ============================================================================
--- 引擎时长 / 曲线（NDui 同源机制，2026-11-22 引入）
--- ----------------------------------------------------------------------------
--- 战斗中施法数据是机密：时间戳相减、`if endTime` 都会被拦，所以倒计时与填充交给客户端：
---   * StatusBar:SetTimerDuration(durationObject) —— 引擎自己逐帧推进；
---   * C_DurationUtil 的 DurationTextBinding —— 自己把文字刷进 FontString（机密期照走）。
--- 名字颜色同理：UnitHealthPercent(unit, true, 我们自己的颜色曲线) 返回已求值的颜色对象，
--- 直接 SetTextColor，不做算术。
+-- 引擎时长 / 曲线（NDui 同源机制）：战斗中施法数据机密，时间戳相减 / `if endTime` 都会被拦，
+-- 倒计时与填充交给客户端：StatusBar:SetTimerDuration + C_DurationUtil 的 DurationTextBinding。
+-- 名字颜色用 UnitHealthPercent(unit, true, 曲线) 返回的已求值颜色对象，直接 SetTextColor。
 -- 全部特性探测：构建没有这些 API 时整条退回原来的时钟算法。
 local castFormatter
 if type(_G.C_StringUtil) == "table" and type(C_StringUtil.CreateSecondsFormatter) == "function" then
@@ -136,9 +132,8 @@ local CVARS = {
 
 local savedCVars
 
---- 每个 CVar 一行账，`/mui nameplates probe cvar` 读的就是它。
---- 以前 `WriteCVar` 把 pcall 的结果直接丢掉，8 个 `nameplateShow*` 里只要有**一个**写不进去，
---- 对应的设置项就是长期空转、一行红字都不响 —— 没人会知道。
+--- 每个 CVar 一行账，`/mui nameplates probe cvar` 读的就是它：`WriteCVar` 不再吞 pcall 结果，
+--- 8 个 `nameplateShow*` 任一写不进去都会记账（否则设置长期空转、一行红字都不响）。
 local cvarLedger = {}
 local cvarWarned = {}
 
@@ -342,15 +337,10 @@ end
 -- Blizzard's own driver recomputes plate sizes on CVar/settings change and would put its default
 -- back; we want ours to win.
 --
--- **绝不能 hooksecurefunc(driver, "UpdateNamePlateOptions")**（以前就是这么写的）：那是往暴雪的
--- 方法槽挂我们的函数，驱动框从此被标脏，而它建出来的每一块姓名板都在"MonetUI 的执行环境"里
--- setup —— 暴雪自己随后的更新就会炸，实机全是 `tainted by 'MonetUI'`：
---   CompactUnitFrame.lua:1211  attempt to compare local 'maxHealth' (a secret number value)
---   CompactUnitFrame.lua:668   attempted to index a table that cannot be indexed with secret keys
---   CastingBarFrame.lua:344    boolean test on local 'notInterruptible' (a secret boolean value)
---   Blizzard_NamePlateAuras.lua:366  boolean test on field 'isFullUpdate' (a secret boolean value)
--- 改成轮询：读客户端当前的牌子尺寸，和我们要的不一致就重设一次（尺寸只在改设置 / 换 CVar 时变，
--- 2 秒限一次，不会刷屏）。
+-- **绝不能 hooksecurefunc(driver, "UpdateNamePlateOptions")**：那是往暴雪方法槽挂函数，驱动框
+-- 从此标脏，它建的每块姓名板都在 MonetUI 执行环境里 setup，暴雪随后的更新全报
+-- `tainted by 'MonetUI'`：maxHealth 机密比较、secret 键索引、notInterruptible 机密布尔……
+-- 改成轮询：读客户端当前牌子尺寸，和我们要的不一致就重设一次（2 秒限一次）。
 function M:HookDriver()
     if driverHooked then return end
     driverHooked = true
@@ -689,9 +679,8 @@ local function AlphaOf(obj)
 end
 
 --- 这一拍要不要压回 0。已知节点逐帧复查，已经是 0 就跳过写入。
---- **读不出来时照旧写**：暴雪把 alpha 顶回 1 的正是在战斗中，那时"读不到"很可能只是
---- "现在不许我判断"，当成"不用写"就等于把 2026-10-28 的实机判例（当前目标的暴雪牌
---- `blizzardHidden=true` 但 `ufAlpha=1.00`，和自绘牌同屏）又放回来。宁可多写一次。
+--- **读不出来时照旧写**：暴雪把 alpha 顶回 1 正是在战斗中，"读不到"很可能只是"不许判断"，
+--- 当成"不用写"会让暴雪牌与自绘牌同屏（实机判例）。宁可多写一次。
 local function NeedsFade(obj)
     local a = AlphaOf(obj)
     return a == nil or a ~= 0
@@ -700,14 +689,12 @@ end
 --- Take the plate over: fade Blizzard's box out (kept and still shown, see below) and borrow its aura list;
 --- only faded, so a later Restore gives back exactly what the game drew.
 --
--- **压暗范围是 base 上的全部子框（除我们自绘牌）**（2026-10-28 实机判例）：只压
--- `base.UnitFrame` 不够 —— base 上还有**同级容器**（实机探针：每块牌子各 1 个
--- StatusBar+Frame 的匿名容器，alpha 1.00，随 base 的距离衰减 alpha 0.60 可见），
--- 有减益时暴雪还会**动态再建**容器（BuffListFrame 一族）。这些 sibling 全都不在
--- UnitFrame 里，alpha 沿树继承救不了它们 → "暴雪牌子没藏掉、和自绘的同屏"。
--- 一并压 0（SetAlpha 非 Hide：C++ 点击区锚在血条/名字上，见下，alpha 不影响命中）。
--- 原生节点按 base 记账：UnitFrame 来自框体池，同一块牌换单位时可能已经换成另一个对象。
--- 只记在我们确实压过的节点上，交还时恢复它自己的 alpha，不把暴雪距离衰减统一顶成 1。
+-- **压暗范围是 base 上的全部子框（除我们自绘牌）**：只压 `base.UnitFrame` 不够 —— base 上还有
+-- 同级匿名容器（StatusBar+Frame，随距离衰减），有减益时暴雪还会动态再建 BuffListFrame 一族；
+-- alpha 沿树继承救不了 sibling（实机"暴雪牌没藏掉、同屏"）。一并 SetAlpha(0)（非 Hide：C++
+-- 点击区锚在血条/名字上，alpha 不影响命中）。
+-- 原生节点按 base 记账：UnitFrame 来自框体池，同一块牌换单位时可能已换对象；交还时恢复
+-- 它自己的 alpha，不把暴雪距离衰减统一顶成 1。
 local fadedNodes = setmetatable({}, { __mode = "k" })       -- obj -> { base, alpha }
 local pendingRestores = setmetatable({}, { __mode = "k" })  -- base -> true
 local restoreRetryAt = setmetatable({}, { __mode = "k" })   -- base -> guard clock
@@ -793,9 +780,8 @@ local function RestoreNativeBase(base)
         local ok = pcall(obj.SetAlpha, obj, want)
         local after = AlphaOf(obj)
         -- 读得出来才要求"写进去的值就在那儿"；**读不出来（机密 / 受限）不能当失败**
-        -- ——否则战斗中每块离场的牌都变成永远还不掉的重试账（2026-11-26 实机：待还原
-        -- 3→6 随打怪单调增长，而 GuardTick 每 0.25s 白试一次）。SetAlpha 成功就算还了，
-        -- 真被拒（pcall 失败）才留给守卫重试。
+        -- ——否则战斗中每块离场的牌都变成永远还不掉的重试账（待还原账单调增长，守卫每 0.25s 白试）。
+        -- SetAlpha 成功就算还了，真被拒（pcall 失败）才留给守卫重试。
         if ok and (after == nil or after == want) then
             fadedNodes[obj] = nil
         else
@@ -838,15 +824,13 @@ local function HideBlizzardPlate(base, plate)
 end
 
 --- Hand the plate back as found (module off or unit filtered out): the Blizzard box is shown again
---- （光环仍然是它自己的子帧，跟着一起回来 —— 2026-10-26 起我们不再借用它）。
---- **绝不从我们的上下文触碰 ApplyFrameOptions**：它是暴雪的单位帧生产者
---- （ApplyFrameOptions → SetUpFrame → UpdateMaxHealth / UpdateHealPrediction / 写状态条），
---- 调用它时环境里若仍有秘值，一次 secret-compare 被拦就把整条 CUF 生产链标脏，之后
---- 暴雪自己的事件处理逐条爆（taint.log 取证 01:15:42 / 01:21:49 / 01:24:27 / 01:29:14
---- —— 四个版本三次复现：直接调、InCombat 门、引擎事件旗帜 + 全局探针，全部肯别过）。
---- 秘值存活窗口探针测不全（player 明文、姓名板机密同刻并存；flags 关掉仍能读到机密），
---- 所以不再"挑时机"，干脆不打：还原外观只需要 alpha / Show（普通受保护项，被拒只进
---- BLOCKED 日志），游戏自己会在下一次 SetUnit / 更新时跑 ApplyFrameOptions 补齐。
+--- （光环仍是它的子帧，跟着一起回来，我们不再借用）。
+--- **绝不从我们的上下文触碰 ApplyFrameOptions**：它是暴雪的单位帧生产者（ApplyFrameOptions →
+--- SetUpFrame → UpdateMaxHealth / HealPrediction / 写状态条），环境里若仍有秘值，一次
+--- secret-compare 被拦就把整条 CUF 生产链标脏，之后暴雪自己的事件处理逐条爆
+--- （taint.log 四次取证、三种门全复现）。秘值存活窗口探针测不全（player 明文、姓名板机密
+--- 同刻并存）⇒ 干脆不打：还原外观只需要 alpha / Show（被拒只进 BLOCKED 日志），
+--- 游戏自己会在下一次 SetUnit / 更新时跑 ApplyFrameOptions 补齐。
 --- @param base Blizzard's nameplate base frame
 --- @param plate our plate frame that borrowed `base`'s unit frame (may be nil)
 local function RestoreBlizzardPlate(base, plate)
@@ -1012,7 +996,7 @@ end
 
 --- Read the cast tuple without letting a restricted call break the plate; `type(name) == "nil"`
 --- is the safe "is anything being cast". 返回布局的实测口径见 Utils/Compat.lua:CastInfo
---- （第 8 位才是 notInterruptible，引导也一样 —— 这里旧写法按通道取第 7 位，是抄岔的那份）。
+--- 第 8 位才是 notInterruptible（引导也一样），不是第 7 位。
 local function CastInfo(channel, unit)
     return ns.Compat:CastInfo(unit, channel)
 end
@@ -1130,7 +1114,7 @@ local function UpdateHealth(plate)
 
     -- A refused unit call skips the write entirely so the bar keeps its last state (Secrets contract).
     -- **守卫必须在 `~= nil` 之前**：受限时 Query 拿到的是机密数字（pcall 成功、不是 nil），
-    -- `hp ~= nil` 本身就是一次被拦比较（2026-10-30 ×8 同一形态）。机密照样交给 SetBar
+    -- `hp ~= nil` 本身就是一次被拦比较（×8 同一形态）。机密照样交给 SetBar。
     -- （引擎自己读，见 Utils/Secrets.lua 头部），只有"读不到"（普通 nil）才跳过。
     local hp, hpMax = Query(UnitHealth, unit), Query(UnitHealthMax, unit)
     local opaque = Secrets.IsSecret(hp) or Secrets.IsSecret(hpMax)
@@ -1145,8 +1129,7 @@ local function UpdateHealth(plate)
     -- Dead / disconnected: the client greys the bar, and the "lost" overlay (no value of its
     -- own) is greyed by hand so a corpse reads as one (same rule as the unit frames).
     local connected = Query(UnitIsConnected, unit)
-    -- 机密布尔上做 `== nil` 同样被拦：先问 IsSecret，机密就直接往下交给 Secrets.Bool
-    -- 落回"算连接着"（= 以前被拦后的回退值）。
+    -- 机密布尔上做 `== nil` 同样被拦：先问 IsSecret，机密就直接交给 Secrets.Bool 落回"算连接着"。
     if not Secrets.IsSecret(connected) and connected == nil then
         connected = true
     end
@@ -1160,9 +1143,8 @@ local function UpdateHealth(plate)
         plate.healthLost:SetVertexColor(0, 0, 0, 1)
     end
 
-    -- 百分比：**不要拿 CanMeasureHealth 当门**（它问的是 C_Secrets 的答案，实测与真实值不一致：
-    -- 2026-11-01 副本内 26 块牌子 `CanMeasureHealth(nameplateN)=false`，于是百分比全空白）。
-    -- 先试普通算术，拿不到就交给客户端的百分比曲线 —— 机密数字 SetFormattedText 吃得下。
+    -- 百分比：**不要拿 CanMeasureHealth 当门**（C_Secrets 的答案与真实值不一致，实测副本内
+    -- 26 块牌子全 false、百分比全空白）。先试普通算术，拿不到就交给客户端的百分比曲线。
     if Setting("showPercent") ~= false then
         local written = Secrets.FormatHealthPercent(plate.percent, unit, hp, hpMax)
         if not written then plate.percent:SetText("") end
@@ -1208,15 +1190,14 @@ local function UpdateText(plate)
     end
     local levelText = table.concat(parts, " ")
     -- 写入守卫：level 段只在真变了的时候写。UpdatePlate 是每块牌子 UNIT_HEALTH 的处理函数，
-    -- 而等级/阶级符号跟血量无关 —— 以前每次跳血都重写一遍这个 FontString。
+    -- 等级/阶级符号跟血量无关 —— 只在单位 / 等级变化时重写，不必每次跳血都写这个 FontString。
     if plate.levelText ~= levelText then
         plate.levelText = levelText
         plate.level:SetText(levelText)
     end
 
-    -- 规则（2026-12-04）：设置里的「名称截断长度」现在真的生效 —— 明文名字超过 N 个字
-    -- 按 UTF-8 边界截前 N 字；机密名不能比较/截取，原样交给 FitText 的"不测不缩"分支。
-    -- 名字仍最多占牌子总宽 70%，截断后依旧缩字号，避免长名挤压等级段。
+    -- 「名称截断长度」：明文名字超过 N 字按 UTF-8 边界截前 N 字；机密名不能比较/截取，
+    -- 原样交给 FitText 的"不测不缩"分支。名字仍最多占牌子总宽 70%，截断后依旧缩字号。
     local name = Query(UnitName, unit)
     local nameLimit = tonumber(Setting("nameLength"))
     if type(name) == "string" and not Secrets.IsSecret(name) and nameLimit then
@@ -1299,10 +1280,10 @@ function UpdateBorder(plate)
     end
 
     -- 仇恨状态：UnitThreatSituation 受限时返回机密值。**机密就保留上一次的判定**
-    -- （AGENTS：受限时保留上次状态）—— 以前走 Secrets.Number，机密时拿到 nil、status 变 nil，
-    -- 边框落回默认色，战斗中就是"红边一直闪灭"（review 2026-10-29 H16）。
-    -- 脱战后它返回**普通 nil**（表示没有该信息），那不是机密：按 0 处理，但不算"有仇恨数据"
-    -- —— 坦克模式不能把满屏脱战怪都染成"没拉住"的红。
+    -- （AGENTS：受限时保留上次状态）—— 若走 Secrets.Number，机密时拿到 nil、status 变 nil，
+    -- 边框落回默认色，战斗中就是"红边一直闪灭"。
+    -- 脱战后它返回普通 nil（表示没有该信息），按 0 处理但不算"有仇恨数据" ——
+    -- 坦克模式不能把满屏脱战怪都染成"没拉住"的红。
     local status, threatKnown
     if Setting("showThreat") ~= false then
         local raw = Query(UnitThreatSituation, "player", unit)
@@ -1432,18 +1413,17 @@ function M:SyncGuard()
 end
 
 -- ============================================================================
--- 姓名板光环（引擎 AuraContainer，2026-11-23 接入，依据 HANDOFF §8.143）
+-- 姓名板光环（引擎 AuraContainer，依据 HANDOFF §8.143）
 -- ----------------------------------------------------------------------------
 -- 战斗中客户端把光环数据标成机密、插件硬禁读（`C_UnitAuras.GetAuraDataByIndex` 直接抛），
--- 唯一能画实时 debuff 的是客户端自己：引擎按 `nameplateN` 单位**自己**解析 / 布局 / 分配按钮，
--- 连战斗窗口里都照常跑（§8.143 v7 指纹：4 个 HARMFUL 光环、宽度是 SECRET）。
--- 三件事必须按原样做，错一件就整块空白且零报错：
---   ① 绑定用**事件载荷令牌**（`plate.unit` 就是 `nameplateN`），不能从框体名反推大小写；
---   ② 容器出生就要 `SetEnabled(true)` + `UpdateAllAuras`，并且给一个可渲染的 1×1 矩形；
---   ③ 换单位不是换光环 —— 池子复用后引擎不会自己重读，必须 `SetUnit(新令牌)` + `UpdateAllAuras`。
--- 容器**永不销毁**（重建会留下上一世代被引擎驱动的容器，战斗里连环拦截）：模块关闭只是
--- `SetEnabled(false)` 让它退出引擎刷新，`plate:Hide()` 连子树一起藏，并摘掉共享 fit 账；
--- 重新启用只恢复仍存活的容器。出生后保持 Show，显示开关用 alpha，不用 Hide（引擎会停更）。
+-- 唯一能画实时 debuff 的是客户端自己：引擎按 `nameplateN` 单位自己解析 / 布局 / 分配按钮，
+-- 战斗窗口里也照常跑。三件事必须按原样做，错一件就整块空白且零报错：
+--   ① 绑定用事件载荷令牌（`plate.unit` 就是 `nameplateN`），不能从框体名反推大小写；
+--   ② 容器出生就要 SetEnabled(true) + UpdateAllAuras，并给一个可渲染的 1×1 矩形；
+--   ③ 换单位不是换光环 —— 池子复用后引擎不会自己重读，必须 SetUnit(新令牌) + UpdateAllAuras。
+-- 容器**永不销毁**（重建会留下被引擎驱动的上一世代容器，战斗里连环拦截）：模块关闭只是
+-- SetEnabled(false) 退出引擎刷新，plate:Hide() 连子树一起藏，并摘掉共享 fit 账。
+-- 出生后保持 Show，显示开关用 alpha，不用 Hide（引擎会停更）。
 -- ============================================================================
 
 local AURA_OWNER = "monetNameplateAuras"
@@ -1524,7 +1504,7 @@ local function DiscardPlateAuraContainer(container)
 end
 
 --- 一块牌子一个容器，挂在**我们自己的牌子**下面（随牌子一起显隐、随模块关闭一起消失）。
---- 只在首次建，建好不再动结构：战斗里建容器对姓名板是允许的（§8.143 v7 实测），
+--- 只在首次建，建好不再动结构：战斗里建容器对姓名板是允许的。
 --- 所以不走 AfterCombat 队列 —— 排队反而会让第一块牌子整场没有 debuff。
 local function CreatePlateAuraContainer(plate)
     if not EnsureAuraContainerAddOn() then
@@ -1546,11 +1526,9 @@ local function CreatePlateAuraContainer(plate)
         if type(ns.AuraButtonStyle) ~= "function" then return end
         local pad = ns.Media and ns.Media:Mult() or 1
         if type(pad) ~= "number" or pad <= 0 then pad = 1 end
-        -- texCoordOnce：图标贴图由引擎写（SetIcon 交进去的就是这颗纹理）。texcoord **只写一次**
-        -- 且不进 0.5s 裁切驱动 —— 驱动每拍对它 SetTexCoord 等于反复往引擎自有贴图上写，实机把
-        -- 整排图标写成空白方块；而一次都不写 texcoord 时引擎画不出图标（2026-11-22 实机：只剩
-        -- 黄色时长数字、没有方块）。同 NDui 在本客户端"SetIcon 之前写一次 texcoord"的做法。
-        -- AURA_TEX = 目标框那套 24×18 裁切（上/下各去 3/24 → 4:3 横向矩形，不改图标内容）。
+        -- texCoordOnce：图标贴图由引擎写，texcoord **只写一次**且不进裁切驱动（每拍写 = 反复
+        -- 往引擎自有贴图上写，实机整排变空白方块；一次都不写又画不出图标）。同 NDui 的做法。
+        -- AURA_TEX = 目标框那套 24×18 裁切（上下各去 3/24）。
         local ok, err = pcall(ns.AuraButtonStyle, button, "debuff", {
             width = iconW, height = iconH,
             crop = false,
@@ -1712,9 +1690,9 @@ local function UpdatePlate(plate)
         KeepBlizzardHidden(plate)
     end
 
-    -- **接管失败就别画我们这块**（2026-10-25 实机：同一只怪出现两块牌子 —— 暴雪的牌子
-    -- 右端显示冰冻陷阱，我们的牌子左上显示猎人标记）。拿不到暴雪 UnitFrame 时我们无法把它
-    -- 压暗，两块就会叠在屏幕上；此时宁可退回暴雪原生那一块。
+    -- **接管失败就别画我们这块**（实机：同一只怪出现两块牌子 —— 暴雪右端冰冻陷阱、
+    -- 我们左上猎人标记）。拿不到暴雪 UnitFrame 就无法压暗，两块会叠在屏幕上；
+    -- 此时宁可退回暴雪原生那一块。
     if not plate.blizzardHidden then
         plate:Hide()
         HideCast(plate)
@@ -2068,7 +2046,7 @@ local PROBED = {
 --- 实机探针（`/mui nameplates probe cvar`）：一次把 8 个 CVar 读全 ——
 --- 客户端答"能不能写"（isSecure / isReadOnly / isLockedFromUser）、当前值、默认值、
 --- 我们要的值、以及本会话上一次写入的判决。
---- 为什么要这条：`WriteCVar` 以前吞掉 pcall 结果，"设置项长期空转"这种病**一行红字都不响**，
+--- 为什么要这条：`WriteCVar` 若吞掉 pcall 结果，「设置项长期空转」这种病一行红字都不响。
 --- 光看代码看不出来；而按约定不能发长 `/run` 去现场摸，所以把它做成一条子命令。
 function M:ProbeCVars()
     ns:Print(("姓名板 CVar 探针（%d 个）· 客户端 %s")
@@ -2103,16 +2081,13 @@ function M:ProbeCVars()
     end
 end
 
--- 只读探针（2026-11-03，上线日验收用）：`/mui nameplates siblings`
--- 把每块牌的 `base:GetChildren()` **真名 + alpha** 落进账本：五家参考件的名单里都没有
--- `BuffListFrame`，本仓没有第二样本，"暴雪到底在同一块牌上画了哪些同级容器"只能实机读出来。
--- 纪律：一个属性都不写、不 Hide、不 SetAlpha、不挂脚本；名字过 `Text()`（机密串进
--- concat 会抛）、alpha 走 `AlphaOf()`（读不出记 nil，不猜 1）。
+-- 只读探针：`/mui nameplates siblings` 把每块牌 `base:GetChildren()` 的真名 + alpha 落进账本
+-- （五家参考件都没有 BuffListFrame，只能实机读）。纪律：一个属性都不写、不 Hide、
+-- 不 SetAlpha、不挂脚本；名字过 Text()（机密串进 concat 会抛）、alpha 走 AlphaOf()（读不到记 nil）。
 local SIBLING_ROW_CAP = 400
 local SIBLING_PRINT   = 8
 
---- 模块关掉时 `plates` 是空的，探针仍要能独立清点暴雪牌 —— 否则"还原有没有做"根本无从验
---- （2026-11-26 实机：关模块后 `/mui nameplates siblings` 只回"没有牌"，看不出还原结果）。
+--- 模块关掉时 `plates` 是空的，探针仍要能独立清点暴雪牌 —— 否则"还原有没有做"无从验。
 local function IndependentNameplateBases()
     local out = {}
     local api = _G.C_NamePlate
@@ -2334,12 +2309,10 @@ end
 --- 写 `QUESTION_MARK_ICON`，见 `Blizzard_AuraContainerUtil.lua` 的 `SetIconTextureForAura`）——
 --- 但这条在**姓名板上两头都读不出内容**（见下），所以分档只对能读到路径的框体有意义。
 ---
---- **1.60 / 71037 实测（2026-11-23）**：引擎写过的姓名板图标，`GetTextureFilePath` 在**两种执行
---- 上下文里都拿不到内容** —— `try`/`run`（ForceTaint_Strong 污染）里返回**机密字符串**，未污染的
---- `/mui` 路径里直接**读不到**（nil / forbidden / 抛错）。同一批纹理两种读数相反，说明「机密」只代表
---- 「这条读数来自被污染的调用」，**不是**「引擎写了图标」的证据（对照：`try` 下 机密 10 / 读不到 0，
---- `/mui` 下 机密 0 / 读不到 10）。⇒ 真/问号/空三档对姓名板不可达；图标有没有画出来只认
---- `显`（图标纹理 IsShown）、`子框`（引擎池大小）、`宽=机密`（引擎排版过）和截图。
+--- **1.60 实测**：引擎写过的姓名板图标，`GetTextureFilePath` 在两种执行上下文都拿不到内容 ——
+--- `try`/`run`（ForceTaint_Strong）里返回机密字符串，`/mui` 路径里直接读不到。
+--- 同一批纹理读数相反 ⇒「机密」只代表"这条读数来自被污染的调用"，不是"引擎写了图标"的证据。
+--- ⇒ 真/问号/空三档对姓名板不可达；图标有没有画出来只认 `显`、`子框`、`宽=机密` 和截图。
 local function IconReport(container, limit)
     local kids = Query(ChildrenOf, container)
     if not kids then return "子框读不到" end
