@@ -931,9 +931,9 @@ check('下拉命中集合被缓存，重放只碰这几颗（不再每拍走深�
       /local SPELL_DROPDOWNS = nil/.test(collections)
       && /for i = 1, #list do\s*\n\s*pcall\(Skin\.DropdownButtonArt, Skin, list\[i\]/.test(collections)
       && /Skin:DropdownsIn\(psf, \{ depth = 8, collect = hits \}\)/.test(collections));
-check('慢档走事件置脏 + 2 秒兜底（不再是两路 0.5 秒独立全树扫）',
+check('慢档走事件置脏 + 4 秒兜底（不再是两路 0.5 秒独立全树扫）',
       /local function SpellArtSlow\(\)/.test(collections)
-      && /SPELL_ART_FALLBACK = 2/.test(collections)
+      && /SPELL_ART_FALLBACK = 4/.test(collections)
       && ['SPELLS_CHANGED', 'PLAYER_TALENT_UPDATE', 'TRAIT_CONFIG_UPDATED', 'PLAYER_SPECIALIZATION_CHANGED']
           .every(e => new RegExp('M:OnEvent\\("' + e + '", InvalidateSpellArt\\)').test(collections)));
 check('HookShow 回调是模块级稳定引用（不现造闭包）',

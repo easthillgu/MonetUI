@@ -170,7 +170,9 @@ end
 --- 响应比原来的 0.5 秒更快（事件那拍就做），常态成本降到 1/4。
 local spellArtDirty = true
 local spellArtNextFull = 0
-local SPELL_ART_FALLBACK = 2
+--- 兜底 4 秒（2026-12-04 账本：`Collections.lua:215` 单次 4.07ms、147 次 / 0.60s ≈ 3.2ms/s）。
+--- 事件已经覆盖"学新法术 / 切专精 / 换天赋"，兜底只负责"切页时才出生的行"，4 秒足够（开着法术书时才有成本）。
+local SPELL_ART_FALLBACK = 4
 
 local function SpellArtSlow()
     local now = GetTime() or 0

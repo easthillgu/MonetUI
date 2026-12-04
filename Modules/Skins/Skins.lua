@@ -591,13 +591,13 @@ function M:SweepDeep(frame, controlOpts, withInfo, rowDepth)
     local fd = GetFFD(frame)
     if fd.deepSweep then return end
     fd.deepSweep = true
-    -- 0.5 秒一趟，不是 PollWatch 的 0.2 默认：深扫要递归子树 + 每格两次 pcall，
+    -- 1 秒一趟，不是 PollWatch 的 0.2 默认：深扫要递归子树 + 每格两次 pcall，
     -- 是美化侧最贵的一条（旧账本「控件:自定轮询 14.21s」的大头）。2026-12-04 起这趟是**单趟合并遍历**
     -- （`SweepTree`：按钮 / 滚动条 / 滑块 / 图标一趟走完，节点访问量从四份相加降到取最大），
-    -- 再加上豁免 / 归属摘子树 —— 同样的 0.5 秒，做的事比改前少一个量级。
-    -- 窗口第一次显示有 ShowWatch 的 WindowShowPass 立即补（滚动条 / 肖像 / 图标），
-    -- 这里只管"显示着的时候懒建出来的行"—— 这些行晚半秒穿上皮肤，不值得 5Hz 递归。
-    Widget:PollWatch(frame, sweep, 0.5)
+    -- 再加上豁免 / 归属摘子树 —— 同样的一趟，做的事比改前少一个量级。
+    -- 2026-12-04 账本（`SweepDeep` 单次 1.2ms、1.12ms/s）再把节拍从 0.5 提到 1 秒：
+    -- 它只管"显示着的时候懒建出来的行"，晚 1 秒穿上皮肤肉眼看不出来（窗口第一次显示有 ShowWatch 立即补）。
+    Widget:PollWatch(frame, sweep, 1)
 
     -- 清单#4：深扫补上下拉 chevron 与输入框（以前只有三处窗口显式补扫，其余一直是暴雪原样箭头）。
     --   * 下拉走 `Skin:DropdownsIn`（atlas 认脸，自带幂等 + Readable 守卫），只扫直接子层；
