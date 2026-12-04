@@ -64,8 +64,10 @@ Widget.BORDER   = 1   -- 1px Monet 发丝边（框 / 条 / 牌 / 按钮的内嵌
 Widget.TEXT_GAP = 3
 
 -- 弱键：自建框体被丢弃后条目跟着回收（以前是强引用，永不释放）。
-local hoverWatch, hoverId = setmetatable({}, { __mode = "k" }), nil
---- 悬停轮询里"这个框现在显示着吗"的缓存寿命（秒）。见 EnsureHoverDriver。
+local hoverWatch = setmetatable({}, { __mode = "k" })
+--- 静止光标剪枝的"脏"旗（见 HoverPrune）。提前声明：限制换边处理器在它下面。
+local hoverDirty = true
+--- 悬停轮询里"这个框现在显示着吗"的缓存寿命（秒）。见 HoverPass。
 local WATCH_VIS_TTL = 0.3
 
 --- 驱动循环遇到暂停中的框时用它替下监听表：状态照常推进，但一个回调都不跑。
@@ -296,6 +298,7 @@ local pollVis = setmetatable({}, { __mode = "k" })
 ns.EventBus:Register("MONETUI_RESTRICTION_CHANGED", function()
     for frame in pairs(pausedUntil) do pausedUntil[frame] = nil end
     for frame in pairs(pollVis) do pollVis[frame] = nil end
+    hoverDirty = true     -- 受限前后可见性会翻转：下一拍全量复核悬停
 end)
 
 --- 现在哪些框被暂停了 + 各自是谁登记的（`/mui restrict` 用）：告警每框只印一条、很快被聊天顶掉，这本账一直在。
@@ -331,12 +334,45 @@ local function MouseOver(frame)
     return false
 end
 
-local function EnsureHoverDriver()
-    if hoverId then return end
-    hoverId = Scheduler:Every(100, function()
-        local down = _G.IsMouseButtonDown and _G.IsMouseButtonDown("LeftButton")
-        local now = GetTime()
-        for _, frame in pairs(Keys(hoverWatch)) do
+--- 三路 watch 的**单一驱动**（2026-12-04 合并）：hover(100ms) / show(200ms) / poll(100ms) 原来是三个独立订阅，
+--- 每拍各自 `GetTime()`、各走一次 `Keys`、各付一次 Scheduler 的 acc 记账与 pcall。现在只有一路 100ms 订阅，
+--- 一次 `GetTime()` 给三段共用，show 用绝对到期时间（`showDue`）隔拍跑。
+--- 语义保持：暂停旗（VisibilityOf）、键快照（Keys）、回调快照（Snapshot / pollSnap）、登记点账全不动。
+local WATCH_TICK_MS = 100
+local SHOW_PERIOD = 0.2
+local watchId = nil
+local showDue = 0
+local EnsureWatchDriver   -- 前置声明：三路登记函数都在它前面定义（引用未声明的 local 会静默变全局 nil）
+
+--- 静止光标剪枝：光标没动、左键状态没变、也没有新登记时，悬停状态不可能变（悬停只看这两件事），
+--- 整段跳过不扫框。每 HOVER_RECHECK 秒仍全量复核一次，覆盖"框在静止光标下出现 / 被换掉"这类事件
+--- （实机里这类切换都有 ShowWatch 或模块自身的补扫，最坏晚 0.4 秒）。
+local HOVER_RECHECK = 0.4
+local hoverRecheck = 0
+local lastCursorX, lastCursorY, lastDown
+local cursorProbe = type(_G.GetCursorPosition) == "function"
+
+--- 返回 true = 这一拍不用扫。先问光标位置：读不出来就**永久**退回全量（老行为），别每拍都 pcall 一次问。
+local function HoverPrune(now, down)
+    if not cursorProbe then return false end
+    local ok, cx, cy = pcall(_G.GetCursorPosition)
+    if not (ok and type(cx) == "number" and type(cy) == "number") then
+        cursorProbe = false
+        return false
+    end
+    if not hoverDirty and down == lastDown and now < hoverRecheck
+        and cx == lastCursorX and cy == lastCursorY then
+        return true
+    end
+    lastCursorX, lastCursorY, lastDown = cx, cy, down
+    hoverDirty, hoverRecheck = false, now + HOVER_RECHECK
+    return false
+end
+
+--- hover 段（每 100ms）。**注意**：进入这里时 `now` 已经由驱动取过，本段不再调 GetTime。
+local function HoverPass(now, down)
+    if HoverPrune(now, down) then return end
+    for _, frame in pairs(Keys(hoverWatch)) do
             local st = hoverWatch[frame]
             if st then
             -- 可见性缓存 0.3 秒（这一路每次 1.07ms，几乎全是 VisibilityOf 的两次 pcall）；框藏着时 IsMouseOver 本来就 false、leave 照样立刻跑。
@@ -398,8 +434,7 @@ local function EnsureHoverDriver()
                 end
             end
             end -- if st
-        end
-    end, "控件:悬停轮询")
+    end
 end
 
 --- 轮询式 hover（onEnter/onLeave/onDown/onUp 都只收到 frame）。**一个框可以挂多个监听**：早先是后者覆盖前者，Skin:Button 先挂的 HoverHighlight 被静默顶掉。
@@ -412,7 +447,8 @@ function Widget:HoverWatch(frame, onEnter, onLeave, onDown, onUp)
         BumpKeys()
         labelOf(frame)                -- 名字趁还能读记下来
         Origin("hover", frame)
-        EnsureHoverDriver()
+        hoverDirty = true             -- 新登记的框可能正压在静止的光标下面
+        EnsureWatchDriver()
     end
     for i = 1, #st.list do
         local e = st.list[i]
@@ -426,16 +462,14 @@ function Widget:HoverWatch(frame, onEnter, onLeave, onDown, onUp)
 end
 
 --- 同样的轮询思路，观察"从隐藏变成显示"这一个瞬间（替掉 HookScript("OnShow")）；同样支持一个框多个监听。
-local showWatch, showId = setmetatable({}, { __mode = "k" }), nil
+local showWatch = setmetatable({}, { __mode = "k" })
 
-local function EnsureShowDriver()
-    if showId then return end
-    showId = Scheduler:Every(200, function()
-        local now = GetTime()
-        for _, frame in pairs(Keys(showWatch)) do
-            local st = showWatch[frame]
-            if st then
-            -- 与 HoverWatch 同一口径：可见性读有 0.3s 缓存（这一路 0.2s 一拍、每次为全部在册框付两次 pcall）；
+--- show 段（每 200ms，由驱动按 showDue 隔拍调用）。
+local function ShowPass(now)
+    for _, frame in pairs(Keys(showWatch)) do
+        local st = showWatch[frame]
+        if st then
+            -- 与 HoverPass 同一口径：可见性读有 0.3s 缓存。
             local shown, readable
             if st.visUntil and now < st.visUntil then
                 shown, readable = st.visShown, st.visReadable
@@ -453,9 +487,8 @@ local function EnsureShowDriver()
                 end
                 st.shown = shown
             end
-            end -- if st
         end
-    end, "控件:显示轮询")
+    end
 end
 
 function Widget:ShowWatch(frame, fn)
@@ -466,7 +499,7 @@ function Widget:ShowWatch(frame, fn)
         Origin("show", frame)       -- 登记点也要趁还能拿到栈时记下（Visible 的告警会用到）
         st = { list = {}, shown = VisibilityOf(frame, "show") }
         showWatch[frame] = st
-        EnsureShowDriver()
+        EnsureWatchDriver()
     end
     for i = 1, #st.list do
         if st.list[i] == fn then return fn end
@@ -489,13 +522,13 @@ local function CallbackSite()
 end
 
 --- 通用轮询：默认每 0.2 秒对登记的框调一次 fn，第三个参数给每个回调**自己的间隔**（秒）。2026-12-03：与 hoverWatch / showWatch 对齐成弱键。
-local pollWatch, pollId = setmetatable({}, { __mode = "k" }), nil
+local pollWatch = setmetatable({}, { __mode = "k" })
 -- 每拍每个到期的框都 Snapshot 一张表 ⇒ 纯分配开销。驱动是单线程且不重入：一块复用表即可。
 local pollSnap = {}
 local POLL_INTERVAL = 0.2
---- 驱动帧自己的门：早先它**每帧**走一遍 pollWatch（每拍每框两次 pcall），几十次/帧换来的回调最快也只 0.2 秒一次。
---- 2026-11-07 起改用**绝对到期时间**（`cb.due`）：不在期的框连可见性都不读，门槛只决定"多久看一次到期表"。
-local POLL_TICK = 0.1
+--- 驱动门：早先它**每帧**走一遍 pollWatch（每拍每框两次 pcall），几十次/帧换来的回调最快也只 0.2 秒一次。
+--- 2026-11-07 起改用**绝对到期时间**（`cb.due`）：不在期的框连可见性都不读；驱动节拍由共用的
+--- `WATCH_TICK_MS`（100ms）决定，不再单独定常量。
 --- 到期却发现框是藏着的：隔这么久再看一次（早先是顺着 0.1 秒的拍子每拍都读一次可见性，框藏着的时段全白付）。
 local POLL_HIDDEN_RETRY = 0.3
 
@@ -531,14 +564,17 @@ function Widget:PollWatch(frame, fn, interval)
         end
     end
     list[#list + 1] = entry
-    if pollId then return entry end
-    pollId = Scheduler:Every(POLL_TICK * 1000, function()
-        local now = GetTime()
-        for _, f in pairs(Keys(pollWatch)) do
-            local cbs = pollWatch[f]
-            -- 回调里可能把这一整个框的订阅都摘掉（`Unwatch(f)` 不带 fn）⇒ 下一拍再说。
-            if cbs then
-            -- 先问"这一拍有没有到期的回调"：没到期就连可见性都不读（11-07 实机：这一路 0.97ms / 0.1 秒一次）。
+    EnsureWatchDriver()
+    return entry
+end
+
+--- poll 段（每 100ms）：只对"有到期回调"的框读可见性，再按各自 `due` 跑。
+local function PollPass(now)
+    for _, f in pairs(Keys(pollWatch)) do
+        local cbs = pollWatch[f]
+        -- 回调里可能把这一整个框的订阅都摘掉（`Unwatch(f)` 不带 fn）⇒ 下一拍再说。
+        if cbs then
+            -- 先问"这一拍有没有到期的回调"：没到期就连可见性都不读。
             local due = false
             for i = 1, #cbs do
                 if now >= cbs[i].due then due = true break end
@@ -571,10 +607,23 @@ function Widget:PollWatch(frame, fn, interval)
                     end
                 end
             end
-            end -- if cbs
         end
-    end, "控件:自定轮询")
-    return entry
+    end
+end
+
+--- 三路共用的唯一驱动帧订阅（100ms）。hover 每拍、show 按 showDue 每 0.2s、poll 每拍。
+function EnsureWatchDriver()
+    if watchId then return end
+    watchId = Scheduler:Every(WATCH_TICK_MS, function()
+        local now = GetTime()
+        local down = _G.IsMouseButtonDown and _G.IsMouseButtonDown("LeftButton")
+        HoverPass(now, down)
+        if now >= showDue then
+            showDue = now + SHOW_PERIOD
+            ShowPass(now)
+        end
+        PollPass(now)
+    end, "控件:轮询")
 end
 
 --- 注销回调（PollWatch / ShowWatch / HoverWatch 都走这里）：省略 fn 时注销该框的全部回调；给了 fn 时
