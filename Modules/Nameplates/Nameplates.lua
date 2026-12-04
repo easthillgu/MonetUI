@@ -487,7 +487,7 @@ local function Build(base)
     -- 吸收盾覆盖层：按需建在血条之上，数值由引擎写（见 UpdateAbsorb）。
     local absorb = CreateFrame("StatusBar", nil, health)
     absorb:SetAllPoints(health)
-    absorb:SetStatusBarTexture(Media:Texture("monet_barfill"))
+    absorb:SetStatusBarTexture(ns.Media:Texture("monet_barfill"))
     absorb:SetMinMaxValues(0, 1)
     absorb:SetValue(0)
     absorb:SetStatusBarColor(0.55, 0.82, 1.00, 0.45)
