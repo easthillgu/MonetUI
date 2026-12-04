@@ -3,6 +3,15 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.13.21 (2026-12-05)
+
+- Performance: skin, hover and visibility watches now share one driver, cache visibility reads and use OnShow/OnHide events where possible; hidden frames no longer spend per-tick time on checks that cannot change anything.
+- Item-slot crops are recomputed when the icon changes instead of on every pass, and the fallback ledger runs once per second instead of twice.
+- Info bar: the currency block refreshes every 5 seconds instead of every 2, removing a recurring ~39 ms spike during normal play.
+- Fixes: nameplate absorb-shield textures now use the addon's own media path, and a pickup window no longer misses its first skin pass because the visibility gate ran too early.
+- Stability: frame-owner lookup prefers our own named frames before reading global names, keeping unrelated dirty globals out of `taint.log`.
+- Refactor (no intended behaviour change): settings reads, child-frame walking and CVar reads are routed through single funnels. New offline probes cover scheduler callbacks, watch drivers and comment/code-size gates; all offline gates pass.
+
 ## 0.13.20 (2026-12-03)
 
 - Nameplates: optional tank mode reverses threat colours (holding aggro green / losing it yellow /

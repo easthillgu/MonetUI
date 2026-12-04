@@ -692,6 +692,7 @@ local CHAT_EXTRA_WINDOWS = { "ChannelFrame", "ChatConfigFrame" }
 --- 外观美化（Strip + Panel + 滚动条 + 按钮 + 输入框）保留；需要贴底请在编辑模式里拖（暴雪自己的安全路径）。
 
 -- 聊天带：只改 ChatFrame1 高度，位置/宽度交给暴雪；页签容器抬回原位。
+-- === CHAT BAND §8.89 BEGIN ===
 local CHAT_INPUT_BAND = 32        -- 必须等于 EditBox 模板的 `<Size y="32"/>`
 --- 页签**挪到聊天框底边外侧**：输入框已还给客户端（锚回 `ChatFrame1` 顶边），页签若同区必被输入框压住 ⇒ 钉到背板底边、常显。
 local CHAT_TAB_AT_BOTTOM = true   -- 页签落位：true = 框底外侧（常显）；false = 旧的输入带内（悬停淡入）
