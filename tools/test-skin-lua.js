@@ -676,9 +676,9 @@ if (pollWatch) {
         /local entry = \{ fn = fn,/.test(b) && /pcall\(cb\.profiled or cb\.fn, f\)/.test(widget));
 }
 check('发布版不进 debugstack / Profile 路径', /if not ns\.dev or type\(_G\.debugstack\)/.test(widget));
-check('poll 可见性读有自己的（更长）TTL 缓存，受限换边即清',
+check('poll 可见性读有自己的（更长）TTL 缓存，受限换边不清它（避免全量真读尖峰）',
       /local pollVis = setmetatable\(\{\}, \{ __mode = "k" \}\)/.test(widget)
-      && /for frame in pairs\(pollVis\) do pollVis\[frame\] = nil end/.test(widget)
+      && !/for frame in pairs\(pollVis\) do pollVis\[frame\] = nil end/.test(widget)
       && /vis\.shown, vis\.readable, vis\.untilTime = shown, readable, now \+ POLL_VIS_TTL/.test(widget)
       && /local POLL_VIS_TTL = 2\.0/.test(widget)
       && /local HOVER_VIS_TTL = 0\.5/.test(widget));

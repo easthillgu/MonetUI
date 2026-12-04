@@ -435,11 +435,13 @@ end
 --- VisibilityOf 的两次 pcall；poll 默认 0.2s 一拍 ⇒ 缓存后读次数减半以上。
 local pollVis = setmetatable({}, { __mode = "k" })
 
---- 受限窗口换边（进战斗 / 脱战 / 地图 / 聊天锁定…）时把手里的框全部放行，下一拍各真读一次；Utils 比 Core 先加载，只能订阅内部事件。
+--- 受限窗口换边（进战斗 / 脱战 / 地图 / 聊天锁定…）时把暂停中的框全部放行，下一拍按各自 TTL 自然复核。
+--- **不清 pollVis**（2026-12-04 实机账本）：以前这里把整本可见性缓存清掉，于是换边后第一拍要把所有登记框
+--- 各真读一次（两次 pcall/框）—— 副本里一分钟好几次换边，`控件:poll段` 的单拍峰值就是 38.8ms 这个东西，
+--- 平均每拍也被它抬到 0.99ms（TTL 2.0 等于没设）。代价：换边后可见性判断最多旧 2 秒，可接受。
 ns.EventBus:Register("MONETUI_RESTRICTION_CHANGED", function()
     for frame in pairs(pausedUntil) do pausedUntil[frame] = nil end
-    for frame in pairs(pollVis) do pollVis[frame] = nil end
-    hoverDirty = true     -- 受限前后可见性会翻转：下一拍全量复核悬停
+    hoverDirty = true     -- 受限前后悬停状态会翻转：下一拍全量复核（hover 那条只看光标，成本极低）
 end)
 
 --- 现在哪些框被暂停了 + 各自是谁登记的（`/mui restrict` 用）：告警每框只印一条、很快被聊天顶掉，这本账一直在。
