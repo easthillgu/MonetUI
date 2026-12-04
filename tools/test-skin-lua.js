@@ -80,8 +80,10 @@ check('Skin:ClearTintersFor 已定义', /function Skin:ClearTintersFor\(owner\)/
 check('轮询键表按版本号缓存（登记 / 注销时重建）',
       /if c and c\.version == keyVersion then return c\.list end/.test(widget)
       && (widget.match(/BumpKeys\(\)/g) || []).length >= 3);
-check('hover / show 两路共用可见性缓存（0.3s 跟手档）',
-      (widget.match(/now \+ HOVER_VIS_TTL/g) || []).length >= 2);
+check('hover / show 两路共用可见性缓存（WatchVisibility：挂事件通道的框直接吃 pollVis）',
+      /local function WatchVisibility\(st, frame, now\)/.test(widget)
+      && /visHooked\[frame\] and pollVis\[frame\]/.test(widget)
+      && (widget.match(/WatchVisibility\(st, frame, now\)/g) || []).length >= 2);
 const onThemeCalls = (skin.match(/self:OnTheme\(/g) || []).length;
 const ownedTints = (skin.match(/self:Record\(function\(\) self:ClearTintersFor\(/g) || []).length;
 check('Skin.lua 每一处 OnTheme 都有 owner 销账', onThemeCalls === ownedTints,

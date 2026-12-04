@@ -621,20 +621,31 @@ local function HoverPrune(now, down)
     return false
 end
 
+--- hover / show 两路的可见性读（2026-12-04 第三轮）：挂了事件通道的框**直接吃 `pollVis`** ——
+--- 那是 OnShow/OnHide 精确写的长 TTL（15/30 秒），比这里自己缓 0.3 秒精确得多，还省掉每次两次 pcall
+--- （77 个登记点 × 10Hz，账本实测 hover 段的 0.28ms/拍几乎全是 VisibilityOf）。
+--- 父链隐藏的子框收不到 OnHide ⇒ `shown` 可能偏旧一档，但两条路的判据都在后面自己纠：
+--- hover 还要 `and MouseOver(frame)`（不可见框必 false），show 只认上升沿。
+--- 未挂事件 / 刚登记还没有 pollVis 条目的框走原逻辑（0.3 秒缓存）。
+local function WatchVisibility(st, frame, now)
+    local v = visHooked[frame] and pollVis[frame]
+    if v then return v.shown, v.readable end
+    if st.visUntil and now < st.visUntil then
+        return st.visShown, st.visReadable
+    end
+    local shown, readable = VisibilityOf(frame, "hover")
+    st.visShown, st.visReadable, st.visUntil = shown, readable, now + HOVER_VIS_TTL
+    return shown, readable
+end
+
 --- hover 段（每 100ms）。**注意**：进入这里时 `now` 已经由驱动取过，本段不再调 GetTime。
 local function HoverPass(now, down)
     if HoverPrune(now, down) then return end
     for _, frame in pairs(Keys(hoverWatch)) do
             local st = hoverWatch[frame]
             if st then
-            -- 可见性缓存 0.3 秒（这一路每次 1.07ms，几乎全是 VisibilityOf 的两次 pcall）；框藏着时 IsMouseOver 本来就 false、leave 照样立刻跑。
-            local shown, readable
-            if st.visUntil and now < st.visUntil then
-                shown, readable = st.visShown, st.visReadable
-            else
-                shown, readable = VisibilityOf(frame, "hover")
-                st.visShown, st.visReadable, st.visUntil = shown, readable, now + HOVER_VIS_TTL
-            end
+            -- 可见性：挂了事件通道的框吃 pollVis（见 WatchVisibility）。
+            local shown, readable = WatchVisibility(st, frame, now)
             -- 暂停中的框：shown=false → inside=false，状态照常推进但 list 为空，一个回调都不跑（回调全是往这个框写）。
             -- **快照**只在**真要跑回调**时才拷，代价是"每拍 × 每个在册框一张表"（10Hz，全仓 77 处登记点）。
             local inside = shown and MouseOver(frame)
@@ -722,14 +733,8 @@ local function ShowPass(now)
     for _, frame in pairs(Keys(showWatch)) do
         local st = showWatch[frame]
         if st then
-            -- 与 HoverPass 同一口径：可见性读有 0.3s 缓存。
-            local shown, readable
-            if st.visUntil and now < st.visUntil then
-                shown, readable = st.visShown, st.visReadable
-            else
-                shown, readable = VisibilityOf(frame, "show")
-                st.visShown, st.visReadable, st.visUntil = shown, readable, now + HOVER_VIS_TTL
-            end
+            -- 与 HoverPass 同一口径：挂了事件通道的框吃 pollVis，其余走 0.3 秒缓存（见 WatchVisibility）。
+            local shown, readable = WatchVisibility(st, frame, now)
             if readable then
                 if shown and not st.shown then
                     -- 快照：回调里可能自己 Unwatch（见 `Snapshot`）
