@@ -699,7 +699,10 @@ end
 --- 另加 `HOVER_HOOK_RECHECK` 秒一次全量真读兜底：暴雪之后 `SetScript("OnEnter")` 会顶掉我们的钩子（静默失效），
 --- 以及"框在静止光标底下凭空出现"这类事件不触发的情况。
 local hoverHooked = setmetatable({}, { __mode = "k" })
-local HOVER_HOOK_RECHECK = 2.0
+--- 兜底复核的周期。**第一版写了 2.0，实机立刻打脸**（2026-12-04 账本）：499 个框 / 2 秒 ≈ 250 次
+--- `IsMouseOver`/s，把事件化省下的钱又全花回去了（hover 段 3.77 → 2.78ms/s，只降 26%）。
+--- 30 秒 ≈ 16 次/s，事件路径仍是主判据；钩子被暴雪顶掉时最坏 30 秒才恢复高亮，可接受。
+local HOVER_HOOK_RECHECK = 30.0
 
 local function HoverEntered(frame)
     local st = hoverWatch[frame]
@@ -2585,4 +2588,15 @@ function Widget:HookStats()
         if visHooked[f] then hooked = hooked + 1 end
     end
     return total, hooked
+end
+
+--- 各本旁表的条目数（诊断用，`/mui perf` 打一行）：这几本都是弱键表，数字只涨不落就是漏了。
+function Widget:TableStats()
+    local n = { poll = 0, hover = 0, show = 0, visHooked = 0, hoverHooked = 0 }
+    for _ in pairs(pollWatch) do n.poll = n.poll + 1 end
+    for _ in pairs(hoverWatch) do n.hover = n.hover + 1 end
+    for _ in pairs(showWatch) do n.show = n.show + 1 end
+    for _ in pairs(visHooked) do n.visHooked = n.visHooked + 1 end
+    for _ in pairs(hoverHooked) do n.hoverHooked = n.hoverHooked + 1 end
+    return n
 end

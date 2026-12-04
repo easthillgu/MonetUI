@@ -306,6 +306,17 @@ function DevTools:Perf(arg)
             ns:Print(("显隐事件通道：poll 框 %s 个，挂上 OnShow/OnHide %s 个"):format(
                 tostring(total), tostring(hooked)))
         end
+        local okT, t = pcall(Widget.TableStats, Widget)
+        if okT and type(t) == "table" then
+            ns:Print(("旁表：poll %d · hover %d · show %d · 显隐钩 %d · 悬停钩 %d"):format(
+                t.poll, t.hover, t.show, t.visHooked, t.hoverHooked))
+        end
+    end
+    -- 内存归因第一段：加载期结束那一刻的堆大小（Core 记的）。只能回答"启动吃多少"，
+    -- 运行期增长要连拍看斜率（同一台机 reload 后什么都不做 ≈ 314MB，见账本历史）。
+    if type(ns.bootMem) == "number" and okKb and type(kb) == "number" then
+        ns:Print(("内存账：加载完 %d KB → 现在 %d KB（增长 %d KB）"):format(
+            math.floor(ns.bootMem), math.floor(kb), math.floor(kb - ns.bootMem)))
     end
     for i = 1, math.min(#rows, PRINT_CAP) do
         local row = rows[i]

@@ -1414,6 +1414,8 @@ ns.EventBus:Register("PLAYER_LOGIN", function()
         ns:Print(string.format("v%s%s 已加载。MonetColor: %s。输入 |cffffd100/mui|r 打开配置。",
             ns.version, ns.dev and " |cffffa940[DEV]|r" or "",
             ns:HasMonetColor() and "|cff00ff00已接入|r" or "|cffff6b6b未找到（使用内置调色板）|r"))
+        -- 内存归因的起点：从这里往后涨的量才是"运行期增长"（`/mui perf` 会打这条差值）。
+        ns.bootMem = collectgarbage and collectgarbage("count") or nil
         ns:DevPrint("客户端：" .. ns:ClientIdentity())
     end
 
