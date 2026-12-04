@@ -6,12 +6,11 @@ local ADDON_NAME, ns = ...
 local M    = ns.Skins
 local Skin = ns.Skin
 
--- 12.1.5 实机（`/mui skins diagnose` + 探针）：世界地图**没有**标题文字、缩放钮，也没有
--- MaximizeMinimizeFrame —— `WorldMapFrame` 只有 Close / Overflow / Home 三颗按钮，
--- `BorderFrame` 的 3 个 region 全是 Texture（没有 TitleText）。旧版照 retail 老布局写的
--- `WorldMapFrame.TitleText` / `.ZoomInButton` / `.MaximizeMinimizeFrame.*` 在本客户端一个都不存在，
--- 那些 Dress 只是往账本里堆 miss，皮肤本身什么也没做，已删。
--- §8.107 实机补充：这句只说 **`WorldMapFrame` 的字段**；`WorldMapFrame.BorderFrame` 上
+-- 实机：世界地图**没有**标题文字、缩放钮，也没有 MaximizeMinimizeFrame ——
+-- `WorldMapFrame` 只有 Close / Overflow / Home 三颗按钮，`BorderFrame` 的 3 个 region
+-- 全是 Texture（没有 TitleText）。别再给 `WorldMapFrame.TitleText` / `.ZoomInButton` /
+-- `.MaximizeMinimizeFrame.*` 写 Dress：本客户端一个都不存在。
+-- 注意这句只说 **`WorldMapFrame` 的字段**；`WorldMapFrame.BorderFrame` 上
 -- `NineSlice / Bg / PortraitContainer / TitleContainer / TopTileStreaks / InsetBorderTop /
 -- CloseButton / MaximizeMinimizeFrame / Tutorial` 九项**全都存在**（只是父层不同）。
 -- 别把「WorldMapFrame 没这个字段」读成「1.60 整个地图没有这些控件」。
@@ -25,10 +24,10 @@ local MAP_BUTTONS = { "WorldMapFrameHomeButton", "WorldMapFrameOverflowButton" }
 ---     （**289×22 Button，底图就是整行的 `common-button-list-collapseExpand`**）+ 细滚动条；
 ---   · 详情页 `QuestMapDetailsScrollFrame`；图例页 `MapLegendScrollFrame`。
 ---
---- 以前只给 QuestMapFrame / 列表 / 详情挂了底板 ⇒ 行还是暴雪整行底图、侧页签还是金框、
+--- 只给 QuestMapFrame / 列表 / 详情挂底板不够：行还是暴雪整行底图、侧页签还是金框、
 --- `QuestLogCount` 还挂着搜索框那圈边。这里按**同一套语言**补齐（与组队窗 / 角色窗一致）：
 ---   ① 任务栏 chrome 族 → 每趟写 α0（换页会把 alpha 抬回来）；
----   ② 侧页签 → `Skin:SideTabArt`（金框四件褪掉、页签上 Skin:Tab——2026-11-16 晚全仓统一口径）；
+---   ② 侧页签 → `Skin:SideTabArt`（金框四件褪掉、页签上 Skin:Tab —— 全仓统一口径）；
 ---   ③ 任务行 → `Skin:Button`（剥掉整行底图 + 我们的底板 + 悬停抬亮；老行会被列表回收，幂等）；
 ---   ④ 搜索框 → `Skin:EditBox`（放大镜保留）。
 local QUEST_ART = {
@@ -110,15 +109,12 @@ local function SkinQuestMap()
     end
 end
 
--- §8.107（11-12 Aurora 研读 + 实机复扫）：边框层「压过又回来」的纠回。
--- 实机读数：`BorderFrame` 自己 3 张 Texture 是 **α1.00**，而它下面 `NineSlice` 的 9 张是 α0。
--- 原因不是换皮没做 —— §8.106 的 `Skin:Strip` 特判确实压过那 3 张，但 `Skin:Fade` 是
--- **「隐藏一次」+ 旁表 hidden 标记**；暴雪在最大化/最小化换边框布局时把 alpha 重设回 1，
--- 标记还在 ⇒ 后续每趟 `Fade` 直接早退，永远纠不回来。
--- Aurora 的同处解法是 `EventRegistry` 回调 + `C_Timer.After(0)` 重跑 `RestyleBorderFrame`
--- （它明确写过：blizzard 在 Minimize 顶部发事件、后面才重锚，必须延后一帧）。
--- 我们不 hook 任何方法（taint 政策），只做两件事：每趟都写 α0 + 事件/轮询触发。
--- **绝不整层 Fade BorderFrame**：那是 1035x534 的全窗容器，下面挂着 11 个子控件（含关闭钮）。
+-- 边框层「压过又回来」的纠回：BorderFrame 自己 3 张 Texture 实测 α1.00，NineSlice 9 张 α0。
+-- 不是没换皮：Strip 特判确实压过那 3 张，但 Fade 是"隐藏一次"+ 旁表 hidden 标记；暴雪在
+-- 最大化/最小化重设 alpha 回 1，标记还在 ⇒ 后续 Fade 早退，永远纠不回来。
+-- Aurora 在 Minimize 后才重锚，必须延后一帧；我们不 hook 方法（taint 政策），只做两件事：
+-- 每趟都写 α0 + 事件/轮询触发。
+-- **绝不整层 Fade BorderFrame**：1035x534 全窗容器，下面挂着 11 个子控件（含关闭钮）。
 local function RestyleBorderFrame()
     local bf = Skin:Need("WorldMapFrame.BorderFrame")
     if not bf then return end
@@ -170,38 +166,33 @@ local function SkinWorldMap()
 
     -- 两条都不走 window 档：地图画布和它的标点是内容，不能连 region 一起剥掉。
     M:Dress("WorldMapFrame", { panel = { bgAlpha = 0.96 } })
-    -- §8.106 **不再给 BorderFrame 铺整窗底板**：它是 1035x534 的全窗容器，铺一张 α0.96 的
-    -- 深色背板会把地图画布整块盖住（11-12 实机：把父层 α 恢复成 1 后地图变纯深色空白）。
-    -- 窗口边框由上一行 WorldMapFrame 的 panel 提供；BorderFrame 自己那 3 张原生 Texture
-    -- 已由 Skin:Strip 的容器特判压掉，11 个子控件（含关闭钮）原样保留。这里只登记查找。
+    -- **不给 BorderFrame 铺整窗底板**：它是 1035x534 全窗容器，铺 α0.96 会盖住地图画布。
+    -- 窗口边框由 WorldMapFrame 的 panel 提供；BorderFrame 自己那 3 张原生 Texture 已由
+    -- Skin:Strip 的容器特判压掉，11 个子控件（含关闭钮）原样保留。这里只登记查找。
     Skin:Need("WorldMapFrame.BorderFrame")
     M:Dress(MAP_BUTTONS, { as = "button", control = { thickness = 1 } })
 
     -- 关闭按钮保留自己的字形：那是我们的图，不是被压平的底板。
-    -- **11-12 实机订正**：`WorldMapFrameCloseButton` 全局名确实存在，且与
-    -- `WorldMapFrame.BorderFrame.CloseButton` 是**同一个对象**（`$parentCloseButton` 模板展开，
-    -- 静态快照 grep 不到而已）；两条取法都有效，换皮从登录起一直是成功的。
-    -- 旧结论「没有这个全局名 ⇒ 从没换过皮」是错的：X 看不见是 §8.106 之前 Strip 把整个
-    -- 容器 Fade 成 α0，连坐吞掉了它下面 11 个子控件。点路径保留作首选、全局名兜底。
+    -- `WorldMapFrameCloseButton` 与 `WorldMapFrame.BorderFrame.CloseButton` 是同一对象
+    -- （`$parentCloseButton` 模板展开，静态快照 grep 不到）；点路径首选、全局名兜底。
+    -- 旧结论"没有这个全局名"是错的：X 看不见是 Strip 把整个容器 Fade 成 α0，连坐吞掉子控件。
     local close = Skin:Need("WorldMapFrame.BorderFrame.CloseButton")
         or Skin:Need("WorldMapFrameCloseButton")
     Skin:CloseButton(close)
 
-    -- 右上角的两颗斜箭头（maximize / minimize）：**在 BorderFrame 上**，不在 WorldMapFrame 上
-    -- （§8.107 已实测这条；1.60 它们带 `RedButton-Expand*` / `RedButton-Condense*` 签名）。
+    -- 右上角的两颗斜箭头（maximize / minimize）在 BorderFrame 上，不在 WorldMapFrame 上；
+    -- 1.60 它们带 `RedButton-Expand*` / `RedButton-Condense*` 签名。
     Skin:MaximizeMinimizeFrame(Skin:Need("WorldMapFrame.BorderFrame.MaximizeMinimizeFrame"))
 
-    -- 肖像：世界地图的肖像**不在 `WorldMapFrame` 上**，而在 `BorderFrame.PortraitContainer`
-    -- （1×1 宿主框 + 62×62 徽记 + 58×58 遮罩；11-13 实测 α1、原样可见）。
-    -- 它既不是 BorderFrame 自己的 region（`RestyleBorderFrame` 那趟压不到），地图又没走 window 档
-    -- （走 window 会把地图画布整块剥掉）⇒ 必须在这里显式剥一次。`HidePortraits` 内部会读
-    -- `frame.BorderFrame`，并在窗口每次显示时补一刀。
+    -- 肖像在世界地图的 `BorderFrame.PortraitContainer`（1×1 宿主 + 62×62 徽记 + 58×58 遮罩），
+    -- 既不是 BorderFrame 自己的 region，地图又没走 window 档 ⇒ 必须在这里显式剥一次。
+    -- `HidePortraits` 内部会读 `frame.BorderFrame`，并在窗口每次显示时补一刀。
     Skin:HidePortraits(wm)
 
     SkinQuestMap()
 
-    -- §8.107：纠回那 3 张被暴雪抬回 α1 的边框贴图。PollWatch 兜住没发事件的时刻，
-    -- EventRegistry 兜住最大化 / 最小化换布局 —— 两条都不写暴雪方法槽，不产生 taint。
+    -- 纠回那 3 张被暴雪抬回 α1 的边框贴图：PollWatch 兜没发事件的时刻、
+    -- EventRegistry 兜换布局；两条都不写暴雪方法槽，不产生 taint。
     RestyleBorderFrame()
     if ns.Widget and ns.Widget.PollWatch then ns.Widget:PollWatch(wm, RestyleBorderFrame, 1) end
     EnsureBorderEvents(wm)
@@ -227,32 +218,23 @@ M:Panel("worldmap", {
 
 M:OnEvent("WORLD_MAP_UPDATE", function()
     M:Apply(M.byKey.worldmap)
-    -- 地图更新常伴随边框布局重贴；Apply 是同步的，再排一帧收尾（§8.107）。
+    -- 地图更新常伴随边框布局重贴；Apply 是同步的，再排一帧收尾。
     RestyleBorderFrameLater()
 end)
 
--- 飞行点地图（2026-11-06 订正，玩家报「飞行地图页面全是黑的」）。
--- **本客户端的飞行图是核心 FrameXML 的 `TaxiFrame`**，不是 `FlightMapFrame`：
--- `Interface/AddOns` 里没有 `Blizzard_FlightMap` 这个包、`_G.FlightMapFrame` = nil，
--- 而 `_G.TaxiFrame` / `_G.TaxiRouteMap` / `TaxiButton1..14` 实机都在。
--- 以前这档挂在不存在的 `FlightMapFrame` 上、还带 `addons = { Blizzard_FlightMap = true }` 门控
--- ⇒ 从来没跑过；同时 `TaxiFrame` 被 `System.lua` 的「杂项常用窗」用通用 `window + deep` 档处理了，
--- 于是**地图本体被当成窗体装饰剥掉**：航线图不是 `TaxiRouteMap` 画的，是客户端渲染进
--- `TaxiFrame.InsetBg` 这张贴图的（Aurora 同一判据，`Blizzard_UIPanels_Game/Shared/TaxiFrame.lua:26`
--- "the flight map is rendered INTO InsetBg (SetTaxiMap(self.InsetBg)) — it must survive the sweep"），
--- 实机读数 `InsetBg tex=8033753 alpha=0` ⇒ 整页黑。
--- 两条动作缺一不可：① `strip.keep` 把那张贴图豁免在剥除之外；② 剥完**显式抬回 α1** ——
--- 本会话里它已经被上一版剥过、`Skin:Fade` 的"隐藏一次"旁表还挂在上面，光靠豁免不会自己回来。
+-- 飞行点地图：本客户端飞行图是核心 FrameXML 的 `TaxiFrame`，不是 `FlightMapFrame`
+-- （没有 Blizzard_FlightMap 包、`_G.FlightMapFrame` = nil；`TaxiFrame` / `TaxiRouteMap` /
+-- `TaxiButton1..14` 实机都在）。
+-- 航线图不是 `TaxiRouteMap` 画的，是客户端渲染进 `TaxiFrame.InsetBg` 这张贴图的
+-- （`SetTaxiMap(self.InsetBg)`）⇒ 被通用 window+deep 档当装饰剥掉后整页黑。
+-- 两条动作缺一不可：① `strip.keep` 豁免那张贴图；② 剥完显式抬回 α1（本会话已被上一版剥过，
+-- Fade 的"隐藏一次"旁表还挂着，光靠豁免不会自己回来）。
 --
--- §8.110（11-13，补 §8.107 留下的两条缺口）：上面那两句只在**登录 / Apply 那一趟**成立，
--- 而这个窗口是被事件打开的 —— 暴雪在 `TAXIMAP_OPENED` 里 `SetTaxiMap(InsetBg)` 并重设边框
--- 布局，之后：① 航线图本体可能被压回 α0 / 装饰被抬回 α1；② 我们没有这个事件的订阅，
--- 全 Skins 只有 `QUEST_LOG_UPDATE` / `WORLD_MAP_UPDATE` / `MERCHANT_SHOW` 三个，
--- ⇒ flightmap 档一辈子只跑一次，纠不回来（与 §8.107 世界地图 BorderFrame 同一个病）。
--- 做法照 `RestyleBorderFrame` 的形状：**每趟都写** + 事件延后一帧 + 显示期轮询。
--- 装饰点名不用 atlas 名单（1.60 的 TaxiFrame 边框件没有我们能离线确认的实名），
--- 改走 `Skin:ReassertHidden` —— 只重压"我们自己已经压过、带 hidden 标记"的那些，
--- 内容贴图与自建美术天然不在内。
+-- 上面两句只在登录 / Apply 那一趟成立；窗口是事件打开的 —— 暴雪在 `TAXIMAP_OPENED` 里
+-- `SetTaxiMap(InsetBg)` 并重设边框布局，之后航线图可能被压回 α0、装饰被抬回 α1。
+-- 做法照 RestyleBorderFrame：**每趟都写** + 事件延后一帧 + 显示期轮询。
+-- 装饰点名不用 atlas 名单（没有可离线确认的实名），改走 `Skin:ReassertHidden` ——
+-- 只重压"我们已压过、带 hidden 标记"的那些，内容贴图与自建美术天然不在内。
 local function RestyleTaxiFrame()
     local tf = Skin:Need("TaxiFrame")
     if not tf then return end

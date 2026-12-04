@@ -36,7 +36,7 @@ local function SkinTrade()
         },
         -- 物品格铺平裁切走引擎默认档（双方物品 6+6 + 附魔格，认 .icon 指纹不点名）。
     })
-    -- 金额输入框走 Dress：以前把 `panel` 塞进 `Skin:Panel` 的参数里（它读 opts.bgAlpha），底衬一直是 0.85。
+    -- 金额输入框走 Dress：别把 `panel` 塞进 `Skin:Panel` 的参数（它读 opts.bgAlpha），底衬会一直是 0.85。
     M:Dress(TRADE_MONEY_FRAMES, { panel = { bgAlpha = 0.96 }, deep = true })
 end
 
@@ -46,7 +46,7 @@ local MAIL_FRAMES = { "MailFrame", "InboxFrame", "SendMailFrame", "OpenMailFrame
 -- `InboxPrevPageButton` / `InboxNextPageButton` 与三种 `…MailListScrollFrame` 拼法**都没有实名**
 -- —— 1.60 的收件箱按钮和列表挂在 `MailFrame`/`InboxFrame` 的 `parentKey` 子件上，
 -- 滚动区是 `ScrollBox` + `MinimalScrollBar`。⇒ 点名摘掉，收件箱由 `MAIL_FRAMES` 的 `deep` 接住
--- （§8.40 ②）。发送邮件那一侧的两个按钮 + `OpenAllMail` 有实名，保留。
+-- 。发送邮件那一侧的两个按钮 + `OpenAllMail` 有实名，保留。
 local MAIL_BUTTONS = {
     "SendMailMailButton", "SendMailCancelButton",
     -- 70450 起邮件收取走 C_SecureTransfer（TakeMailMoney + MAIL_OPEN_ALL_CANCELED），
@@ -54,7 +54,7 @@ local MAIL_BUTTONS = {
     "OpenAllMail",
 }
 
--- §8.99 四张信纸（写信 / 读信页背景）：挂在两个 ScrollFrame 的 Layers 上
+-- 四张信纸（写信 / 读信页背景）：挂在两个 ScrollFrame 的 Layers 上
 -- （MailFrame.xml:525/531/989/995）。Strip 不递归子帧、deep 只认 Button、滚动框补扫
 -- 只换滚动条 —— 三条路径都够不着；暴雪还在运行期 SetTexture 重设
 -- （MailFrame.lua:784-785 读信 / 1396-1397 写信）。照专业窗先例：点名 + 轮询纠回。
@@ -138,7 +138,7 @@ local function CropToolIcon(btn)
     end
 end
 
--- ---- 空槽处理（2026-11-26 加，玩家报"商人只卖两样，屏幕上摆着十二个空方框"这类质量问题的正解）----
+-- ---- 空槽处理（玩家报"商人只卖两样，屏幕上摆着十二个空方框"这类质量问题的正解）----
 -- 判据用**格子自己的图标**，不猜 `GetMerchantItemInfo` 的分页语义：
 --   商人翻页时 `GetMerchantItemInfo(i)` 的 i 是"本页第几格"还是"全量第几件"两边客户端不一样，
 --   按它裁剪会整页错位；而引擎给空槽就是 `icon:SetTexture(nil)`，这是**框体自己的事实**。
@@ -149,7 +149,7 @@ local merchantRoot          -- MerchantFrame：LoD 登录那拍可能还是 nil�
 
 --- 12 格商品 + 回购格的**底衬**（Strip 原生圆角美术 → 挂我们的方形 lost 底）。
 --- 抽成函数是因为它依赖 `merchantRoot`：Apply 那拍 root 可能还是 nil，MERCHANT_SHOW 时才有。
---- host=root 是 2026-11-02 渲染判例：中间容器名下 level 0 的背板不渲染，必须挂窗口本体。
+--- host=root 是渲染判例：中间容器名下 level 0 的背板不渲染，必须挂窗口本体。
 local function DressMerchantTiles()
     local root = merchantRoot
     if not root then return end
@@ -268,10 +268,10 @@ local function SkinMerchant()
     Skin:PageArrow(Skin:Need("MerchantNextPageButton"), "right")
 
     -- 底部两条货币小框（MoneyInset / ExtraCurrencyInset）：同一套凹槽语言收掉原生浅底。
-    -- 背板走 host 挂窗口本体（2026-11-02 渲染判例：中间容器名下 level 0 子框不渲染）；
+    -- 背板走 host 挂窗口本体（渲染判例：中间容器名下 level 0 子框不渲染）；
     -- Strip 只压小框名下的那 1 条原生底框 texture，钱数内容在 child（MoneyFrame）里不受影响。
     -- 原生金框的 8 件 9-slice（UI-Frame-Inner* atlas）挂在 child 名下，不剥会整圈盖在
-    -- 我们的背板之上（2026-11-02 实机判例：Strip 只剥本层，child 要点名）。
+    -- 我们的背板之上（实机判例：Strip 只剥本层，child 要点名）。
     local root = Skin:Need("MerchantFrame")
     for _, key in ipairs({ "MerchantMoneyInset", "MerchantExtraCurrencyInset" }) do
         local box = Skin:Need(key)
@@ -286,7 +286,7 @@ local function SkinMerchant()
             Skin:Panel(box, { bgSurface = "lost", bgAlpha = 0.96, thickness = 1, borderAlpha = 0, host = root })
         end
     end
-    -- 金框的另一层真身（2026-11-02 实机判例）：MoneyInset / ExtraCurrencyInset 之外，
+    -- 金框的另一层真身（实机判例）：MoneyInset / ExtraCurrencyInset 之外，
     -- 暴雪还有一对独立的具名背景框 MerchantMoneyBg / MerchantExtraCurrencyBg（159x19，
     -- MoneyBgMiddle 等原生金棕美术）叠在同一位置 —— 不叫 Inset、无 NineSlice、不在任何
     -- 既有清单里。钱数文字（MerchantMoneyFrame）是独立框叠在其上，Strip 不伤内容。
@@ -315,7 +315,7 @@ local function SkinMerchant()
     DressMerchantTiles()
     DressMerchantSlots()
 
-    -- 每格的文字衬底（2026-11-02 实机判例）：MerchantItem<N> 格自带两块**圆角**美术
+    -- 每格的文字衬底（实机判例）：MerchantItem<N> 格自带两块**圆角**美术
     -- （fileID 130766 / 136423、α1.00 原样），四角不是方形，与凹槽语言不统一 ⇒ 底衬统一在
     -- `DressMerchantTiles()` 里 Strip + 挂方形 lost 底（host=root，borderAlpha=0 是控件底语义）。
     -- 商品格 + 边框是**首次显示才创建**的（11-05 实测：Apply 时 `MerchantItem1ItemButton` 还不存在）
@@ -337,12 +337,12 @@ local function SkinTrainer()
     })
 end
 
--- 拍卖行整块移除（2026-11-11 转储定案，§8.100 P0-2）：`AuctionFrame` / `AuctionFrameTab1..3` /
+-- 拍卖行整块移除（转储定案）：`AuctionFrame` / `AuctionFrameTab1..3` /
 -- `AuctionFrameBrowse|Auctions|Bid` / `Browse*Button` / `Browse*EditBox` 在 1.60
 -- （framexml-source 1.60.1.70707）**全部零命中** —— 1.60 的拍卖行是 `AuctionHouseFrame`
 -- （`Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseFrame.xml:4`，PortraitFrameTemplate）
 -- 加一套 AuctionHouse* 模板实例，老名单一颗都接不上，这个面板从登录起就是静默空转。
--- 整组摘掉（照 §8.40 "名字全不存在 ⇒ 整组删" 的口径），配置面板的「拍卖行」勾选项随
+-- 整组摘掉（按"名字全不存在 ⇒ 整组删"的口径），配置面板的「拍卖行」勾选项随
 -- M:Panel 注册消失。按新系统重做换皮 = 新功能，要实机开着拍卖行调研模板实例的真名，
 -- 留给下一轮，不在缺口清理范围。
 
@@ -356,7 +356,7 @@ local FADE_PROF_ATLAS = {
     "profession%-background%-template",
     -- 11-14 实机补：总览页的职业卡片底图**真名里没有 background 段** ——
     -- 是 `Profession-overview-Card` / `Profession-overview-card-generic-*`，
-    -- 原来那条 `profession-background-card-*` 一张都没命中，于是卡片还是暴雪的棕底插画。
+    -- 旧名单 `profession-background-card-*` 一张都没命中，于是卡片还是暴雪的棕底插画。
     "profession%-overview%-card",
     -- 11-14 实机补（配方页）：右详情面板的边框 `common-insideframe`，
     -- 以及两块内容区里的 9-slice 内框（`UI-Frame-Inner*`）与金属边（`UI-Frame-Metal*`）。
@@ -402,7 +402,7 @@ local FADE_PROF_ATLAS = {
 -- `SwapArt` 默认把 alpha 复位到 1，把 13 行全点亮（"行条都混成一片了"）。
 -- ⇒ 单独一趟：**换图 + 保留 alpha**（见 `DressRecipeRows` 与 `Skin:SwapArt` 的 `keepAlpha`）。
 local SWAP_PROF_ATLAS = {
-    -- 2026-11-16 晚二次口径：侧边钮统一 = 收藏窗的美化（Skin:Tab 下划线），
+    -- 侧边钮统一 = 收藏窗的美化（Skin:Tab 下划线），
     -- 选中金框由 Skin:SideTabArt 的褪色档压掉，这里不再换矩形盒（swap 留空）。
 }
 local TINT_PROF_ATLAS = {
@@ -495,7 +495,7 @@ end
 
 -- 模块级稳定引用：PollWatch 按引用去重，在 Apply 里现造闭包会每开一次窗多挂一条。
 -- 走通用 Skin:StyleAtlasBackdrop（swap 实心行条 + tint 选中框），角色窗共用同一条。
--- **两趟分开、换在前褪在后**（同 §8.114.3）：swap 档会把 alpha 复位到 1，
+-- **两趟分开、换在前褪在后**：swap 档会把 alpha 复位到 1，
 -- 褪色档走「每趟写 α0」通道（`FadeAtlasBackdrop(..., alpha=0)`）——
 -- 暴雪换页 / 换职业会把装饰贴图的 alpha 抬回来，只压一次的话凹槽一会儿就"压过又回来"。
 local function StyleProfessionsArt()
@@ -505,7 +505,7 @@ local function StyleProfessionsArt()
         Skin:FadeAtlasBackdrop(f, FADE_PROF_ATLAS, nil, 0)
         -- 侧页签：统一 = 收藏窗的美化（Skin:SideTabArt）。页签没有实名（camelot 模板
         -- LargeSideTabButtonTemplate 的运行期子件，且本体是 <Frame> 不是 Button），
-        -- 整窗子树扫 + 指纹认脸；深度 4 对齐 HEAD 的"嵌套子帧"口径（§8.40 ②）。幂等。
+        -- 整窗子树扫 + 指纹认脸；深度 4 对齐"嵌套子帧"口径。幂等。
         Skin:SideTabArt(f, 4)
     end
     DressProfessionsWells()
@@ -515,7 +515,7 @@ end
 local function SkinProfessions()
     -- **11-05 实机（专业窗开过）**：`TradeSkillFrame` 与三个页签名（`ProfessionsFrameTab1/2`、
     -- `TradeSkillFrameTab1`）都没有实名 —— 1.60 的页签是 `ProfessionsFrame` 内 `TabSystemTemplate`
-    -- 的运行期子件 ⇒ 只点窗口本体，页签与内容靠 `deep` 扫（§8.40 ②）。
+    -- 的运行期子件 ⇒ 只点窗口本体，页签与内容靠 `deep` 扫。
     -- 11-05 作者要"把专业美化做掉"，layers 实测还剩 242 件看得见美术：肖像没藏 +
     -- 侧页签 `common-sidetab` / 配方行 `common-button-list` / `professions_recipe_hover` 都挂在
     -- 嵌套子帧上（默认 deep 只扫直接子件够不到）。补 portrait，并把行扫描深度开到 4
