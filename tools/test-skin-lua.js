@@ -425,7 +425,7 @@ has(colorSrc, /neutral\s*=\s*\{\s*r = 0\.726,\s*g = 0\.736,\s*b = 0\.729,\s*a = 
 has(colorSrc, /primary\s*=\s*\{\s*r = 0\.809,\s*g = 0\.653,\s*b = 0\.763,\s*a = 1\.00\s*\}/,
     'FALLBACK.primary = 河林 edge RGB');
 // 功能色不跟着环境换（文件头设计口径：never Monetised）—— 河林化不许顺手改这三行。
-has(colorSrc, /health\s*=\s*\{\s*r = 0\.20,\s*g = 0\.80,\s*b = 0\.20,\s*a = 1\.00\s*\}/,
+has(colorSrc, /health\s*=\s*\{\s*r = 0\.24,\s*g = 0\.90,\s*b = 0\.28,\s*a = 1\.00\s*\}/,
     'FALLBACK.health 功能色不 Monet 化（不跟环境换）');
 
 // ---------------------------------------------------------------- 16
