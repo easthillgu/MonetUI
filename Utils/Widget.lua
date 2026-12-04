@@ -1,4 +1,4 @@
--- Utils/Widget.lua — widget factory: shared UI construction (the addon's private API).
+﻿-- Utils/Widget.lua — widget factory: shared UI construction (the addon's private API).
 -- Everything created here can be themed: Widget:Theme() registers the widget in a weak table, and every
 -- registered widget is re-tinted when Core fires "MONETUI_THEME_CHANGED" -- the loose coupling modules rely on.
 
@@ -68,7 +68,11 @@ local hoverWatch = setmetatable({}, { __mode = "k" })
 --- 静止光标剪枝的"脏"旗（见 HoverPrune）。提前声明：限制换边处理器在它下面。
 local hoverDirty = true
 --- 悬停轮询里"这个框现在显示着吗"的缓存寿命（秒）。见 HoverPass。
-local WATCH_VIS_TTL = 0.3
+--- **两路分开**（2026-12-04 拆段实测）：一次可见性读 = `CanBeAccessedInContext` + `IsVisible` 两个 pcall，
+--- 而这段 pcall 占了 poll 段的大头（9.81s 里回调本体只有 1.7s）。hover 要跟手（0.3 秒内得有人管），
+--- poll 是补染（晚半秒看不出来），所以给 poll 更长的缓存寿命，直接把它的 pcall 次数再砍一半。
+local HOVER_VIS_TTL = 0.3
+local POLL_VIS_TTL = 0.6
 
 --- 驱动循环遇到暂停中的框时用它替下监听表：状态照常推进，但一个回调都不跑。
 local idleList = {}
@@ -514,7 +518,7 @@ local function HoverPass(now, down)
                 shown, readable = st.visShown, st.visReadable
             else
                 shown, readable = VisibilityOf(frame, "hover")
-                st.visShown, st.visReadable, st.visUntil = shown, readable, now + WATCH_VIS_TTL
+                st.visShown, st.visReadable, st.visUntil = shown, readable, now + HOVER_VIS_TTL
             end
             -- 暂停中的框：shown=false → inside=false，状态照常推进但 list 为空，一个回调都不跑（回调全是往这个框写）。
             -- **快照**只在**真要跑回调**时才拷，代价是"每拍 × 每个在册框一张表"（10Hz，全仓 77 处登记点）。
@@ -608,7 +612,7 @@ local function ShowPass(now)
                 shown, readable = st.visShown, st.visReadable
             else
                 shown, readable = VisibilityOf(frame, "show")
-                st.visShown, st.visReadable, st.visUntil = shown, readable, now + WATCH_VIS_TTL
+                st.visShown, st.visReadable, st.visUntil = shown, readable, now + HOVER_VIS_TTL
             end
             if readable then
                 if shown and not st.shown then
@@ -720,7 +724,7 @@ local function PollPass(now)
                 else
                     if type(f) == "table" and f.IsVisible then shown, readable = VisibilityOf(f, "poll") end
                     if not vis then vis = {}; pollVis[f] = vis end
-                    vis.shown, vis.readable, vis.untilTime = shown, readable, now + WATCH_VIS_TTL
+                    vis.shown, vis.readable, vis.untilTime = shown, readable, now + POLL_VIS_TTL
                 end
                 -- **快照**：回调里可能自己 `Widget:Unwatch`，`table.remove` 掉正在遍历的 `cbs` ⇒ `cbs[i]` 直接是 nil。
                 -- 复用同一张表（驱动单线程不重入），先清旧尾再拷当前批，避免每拍分配。

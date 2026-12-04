@@ -80,8 +80,8 @@ check('Skin:ClearTintersFor 已定义', /function Skin:ClearTintersFor\(owner\)/
 check('轮询键表按版本号缓存（登记 / 注销时重建）',
       /if c and c\.version == keyVersion then return c\.list end/.test(widget)
       && (widget.match(/BumpKeys\(\)/g) || []).length >= 3);
-check('hover / show 两路共用可见性缓存',
-      (widget.match(/now \+ WATCH_VIS_TTL/g) || []).length >= 2);
+check('hover / show 两路共用可见性缓存（0.3s 跟手档）',
+      (widget.match(/now \+ HOVER_VIS_TTL/g) || []).length >= 2);
 const onThemeCalls = (skin.match(/self:OnTheme\(/g) || []).length;
 const ownedTints = (skin.match(/self:Record\(function\(\) self:ClearTintersFor\(/g) || []).length;
 check('Skin.lua 每一处 OnTheme 都有 owner 销账', onThemeCalls === ownedTints,
@@ -665,10 +665,12 @@ if (pollWatch) {
         /local entry = \{ fn = fn,/.test(b) && /pcall\(cb\.profiled or cb\.fn, f\)/.test(widget));
 }
 check('发布版不进 debugstack / Profile 路径', /if not ns\.dev or type\(_G\.debugstack\)/.test(widget));
-check('poll 可见性读有 0.3s TTL 缓存，受限换边即清',
+check('poll 可见性读有自己的（更长）TTL 缓存，受限换边即清',
       /local pollVis = setmetatable\(\{\}, \{ __mode = "k" \}\)/.test(widget)
       && /for frame in pairs\(pollVis\) do pollVis\[frame\] = nil end/.test(widget)
-      && /vis\.shown, vis\.readable, vis\.untilTime = shown, readable, now \+ WATCH_VIS_TTL/.test(widget));
+      && /vis\.shown, vis\.readable, vis\.untilTime = shown, readable, now \+ POLL_VIS_TTL/.test(widget)
+      && /local POLL_VIS_TTL = 0\.6/.test(widget)
+      && /local HOVER_VIS_TTL = 0\.3/.test(widget));
 check('poll 快照表复用（每拍不再新建表）',
       /local pollSnap = \{\}/.test(widget) && /for i = 1, #cbs do pollSnap\[i\] = cbs\[i\] end/.test(widget)
       && /local snap = pollSnap/.test(widget));
