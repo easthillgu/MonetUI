@@ -867,5 +867,34 @@ check('画面类子树按类型豁免（先验直接子件里没有可换肤控�
 check('WalkChildren 两个计数器都返回（visited / skipped 可离线对账）',
       /return visited, skipped/.test(widget));
 
+// [28] 2026-12-04 专业窗装饰件缓存化（Ellesmere「发现一次 + 重刷已知件」）。
+// 原来每 2 秒跑五趟全树递归（实机单次 22.5ms）；现在首扫收集命中件、每拍只重刷那几件。
+// 三条关键性质：三个共享原语必须能把命中件交出来；Trade 必须真的分成"收集"和"重放"；
+// 失效必须挂在专业窗自己的事件上，否则换专业后缓存停在旧集合。
+const trade = srcOf('Modules/Skins/Trade.lua');
+console.log('\n[28] 专业窗装饰件缓存化（发现一次 + 重刷）');
+check('三个共享原语都接受 collect 表（第 6/5/3 参）',
+      /function Skin:StyleAtlasBackdrop\(frame, fadePatterns, swapPatterns, tintPatterns, depth, collect\)/.test(skin)
+      && /function Skin:FadeAtlasBackdrop\(frame, patterns, depth, alpha, collect\)/.test(skin)
+      && /function Skin:SideTabArt\(frame, depth, collect\)/.test(skin));
+check('collect 照常执行（首扫即完整效果，不是只记不画）',
+      /if collect then collect\[#collect \+ 1\] = \{ reg = reg, kind = "swap" \} end/.test(skin)
+      && /self:Fade\(reg\)\n\s+if collect then collect\[#collect \+ 1\] = \{ reg = reg, kind = "fade0" \} end/.test(skin));
+check('Trade 分成 Collect / Replay 两段，轮询只走 Replay（不再每拍递归）',
+      /local function CollectProfArt\(f\)/.test(trade)
+      && /local function ReplayProfArt\(c\)/.test(trade)
+      && /ReplayProfArt\(PROF_ART\)/.test(trade)
+      && !/Skin:StyleAtlasBackdrop\(f, \{\}, SWAP_PROF_ATLAS, TINT_PROF_ATLAS\)\s*\n\s*Skin:FadeAtlasBackdrop/.test(trade));
+check('五件事全部进缓存（两趟 atlas + 页签 + 凹槽 + 配方行不再各自遍历）',
+      /c\.wells  = ScanProfWells\(f\)/.test(trade)
+      && /c\.weaves = ScanRecipeRows\(f\)/.test(trade)
+      && !/DressProfessionsWells\(\)\s*\n\s*DressRecipeRows\(\)/.test(trade));
+check('失效挂在专业窗事件 + 窗口对象变化 + 30 秒兜底',
+      /TRADE_SKILL_SHOW/.test(trade)
+      && /TRADE_SKILL_DATA_SOURCE_CHANGED/.test(trade)
+      && /TRADE_SKILL_LIST_UPDATE/.test(trade)
+      && /PROF_ART\.frame ~= f/.test(trade)
+      && /now >= profArtNextScan/.test(trade));
+
 console.log('\n' + (bad === 0 ? '全部通过' : bad + ' 项未通过'));
 process.exit(bad === 0 ? 0 : 1);

@@ -393,56 +393,77 @@ local PROF_WELL_ATLAS = {
     "professions%-background%-summarylist",
     "profession%-background%-card",
 }
-local function DressProfessionsWells()
-    local f = Skin:Need("ProfessionsFrame")
-    if not f then return end
+local function ApplyProfWell(frame)
+    pcall(Skin.Panel, Skin, frame, {
+        bgSurface = "lost", bgAlpha = 0.96, borderAlpha = 1, thickness = 1,
+        -- 留白：板往里退 2，相邻卡片之间就出现缝（见 DESIGN「留白」）。
+        inset = 4,
+    })
+end
+
+--- 只遍历、不应用（缓存化用）：返回内容区帧列表，见 StyleProfessionsArt。
+local function ScanProfWells(f)
+    local hits = {}
     -- 公共遍历（`Skin:WalkFrames`）：认出"这是一整块内容区"就 `stop`，不再往里钻。
     Skin:WalkFrames(f, { depth = 4 }, function(frame, atlases)
         if not Skin:AtlasMatch(atlases, PROF_WELL_ATLAS) then return end
-        pcall(Skin.Panel, Skin, frame, {
-            bgSurface = "lost", bgAlpha = 0.96, borderAlpha = 1, thickness = 1,
-            -- 留白：板往里退 2，相邻卡片之间就出现缝（见 DESIGN「留白」）。
-            inset = 4,
-        })
+        hits[#hits + 1] = frame
         return "stop"
     end)
+    return hits
+end
+
+local function DressProfessionsWells()
+    local f = Skin:Need("ProfessionsFrame")
+    if not f then return end
+    local hits = ScanProfWells(f)
+    for i = 1, #hits do ApplyProfWell(hits[i]) end
 end
 
 -- 配方行选中态认 SelectedOverlay 字段（显示/隐藏开关，不是 alpha）；HighlightOverlay 常亮不是选中信号。换图保留 alpha。
 local PROF_WEAVE_SIZE = 64      -- 与 Widget.lua 的 WEAVE_SIZE 同值（贴图 64×64）
-local function DressRecipeRows()
-    local f = Skin:Need("ProfessionsFrame")
-    if not f then return end
+local function ApplyRecipeWeave(tex)
+    if not tex then return end
     local Media = ns.Media
-    local function weave(tex)
-        if not tex then return end
-        local swapped = Skin:SwapArt(tex, "monet_stripe_weave", { keepAlpha = true })
-        if not swapped then return end
-        -- SwapArt 换完给的是 0..1 贴图坐标；斜纹要**平铺**，所以按 `Widget:BarWeave` 的
-        -- 口径重算：REPEAT + 重复数 = 宽 /(mult × 64)，纵向从 1/64 起、连续不取整
-        -- （取整会让横纵采样密度不同，斜纹就歪了）。
-        pcall(swapped.SetTexture, swapped, Media:Texture("monet_stripe_weave"), "REPEAT", "REPEAT")
-        local mult = Media:Mult()
-        local width = tex:GetWidth() or 1
-        local height = tex:GetHeight() or 2
-        local cols = math.max(0, width / (mult * PROF_WEAVE_SIZE))
-        local v0 = 1 / PROF_WEAVE_SIZE
-        local v1 = v0 + height / (mult * PROF_WEAVE_SIZE)
-        pcall(swapped.SetTexCoord, swapped, 0, cols, v0, v1)
-        -- 顶点色**只给 r/g/b**：带 a 会写进与 `GetAlpha()` 共享的那份存储，
-        -- 把暴雪的 alpha 覆盖掉（选中 = 显示/隐藏的机制就废了）。
-        local wr, wg, wb = Color:GetSurface("weave")
-        if wr then pcall(swapped.SetVertexColor, swapped, wr, wg, wb) end
-        pcall(swapped.SetDrawLayer, swapped, "BACKGROUND", -6)
-    end
+    local swapped = Skin:SwapArt(tex, "monet_stripe_weave", { keepAlpha = true })
+    if not swapped then return end
+    -- SwapArt 换完给的是 0..1 贴图坐标；斜纹要**平铺**，所以按 `Widget:BarWeave` 的
+    -- 口径重算：REPEAT + 重复数 = 宽 /(mult × 64)，纵向从 1/64 起、连续不取整
+    -- （取整会让横纵采样密度不同，斜纹就歪了）。
+    pcall(swapped.SetTexture, swapped, Media:Texture("monet_stripe_weave"), "REPEAT", "REPEAT")
+    local mult = Media:Mult()
+    local width = tex:GetWidth() or 1
+    local height = tex:GetHeight() or 2
+    local cols = math.max(0, width / (mult * PROF_WEAVE_SIZE))
+    local v0 = 1 / PROF_WEAVE_SIZE
+    local v1 = v0 + height / (mult * PROF_WEAVE_SIZE)
+    pcall(swapped.SetTexCoord, swapped, 0, cols, v0, v1)
+    -- 顶点色**只给 r/g/b**：带 a 会写进与 `GetAlpha()` 共享的那份存储，
+    -- 把暴雪的 alpha 覆盖掉（选中 = 显示/隐藏的机制就废了）。
+    local wr, wg, wb = Color:GetSurface("weave")
+    if wr then pcall(swapped.SetVertexColor, swapped, wr, wg, wb) end
+    pcall(swapped.SetDrawLayer, swapped, "BACKGROUND", -6)
+end
+
+--- 只遍历、不应用（缓存化用）：返回配方行选中态贴图列表，见 StyleProfessionsArt。
+local function ScanRecipeRows(f)
+    local hits = {}
     -- 公共遍历（`Skin:WalkFrames`）：认 parentKey 字段（暴雪的 XML 里就叫 SelectedOverlay），
-    -- 不按图集猜；认出就换斜纹，不必再往下钻。
+    -- 不按图集猜；认出就收下，不必再往下钻。
     Skin:WalkFrames(f, { depth = 6 }, function(k)
         local sel = select(2, pcall(function() return k.SelectedOverlay end))
         if type(sel) ~= "table" then return end
-        weave(sel)
+        hits[#hits + 1] = sel
         return "stop"
     end)
+    return hits
+end
+
+local function DressRecipeRows()
+    local f = Skin:Need("ProfessionsFrame")
+    if not f then return end
+    local hits = ScanRecipeRows(f)
+    for i = 1, #hits do ApplyRecipeWeave(hits[i]) end
 end
 
 -- 模块级稳定引用：PollWatch 按引用去重，在 Apply 里现造闭包会每开一次窗多挂一条。
@@ -450,21 +471,76 @@ end
 -- **两趟分开、换在前褪在后**：swap 档会把 alpha 复位到 1，
 -- 褪色档走「每趟写 α0」通道（`FadeAtlasBackdrop(..., alpha=0)`）——
 -- 暴雪换页 / 换职业会把装饰贴图的 alpha 抬回来，只压一次的话凹槽一会儿就"压过又回来"。
-local function StyleProfessionsArt()
-    local f = Skin:Need("ProfessionsFrame")
-    if f then
-        Skin:StyleAtlasBackdrop(f, {}, SWAP_PROF_ATLAS, TINT_PROF_ATLAS)
-        Skin:FadeAtlasBackdrop(f, FADE_PROF_ATLAS, nil, 0)
-        -- 侧页签：统一 = 收藏窗的美化（Skin:SideTabArt）。页签没有实名（camelot 模板
-        -- LargeSideTabButtonTemplate 的运行期子件，且本体是 <Frame> 不是 Button），
-        -- 整窗子树扫 + 指纹认脸；深度 4 对齐"嵌套子帧"口径。幂等。
-        Skin:SideTabArt(f, 4)
-    end
-    DressProfessionsWells()
-    DressRecipeRows()
+---
+--- 2026-12-04 缓存化：这五件事原本每 2 秒各跑一趟全树递归（StyleAtlasBackdrop / FadeAtlasBackdrop /
+--- SideTabArt / DressProfessionsWells / DressRecipeRows），实机单次 22.5ms（19 次 0.43s）。
+--- 专业窗的子树含 ScrollBox 回收的配方行，几十上百节点，五趟扫的是同一棵树 —— 全是「重新发现」。
+--- 改成 Ellesmere 的「发现一次 + 重刷已知件」（NewFrameData 旁表 / Restrip 双注册表）：
+---   ① 首扫/置脏时收集命中件（collect 模式照常执行，所以首扫本身就是完整效果）；
+---   ② 之后每拍只对这几张已知贴图重写 alpha / texcoord，树不进第二遍。
+--- 失效条件：换专业 / 配方列表刷新 / 重开窗（事件置脏），窗口对象被换成新帧，30 秒兜底重扫。
+local PROF_ART = nil            -- { frame, list, wells, weaves, r, g, b }
+local PROF_ART_DIRTY = true
+local PROF_ART_RESCAN = 30      -- 秒：兜底重扫（页签被引擎重建而事件没覆盖时不至于永久停在旧集合）
+local profArtNextScan = 0
+
+local function CollectProfArt(f)
+    local c = { frame = f, list = {} }
+    Skin:StyleAtlasBackdrop(f, {}, SWAP_PROF_ATLAS, TINT_PROF_ATLAS, nil, c.list)
+    Skin:FadeAtlasBackdrop(f, FADE_PROF_ATLAS, nil, 0, c.list)
+    Skin:SideTabArt(f, 4, c.list)
+    c.wells  = ScanProfWells(f)
+    c.weaves = ScanRecipeRows(f)
+    c.r, c.g, c.b = Color:GetBorder()
+    return c
 end
 
+local function ReplayProfArt(c)
+    local list, r, g, b = c.list, c.r, c.g, c.b
+    for i = 1, #list do
+        local e = list[i]
+        local reg = e.reg
+        if e.kind == "swap" then
+            if Skin:SwapArt(reg, "monet_barfill") and r then
+                pcall(reg.SetVertexColor, reg, r, g, b, 0.6)
+                pcall(reg.SetDrawLayer, reg, "BACKGROUND", -6)
+            end
+        elseif e.kind == "tint" then
+            if r then pcall(reg.SetVertexColor, reg, r, g, b, 1) end
+        elseif e.kind == "fadeN" then
+            pcall(reg.SetAlpha, reg, e.alpha)
+        elseif e.kind == "fade0" then
+            Skin:Fade(reg)
+        elseif e.kind == "tab" then
+            Skin:Tab(e.btn)
+        end
+    end
+    for i = 1, #c.wells do ApplyProfWell(c.wells[i]) end
+    for i = 1, #c.weaves do ApplyRecipeWeave(c.weaves[i]) end
+end
+
+local function StyleProfessionsArt()
+    local f = Skin:Need("ProfessionsFrame")
+    if not f then return end
+    local now = GetTime() or 0
+    -- 窗口对象变了（LoD 重载 / 面板重建）也当脏：旧缓存里的 region 可能已经是死对象。
+    if PROF_ART_DIRTY or not PROF_ART or PROF_ART.frame ~= f or now >= profArtNextScan then
+        PROF_ART = CollectProfArt(f)
+        PROF_ART_DIRTY = false
+        profArtNextScan = now + PROF_ART_RESCAN
+    end
+    ReplayProfArt(PROF_ART)
+end
+
+--- 换专业 / 配方列表刷新 / 重开窗都会重建装饰件：置脏，下一拍（≤2 秒）重扫一次。
+local function InvalidateProfArt() PROF_ART_DIRTY = true end
+M:OnEvent("TRADE_SKILL_SHOW", InvalidateProfArt)
+M:OnEvent("TRADE_SKILL_DATA_SOURCE_CHANGED", InvalidateProfArt)
+M:OnEvent("TRADE_SKILL_LIST_UPDATE", InvalidateProfArt)
+
 local function SkinProfessions()
+    -- 每次 Apply（开窗 / 开关 / 换主题）都全量重扫一次：颜色与命中集合都可能变，别复用上一次的缓存。
+    PROF_ART_DIRTY = true
     -- 专业窗页签是运行期子件，只点窗口本体；deep 深度 4 接住行。去掉 inset 避免与暴雪多面板打架。
     M:Dress("ProfessionsFrame", {
         window = true,

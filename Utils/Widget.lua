@@ -739,17 +739,25 @@ local function PollPass(now)
 end
 
 --- 三路共用的唯一驱动帧订阅（100ms）。hover 每拍、show 按 showDue 每 0.2s、poll 每拍。
+--- 2026-12-04 补观测：合并后 `/mui perf` 只有「控件:轮询」一行（12.5 分钟 11.8s / 7531 次），
+--- 三段谁是主因**看不出来**。dev 版给三段各包一层 Profile（进外部驱动账，发布版零开销、不生成壳）。
 function EnsureWatchDriver()
     if watchId then return end
+    local hoverStep, showStep, pollStep = HoverPass, ShowPass, PollPass
+    if ns.dev and type(Scheduler.Profile) == "function" then
+        hoverStep = Scheduler:Profile("widget:hover", "控件:hover段", HoverPass)
+        showStep  = Scheduler:Profile("widget:show",  "控件:show段",  ShowPass)
+        pollStep  = Scheduler:Profile("widget:poll",  "控件:poll段",  PollPass)
+    end
     watchId = Scheduler:Every(WATCH_TICK_MS, function()
         local now = GetTime()
         local down = _G.IsMouseButtonDown and _G.IsMouseButtonDown("LeftButton")
-        HoverPass(now, down)
+        hoverStep(now, down)
         if now >= showDue then
             showDue = now + SHOW_PERIOD
-            ShowPass(now)
+            showStep(now)
         end
-        PollPass(now)
+        pollStep(now)
     end, "控件:轮询")
 end
 

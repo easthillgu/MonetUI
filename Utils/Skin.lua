@@ -566,7 +566,7 @@ end
 
 --- 递归剥"按 atlas 认得出的窗体背景"。
 --- `alpha` 省略 = 压成 0；给数值 = 压到那个值（EUI 对 `BookBGLeft/Right/Halved` 用 0.1：全 0 会失去"书"的感觉）。
-function Skin:FadeAtlasBackdrop(frame, patterns, depth, alpha)
+function Skin:FadeAtlasBackdrop(frame, patterns, depth, alpha, collect)
     if not frame or (depth or 0) > 8 or type(frame.GetRegions) ~= "function" then return end
     depth = depth or 0
     local okR, regions = pcall(function() return { frame:GetRegions() } end)
@@ -583,8 +583,10 @@ function Skin:FadeAtlasBackdrop(frame, patterns, depth, alpha)
                         if alpha then
                             -- 指定值：不复用 Fade 的 "hidden" 标记（那标记的含义是"归零"），直接写 alpha；每次重涂都写一遍，幂等。
                             pcall(reg.SetAlpha, reg, alpha)
+                            if collect then collect[#collect + 1] = { reg = reg, kind = "fadeN", alpha = alpha } end
                         else
                             self:Fade(reg)
+                            if collect then collect[#collect + 1] = { reg = reg, kind = "fade0" } end
                         end
                         break
                     end
@@ -594,7 +596,7 @@ function Skin:FadeAtlasBackdrop(frame, patterns, depth, alpha)
     end
     local okC, kids = ns.Widget:ChildrenOf(frame)
     if okC then
-        for _, k in ipairs(kids) do self:FadeAtlasBackdrop(k, patterns, depth + 1, alpha) end
+        for _, k in ipairs(kids) do self:FadeAtlasBackdrop(k, patterns, depth + 1, alpha, collect) end
     end
 end
 
@@ -908,7 +910,9 @@ function Skin:TabSystemArt(tsys)
 end
 
 --- 通用版：递归一趟，**三类处理** —— fadePatterns → `Fade`；swapPatterns → `SwapArt` 成 monet_barfill 并染边框色（实心选中条，压没会丢反馈）；tintPatterns → 只 `SetVertexColor` 保留原形状。幂等靠 `hidden` / `art` 标记。
-function Skin:StyleAtlasBackdrop(frame, fadePatterns, swapPatterns, tintPatterns, depth)
+--- `collect`（可选，第 6 参）给了就**顺手把命中件记进这张表**（照常执行，所以首扫即完整效果）。
+--- 用途：让调用方拿到"命中集合"，之后每拍只重刷这几件，不必再遍历整棵树（Ellesmere 的 Restrip 双注册表思路）。
+function Skin:StyleAtlasBackdrop(frame, fadePatterns, swapPatterns, tintPatterns, depth, collect)
     if not frame or (depth or 0) > 8 or type(frame.GetRegions) ~= "function" then return end
     depth = depth or 0
     local r, g, b = Color:GetBorder()
@@ -926,6 +930,7 @@ function Skin:StyleAtlasBackdrop(frame, fadePatterns, swapPatterns, tintPatterns
                     for i = 1, #tintPatterns do
                         if low:find(tintPatterns[i]) then
                             pcall(reg.SetVertexColor, reg, r, g, b, 1)
+                            if collect then collect[#collect + 1] = { reg = reg, kind = "tint" } end
                             handled = true
                             break
                         end
@@ -940,13 +945,18 @@ function Skin:StyleAtlasBackdrop(frame, fadePatterns, swapPatterns, tintPatterns
                                 -- 选中态原是 OVERLAY 的圈高亮：压到内容之下当底色，图标才不被糊白（SwapArt 回滚不记 layer）。
                                 pcall(reg.SetDrawLayer, reg, "BACKGROUND", -6)
                             end
+                            if collect then collect[#collect + 1] = { reg = reg, kind = "swap" } end
                             break
                         end
                     end
                 end
                 if not handled and fadePatterns then
                     for i = 1, #fadePatterns do
-                        if low:find(fadePatterns[i]) then self:Fade(reg); break end
+                        if low:find(fadePatterns[i]) then
+                            self:Fade(reg)
+                            if collect then collect[#collect + 1] = { reg = reg, kind = "fade0" } end
+                            break
+                        end
                     end
                 end
             end
@@ -954,7 +964,7 @@ function Skin:StyleAtlasBackdrop(frame, fadePatterns, swapPatterns, tintPatterns
     end
     local okC, kids = ns.Widget:ChildrenOf(frame)
     if okC then
-        for _, k in ipairs(kids) do self:StyleAtlasBackdrop(k, fadePatterns, swapPatterns, tintPatterns, depth + 1) end
+        for _, k in ipairs(kids) do self:StyleAtlasBackdrop(k, fadePatterns, swapPatterns, tintPatterns, depth + 1, collect) end
     end
 end
 
@@ -1950,7 +1960,7 @@ local function SidetabFingerprint(button)
     return (okI and icon ~= nil) or false
 end
 
-function Skin:SideTabArt(frame, depth)
+function Skin:SideTabArt(frame, depth, collect)
     if not frame then return end
     depth = depth or 1
     -- ① 金框 / 悬停框 / 圆形遮罩 / 选中框 → 每趟写 α0（选中态改由 Skin:Tab 的下划线表达；
@@ -1958,15 +1968,17 @@ function Skin:SideTabArt(frame, depth)
     self:FadeAtlasBackdrop(frame, {
         "common%-sidetab$", "common%-sidetab%-hover", "common%-sidetab%-mask",
         "common%-sidetab%-selected",
-    }, depth, 0)
+    }, depth, 0, collect)
     -- ② 点名档：frame 就是页签本身 → 直接涂；整窗档（Social 传 SocialUIFrame）→ 子树扫按指纹认脸。
     if SidetabFingerprint(frame) then
+        if collect then collect[#collect + 1] = { btn = frame, kind = "tab" } end
         return self:Tab(frame)
     end
     --    ⚠ 整窗档**不许按 GetObjectType()=="Button" 过滤**：LargeSideTabButtonTemplate 本体是 <Frame>    （SharedUIPanelTemplates.xml:1008），专业窗 / 角色窗 / 传承 / 任务图全是 Frame 族 —— 按类型过滤
     --    只有社交窗能命中。一律用 SidetabFingerprint（Background atlas + Icon 字段），与对象类型无关。
     self:WalkFrames(frame, { depth = depth }, function(h)
         if SidetabFingerprint(h) then
+            if collect then collect[#collect + 1] = { btn = h, kind = "tab" } end
             self:Tab(h)
             return "stop"
         end
