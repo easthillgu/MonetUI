@@ -38,26 +38,18 @@ end
 
 -- ------------------------------------------------------------------ 几何
 
--- 可见的地图：256×190。画布保持正方 256×256，用遮罩裁掉上下两条带 —— 地图画面**不重绘**，
--- 所以不会被拉伸（非正方形 SetSize 在 WoW 里是把正方渲染拉伸，见 TODO 里 2026-10-21 那条）。
---
--- 上下两条带**等宽**（各 33）：可见带 = 画布 33..223，地图圆心就是画布圆心，圆角上下对称。
--- 唯一的硬约束是"画布不能有任何像素探到屏幕外"：客户端给"被屏幕切过"的帧算遮罩时，会把整张
--- 遮罩按**可见高度**重算（实测：画布底 −7 时 33/33 的遮罩落成 32.1/27.1，可见底边跑到 34，
--- 比面板内底高 8，露出一条 7 单位宽的面板底色 —— 就是"小地图底部与边框之间的灰条"）。
--- 画布整个在屏幕里时遮罩才是严格 1:1（texel = UI 单位），几何才可预测。
--- 所以画布底贴屏幕底(0)，底部基线（Utils/Layout.lua 的 bottom）就得抬到
--- MASK_CROP − PANEL_PAD = 31，小地图/动作条/聊天框一起跟着抬。
+-- 可见的地图：256×190。画布保持正方 256×256，用遮罩裁掉上下两条等宽带（各 33）；画面不重绘，
+-- 所以不会被拉伸（非正方形 SetSize 会被客户端拉伸）。
+-- 硬约束：画布不能有任何像素探到屏幕外 —— 客户端会给"被切过"的帧按可见高度重算遮罩
+-- （实测底 −7 时 33/33 落成 32.1/27.1，露出面板底色）。所以画布底贴屏幕底(0)，
+-- 底部基线抬到 MASK_CROP − PANEL_PAD = 31，小地图/动作条/聊天框一起跟着抬。
 local MINIMAP_GAP    = 33        -- 集群贴到屏幕右下角的间距
 local MAP_WIDTH      = 256      -- 可见的地图宽度
 local MAP_HEIGHT     = 190      -- 可见的地图高度
 local MASK_CANVAS    = 256      -- 画布：正方
 local MASK_CROP      = (MASK_CANVAS - MAP_HEIGHT) / 2   -- 33：上下各一条等宽透明带
 
--- 面板（边框 + 底色）围着**可见带**画，不再围着 256×256 的画布。
--- 边框固定 1 个物理像素（Media:Mult 把像素换算成 UI 单位），再留 1 个单位的缝，
--- 于是面板比可见带每边大 (边框 + 缝)。原来面板大 8（每边 4）、边框 2，
--- 中间空出 2 个单位，看起来就是"边框和地图脱节"。
+-- 面板围着**可见带**画，不再围着画布：边框固定 1 物理像素（Media:Mult 换算），再留 1 单位缝。
 local BORDER_PX      = 1
 local PANEL_PAD      = 2        -- 面板每边比可见带多出的 UI 单位（边框 1px + 缝 1 单位）
 
@@ -82,8 +74,7 @@ local queued = {}
 local Restore, Skin
 local RunQueue
 
---- 排队（按 key 去重）。不在战斗也照排：消化固定发生在下一次脱战，
--- 和旧实现一致（旧实现同样只靠 PLAYER_REGEN_ENABLED 消费）。
+--- 排队（按 key 去重）。不在战斗也照排：消化固定发生在下一次脱战。
 local function Queue(key)
     queued[key] = true
     ns:AfterCombat("minimap-actions", RunQueue, "regen")
@@ -146,19 +137,11 @@ local BUTTONS = {
     -- 旧小地图的顶边：零售 12.x 把它拆成了 MinimapCluster.BorderTop（老名字 MinimapBorderTop
     -- 在这个客户端上不存在），一条横条留在地图上方，只能按新名字收掉。
     { key = "hideBorderTop",   label = "地图顶边", paths = { "MinimapCluster.BorderTop", "MinimapBorderTop" } },
-    -- 微型菜单那一排（`MicroMenu`，12 颗）。
-    -- **11-05 订正**：这条以前标 `retailOnly`，理由写的是"老客户端和 Forever 保留那排经典按钮"。
-    -- 实机读数是 1.60 上它**整排可见**（`shown=true vis=true 位置=1032,6 尺寸=302x40 alpha=1.00 子件=12`），
-    -- 而我们的设置默认就是"隐藏微型菜单"（`Core.lua` 的 `hideMicroMenu = true`）⇒
-    -- 默认开着的功能在交付目标上被一个 `retailOnly` 闸整条跳过 = 玩家看到的"系统微型菜单没被藏掉"。
-    -- 现在两个客户端都收：`HideObject` 走 alpha 0 + 关鼠标（绝不 Hide 到底），设置里可以关回去。
-    -- 代价说清楚：藏掉这排之后，角色 / 法术书 / 任务日志这些入口只剩热键（`I` / `O` / 与 NPC 交互）
-    -- 和我们右键的三行微型菜单（#43 之前给不了更多）。
+    -- 微型菜单那一排（`MicroMenu`，12 颗）。1.60 实机整排可见，而默认设置是「隐藏微型菜单」，
+    -- 所以两个客户端都收。HideObject 走 alpha 0 + 关鼠标（绝不 Hide 到底），设置里可关回去；
+    -- 藏掉后角色 / 法术书 / 任务日志只剩热键和我们右键的三行微型菜单。
     { key = "hideMicroMenu",   label = "微型菜单", paths = { "MicroMenu" } },
 }
-
--- （旧 `RETAIL_MICRO` 闸已删：它唯一的用处是让"隐藏微型菜单"在 1.60 上整条跳过，
---   而那条设置默认是开的 —— 11-05 实机证明这排按钮在本交付目标上照样可见，见 BUTTONS 注释。）
 
 --- 走点号路径取对象（MinimapCluster.ZoneTextButton 这类 parentKey 路径）。
 --- 全仓唯一的实现是 Core.lua 的 `ns.ResolveObject`（逐段 pcall，帧是带元表的用户数据也照样取得到），
@@ -404,25 +387,14 @@ end
 -- 那正是"进编辑模式必报 oldR"的根源（理由见上面 PlaceMinimap 的注释），已彻底删除 ——
 -- 现在集群一直在暴雪的默认位置，编辑模式不需要我们说任何话。
 
---- 把地图变成矩形。
+--- 把地图变成矩形：正方画布 + 遮罩裁带（`minimap_rect_mask`，上下全透明），画面不重绘
+--- 所以不拉伸。
 ---
---- 做法是"正方画布 + 遮罩裁带"：画布保持 256×256，用 `minimap_rect_mask`（上 40 / 下 26 全透明）
---- 裁出 190 高的可见带。地图画面**不重绘**，所以不会被拉伸 —— 这是相对"把画布直接设成
---- 256×190"的关键区别：非正方形 SetSize 在 WoW 里是把正方渲染拉伸（纵向压扁约 26%），
---- 那一档已经删掉（证据与决策见 TODO 2026-10-21 两条）。
----
---- 这时**必须**把命中区也裁成 0,0,40,26：上下那两条被遮罩挡着看不见，
---- 却是"活的"（引擎仍按 256×256 的视口画，坐标换算也按那个视口），
---- 不裁的话点在那两条上会打出一个看不见的标记。
----
---- 注意：**SetHitRectInsets 不是"方形化的开关"**。这个客户端的暴雪 Minimap 一处都
---- 没用它（整个 Blizzard_Minimap 包 0 处）—— 圆形小地图的限制是写在代码里的
---- （Blizzard_Minimap/Mainline/Minimap.lua:141 的
----  `if ( sqrt(x * x + y * y) < (self:GetWidth() / 2) )`），
---- 也就是说命中区一直是方的，圆的只是"**能不能打标记**"。
---- 所以四角打不了标记跟命中区裁不裁无关，也正因为如此，
---- 四角要能打标记只能自己算坐标（PingAtCursor）——SquareMap / EKMinimap 那种
---- "交给暴雪处理"的做法在方形下必然打不出四角。
+--- 命中区**必须**同步裁成 (0,0,40,26)：上下两条看不见却仍是"活的"视口，不裁会打出
+--- 看不见的标记。
+--- 注意 `SetHitRectInsets` 不是"方形化的开关"：暴雪一处都没用它，圆形限制是代码里判的
+--- （Minimap.lua:141 的半径判断），命中区一直是方的，圆的只是"能不能打标记"。
+--- 所以四角要能打标记只能自己算坐标（PingAtCursor）。
 local function ReshapeMinimap(minimap)
     -- 这些几何调用（SetSize / SetPoint / SetHitRectInsets / SetClampedToScreen /
     -- EnableMouseWheel …）在客户端手册里全是 **protected function**：
@@ -445,11 +417,8 @@ local function ReshapeMinimap(minimap)
     -- 可见带会缩水、下沿抬高，露出一条面板底色。现在画布底正好贴屏幕底(0)，不夹取也不会越界。
     try(pcall(minimap.SetClampedToScreen, minimap, false))
 
-    -- 暴雪那圈 "blob ring"（任务区域 / 考古点的环）是按圆画的：套在矩形地图上，
-    -- 蓝色任务区域里会露出一圈圆形的"华夫饼"纹（BasicMinimap 的注释原话）。
-    -- scalar 归零把它收掉 —— Ellesmere 是 `isCircle and 1 or 0`，Andromeda 直接 0，
-    -- 两家都不碰 alpha（没必要：环的尺寸已经是 0）。
-    -- 没有 getter（手册里只有 Set*），所以还原时按默认值 1 放回。
+    -- 暴雪 blob ring（任务区域 / 考古点）按圆画，套在矩形上会露"华夫饼"纹；scalar 归零收掉。
+    -- 没有 getter，还原时按默认值 1 放回。
     for _, method in ipairs({ "SetArchBlobRingScalar", "SetQuestBlobRingScalar" }) do
         if type(minimap[method]) == "function" then
             try(pcall(minimap[method], minimap, 0))
@@ -471,25 +440,10 @@ local function ReshapeMinimap(minimap)
     if failed then Queue("skin") end
 end
 
---- ElvUI / NDui 约定：全局 GetMinimapShape 告诉第三方小地图按钮"现在的小地图是方的"，
---- 它们据此把按钮摆进矩形里，而不是按圆形摆。
----
---- 这**不是暴雪 API**：暴雪自己的源码（4481 个文件）和 API 手册（mainline/mists/cata/wrath/
---- tbc/vanilla/forever 七个版本）里都查不到这个名字。它是 ElvUI 自创的约定全局 ——
---- ElvUI\Game\Shared\Modules\Maps\Minimap.lua 的 SetGetMinimapShape() 写着
---- `GetMinimapShape = M.GetMinimapShape`，初始化处还留了一句
---- "this is just to support for other mods"；NDui 抄了同一套（Core\GUI.lua 里
---- `GetMinimapShape = B.GetMinimapShape`，且只在自家小地图启用时才赋）。
----
---- 按这个约定，**谁给小地图换皮，谁负责回答**。所以：
----   * 皮肤在的时候，保证这个全局存在，且答 "SQUARE"（可见区是 256×190 的矩形，
----     第三方按钮要的正是"别按圆摆"）；
----   * 皮肤撤了，把接管前的值原样放回去；接管前本来没有，就删掉，别留一个过期的全局。
----     （之前只在全局已存在时才覆写，等于"皮肤在但没人回答"，第三方按钮拿到 nil 会直接报错。）
----
---- 写法用 rawset：写的是**别人的全局**，不是我们漏写的 local；
---- 而且这是 wuxian check 唯一不报 global-write 的形式（实测 `_G.X =` / `_G["X"] =` /
---- 裸 `X =` / `-- GLOBALS:` 注释都会被报成 "writes the global GetMinimapShape"）。
+--- ElvUI / NDui 约定：全局 `GetMinimapShape` 回答"小地图是方的"，第三方按钮据此摆位。
+--- 它不是暴雪 API（全部暴雪源码与手册都查不到），而是 ElvUI 自创、NDui 沿用的约定；
+--- 谁换皮谁负责回答：皮肤在时保证存在且答 "SQUARE"，撤时放回接管前的值（没有就删掉）。
+--- 用 rawset 写（别人的全局）—— 也是 wuxian check 唯一不报 global-write 的写法。
 local function ApplyShape()
     if shapeOverridden then return end
     originalShape = rawget(_G, "GetMinimapShape")
@@ -558,14 +512,9 @@ local OpenTrackingMenu
 ---   * 右键 —— 弹微型菜单；
 ---   * 鼠标移动 —— 透传给地图，地图自己的悬停效果照旧。
 local function EnsureBlocker(minimap)
-    -- ⚠ 11-05 开服实测：这层遮罩原来是 `Minimap` 的**子框**，于是被同机的
-    --   `RurutiaSuite/Modules/MinimapCollector/Core.lua` 当成"小地图按钮"收走了 —— 它取
-    --   `_G.Minimap` 的子树、按白名单过滤（`Adapter:CanCollect`），命中的做
-    --   `SetParent(panel)` + `SetSize` + `ClearAllPoints`（Core.lua:373/390/404）。
-    --   后果实测：`MonetUIMinimapOverlay` 变成 `[0,0 0x0] parent=RurutiaSuiteMinimapCollector`，
-    --   `EnumerateFrames` 在小地图上看不到它，右键/滚轮/悬停三条全哑（玩家眼里就是"插件没反应"）。
-    --   ⇒ 父级改挂**我们自己的 holder**，锚点照旧相对 `minimap`（几何完全等价，跨父锚定不受保护限制）；
-    --   它按 `Minimap` 的子树遍历，我们从此不在候选里 = 一次搬家永久躲开，不产生拉锯。
+    -- ⚠ 这层原先是 `Minimap` 的子框，被第三方收藏器（RurutiaSuite 的 MinimapCollector）
+    -- 当按钮收走：SetParent + 0×0 尺寸 ⇒ 右键/滚轮/悬停三条全哑且零报错（11-05 实机）。
+    -- 父级改挂我们自己的 holder，锚点仍相对 minimap；它按 Minimap 子树遍历，我们不再入选。
     local parent = holder or minimap
     if not blocker then
         blocker = CreateFrame("Frame", "MonetUIMinimapOverlay", parent)
@@ -608,10 +557,7 @@ local function EnsureBlocker(minimap)
     -- 每次排版都先验一次父级：被第三方收纳器搬走时（实测 RurutiaSuite）自己拉回来。
     -- 只在父级真的不对时才 SetParent，正常路径就是一次 GetParent 比较。
     if blocker:GetParent() ~= parent then blocker:SetParent(parent) end
-    -- 画布上下各有一条被裁掉的带子，覆盖层只铺**可见区**（落在那儿的位置地图上并不显示）。
-    -- 偏移的符号：SetPoint 的 y 正值是**向上**。可见带是画布从上往下 33..223 行，
-    -- 所以顶边要往下 33（-33）、底边要往上 33（+33）。原来两个符号都写反了，
-    -- 覆盖层比可见带高出 66（322 单位），地图里那三个按钮也跟着跑到带子外面去了。
+    -- 可见带是画布从上往下 33..223 行，SetPoint 的 y 正值向上 ⇒ 顶边 -33、底边 +33。
     blocker:SetPoint("TOPLEFT", minimap, "TOPLEFT", 0, -MASK_CROP)
     blocker:SetPoint("BOTTOMRIGHT", minimap, "BOTTOMRIGHT", 0, MASK_CROP)
     blocker:SetShown(active)
@@ -624,8 +570,7 @@ local function EnsureBlocker(minimap)
 
     if not zoneText then
         -- 区域名条画在覆盖层上（地图内部，中间靠上），不是面板的标题条。
-        -- 悬停才显示 → 要够醒目：24px（12 网格上的下一档）+ THICKOUTLINE 加粗
-        -- （玩家 2026-10-27："字体也加大加粗"；像素字没有 BOLD，粗描边就是加粗档）。
+        -- 悬停才显示 → 要够醒目：24px + THICKOUTLINE（像素字没有 BOLD，粗描边即加粗档）。
         zoneText = Widget:Font(blocker, 24, "pixel", "edge", "CENTER", nil, "THICKOUTLINE, MONOCHROME")
         zoneText:SetPoint("TOP", blocker, "TOP", 0, -8)
         zoneText:SetWordWrap(false)
@@ -688,8 +633,7 @@ local function HookMinimapConfig()
     if not cluster or type(cluster.UpdateMinimapConfig) ~= "function" then return end
     configHooked = true
 
-    -- 不再 hooksecurefunc(cluster, "UpdateMinimapConfig")（写方法槽 = 污染，见 AGENTS）。
-    -- 改成轮询：小地图尺寸/形状被客户端改回默认时（256→默认），把重套皮排到下一帧。
+    -- 不 hooksecurefunc（写方法槽 = 污染，见 AGENTS），改成轮询：尺寸/形状被改回默认时重套皮。
     local lastW
     ns.Widget:PollWatch(cluster, function(self)
         local map = (self.MinimapContainer and self.MinimapContainer.Minimap) or _G.Minimap
@@ -723,18 +667,10 @@ end
 
 -- ------------------------------------------------------------------ HybridMinimap
 
--- 客户端自带的 Blizzard_HybridMinimap（LoD）：在"没有小地图地表贴图"的地图里，小地图不再
--- 用引擎渲染，改用世界地图的 MapCanvas 平铺（Blizzard_Minimap 在 PLAYER_ENTERING_WORLD 里按
--- `C_Minimap.ShouldUseHybridMinimap()` 决定 LoadAddOn + `HybridMinimap:Enable()`；
--- 源码见 Blizzard_HybridMinimap/Blizzard_HybridMinimap.lua）。
---
--- 它给画布套的是 XML 里的 `CircleMask`（`HybridMinimap.CircleMask`，帧内缩 3 的圆），
--- 在矩形皮肤里会把地图四角啃成圆的。这里改的是**这块遮罩自己的贴图**，不另建一块：
--- 同一个对象同时罩着 `HybridMinimap.Background`（黑底）和 `MapCanvas`（地图美术），
--- 换一次两边一起变；自建一块只套得住画布，地图画到边界外时角上会露出面板。
--- 做法同 BasicMinimap；差别是它接受"内缩 3"，我们把遮罩临时撑满整帧（可见带贴边），
--- 还原时按快照把贴图和锚点都放回去。
--- 它不是第三方插件，是客户端自己的机制，所以不提供开关：跟皮肤一起进退。
+-- 客户端自带的 Blizzard_HybridMinimap（LoD）：无地表贴图的地图改用 MapCanvas 平铺，并给画布套
+-- XML 里的 CircleMask（帧内缩 3 的圆），矩形皮肤下会啃掉四角。这里改**这块遮罩自己的贴图**，
+-- 不另建：同一对象同时罩 Background 与 MapCanvas，自建一块只套得住画布、角上会露面板。
+-- 它是客户端机制，不提供开关，跟皮肤一起进退。
 
 --- 换完贴图抖一次 use-mask（false → true），让画布把遮罩重新挂到贴图上。
 --- BasicMinimap 同款：只 SetTexture 有客户端不刷新的记录；重复调用无副作用。
@@ -880,13 +816,9 @@ end
 
 -- ------------------------------------------------------------------ 面板
 
---- 主题面板。
---- 底边维持原样（地图可见区下沿再往下 4）；区域名不再占标题条，它画在地图内部
---- （悬停才出现），所以面板高度回到"地图 + 上下各 4"。
----
---- 面板画在**可见带**外面（每边 PANEL_PAD 个单位），边框固定 1 个物理像素：
---- 边框的粗细由 Widget:Theme 的 thickness 决定（物理像素 → UI 单位由 Media:Mult 换算），
---- 底色只露在地图与边框之间那一圈缝里。
+--- 主题面板：底边是地图可见区下沿再往下 4；区域名画在地图内部（悬停才出现），不占标题条。
+--- 面板画在可见带外（每边 PANEL_PAD），边框 1 物理像素（Widget:Theme 的 thickness 经 Media:Mult
+--- 换算），底色只露在地图与边框之间的缝里。
 local function EnsurePanel(minimap)
     if not panel then
         panel = Widget:CreateFrame("MonetUIMinimapPanel", UIParent,
@@ -908,11 +840,8 @@ local function EnsurePanel(minimap)
     -- 画布每边比面板窄 4，人才看得见的那圈边框才是面板。
     M.panel = panel
 
-    -- 只有**团队框**的默认锚是这个面板（Mover 的 `relativeTo`；小队框按 2026-11-09
-    -- 16:33 的口径保持屏幕原位，不随小地图动）。它可能比 Minimap 模块先注册；也可能
-    -- 小地图被关掉再打开（那时面板曾 SetShown(false)，Mover 的锚点自检会把框落到
-    -- fallback）。所以每次重新布局都补一次重贴，让团队真正挂回可用面板；
-    -- Apply 读 store()，玩家自己拖过的位置不会被抹掉。框还没注册时 Apply 空转，无副作用。
+    -- 只有团队框的默认锚是这个面板；它可能先于 Minimap 注册，或随小地图关闭落回 fallback，
+    -- 所以每次重排都补一次 Mover:Apply（读 store，玩家拖过的位置不会被抹掉）。
     local mover = ns.Mover
     if mover and type(mover.Apply) == "function" then
         pcall(mover.Apply, mover, "groupRaid")
@@ -1057,11 +986,9 @@ end
 
 function Skin()
     if not active then return false end
-    -- 只挡真正的战斗窗口：登录/重载当拍 InCombatLockdown() 给假 false，故叠 UnitAffectingCombat。
-    -- **不能用 ns:IsRestricted() 当门**（2026-11-22 实机）：副本里 Map 限制恒为 true，
-    -- 但 Minimap / MinimapCluster 的 IsProtected() 都是 false，换肤写它们根本不会被拦；
-    -- 一挡就把整个 Skin 连我们自己的框都挡掉（holder / panel / overlay 全 nil，主菜单露出来），
-    -- 队列又只等下一次脱战，于是副本里永远补不回来。
+    -- 只挡真正的战斗窗口（登录当拍 InCombatLockdown 假 false，叠 UnitAffectingCombat）。
+    -- **不能用 ns:IsRestricted() 当门**：副本里 Map 限制恒 true，但 Minimap / MinimapCluster
+    -- 都不是 protected，一挡就把整个 Skin 挡掉且队列等不到下一次脱战。
     if (type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown())
         or (type(_G.UnitAffectingCombat) == "function" and _G.UnitAffectingCombat("player")) then
         Queue("skin")
@@ -1097,9 +1024,7 @@ function Skin()
 end
 
 function M:Initialize()
-    -- 共存归因登记（#28）：我们的交互遮罩 MonetUIMinimapOverlay 本该挂在 MonetUIMinimapHolder 上。
-    -- 若被别的插件 SetParent 搬走（开服日实测 RurutiaSuite 的 MinimapCollector 就这么干），
-    -- 命中区被搬成 0×0、三条交互一起哑且零报错。检测器只读父级名，不改任何东西。
+    -- 共存归因登记：交互遮罩被第三方搬走会让命中区变 0×0、三条交互全哑。检测器只读父级名。
     if ns.Coexist then
         ns.Coexist:Own("minimapOverlay", {
             surface = "MonetUIMinimapOverlay",
@@ -1191,7 +1116,7 @@ function M:ButtonList()
 end
 
 --- `/mui minimap diagnose`：逐条报暴雪帧名在本客户端是否存在。
---- `/mui minimap menu`：微菜单这一趟到底建不建得出来、面板受不受保护（11-05 "右键没反应"的现场判据）。
+--- `/mui minimap menu`：微菜单建不建得出来、面板受不受保护（右键没反应的现场判据）。
 function M:HandleCommand(rest)
     -- 子命令统一按"小写 + 去尾部空白"比对：玩家手打 `/mui Minimap Near` 不该落到用法行去。
     rest = string.lower((rest or ""):gsub("%s+$", ""))

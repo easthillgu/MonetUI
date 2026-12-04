@@ -97,10 +97,8 @@ local function Refresh(pin)
     ApplyAlpha(pin, y > top or y < bottom)
 end
 
---- 给一个 pin 登记进 seen（不挂任何钩子）：位置/显隐由 0.5 秒的驱动重算。
---- 以前这里 hooksecurefunc(SetPoint/Show/SetAlpha)，写的是第三方库帧的方法槽，
---- 同样属于"污染"（见 AGENTS 的皮肤原则），而且这些帧每次更新都会跑我们的代码。
---- 名字从 HookPin 改成 TrackPin：它现在只做"去重 + 类型校验"，不挂任何东西。
+--- 把一个 pin 登记进 seen（不挂任何钩子）：位置/显隐由 0.5 秒驱动重算。
+--- 不 hooksecurefunc 第三方帧的方法槽（污染，见 AGENTS）；本函数只做去重 + 类型校验。
 local function TrackPin(pin)
     if not pin or seen[pin] then return end
     seen[pin] = true
@@ -143,7 +141,7 @@ local function FindLib()
 end
 
 
---- 0.5 秒一次的驱动：扫 pin 表（新 pin 会被登记）+ 重算位置。代替原来的 Add 钩子。
+--- 0.5 秒驱动：扫 pin 表（新 pin 登记）+ 重算位置。
 local pinsSubId
 local function EnsureDriver()
     if pinsSubId then return end

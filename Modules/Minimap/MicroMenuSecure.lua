@@ -1,32 +1,19 @@
 -- Modules/Minimap/MicroMenuSecure.lua
--- 微型菜单的"全量安全载体"（#43，2026-11-05 作者选 A，**2026-11-06 实机逐行验过、已转正为默认**）。
--- 开着时右键小地图弹的是**并集**：我们自己的合法动作行（背包 / 地图 / 日历 / 设置，入口单源
--- = `MicroMenu.lua` 导出的 `ownEntries`）+ 能代点的原生微按钮行（角色 / 专业 / 法术书 / 天赋 /
--- 任务日志 / 公会 / 查找队伍 / 收藏 / 帮助 / 商店…）。关掉（`/mui` 小地图页取消勾选，
--- 或 `/mui minimap secure off`）就回 `MicroMenu.lua` 那 3 行普通 C_* 菜单（日历只在安全载体里）。
--- **11-06 实机定案的两条属性写法**（都写在建行处注释里）：`type="click"` 的委托属性名是
--- **`clickbutton`**（不是 `click`），而且必须 `RegisterForClicks("AnyDown","AnyUp")` ——
--- 这台客户端 `ActionButtonUseKeyDown=1`，只注册 Up 会被算成"释放"，`type=click` 没有释放动作，
--- 于是**整行静默失效**。
+-- 微型菜单的"全量安全载体"（#43）：开着时右键小地图弹并集 —— 我们自己的合法动作行
+-- （背包 / 地图 / 日历 / 设置，入口单源 = MicroMenu.lua 的 `ownEntries`）+ 能代点的原生微按钮行。
+-- 关掉就回 MicroMenu.lua 那 3 行普通 C_* 菜单（日历只在安全载体里）。
+-- 两条硬写法：`type="click"` 的委托属性名是 **`clickbutton`**（不是 click），且必须
+-- `RegisterForClicks("AnyDown","AnyUp")` —— 本客户端 `ActionButtonUseKeyDown=1`，只注册 Up 会被
+-- 算成"释放"，type=click 没有释放动作，整行静默失效。
 --
--- 为什么单独一个文件：
---   * MicroMenu.lua 的 A2 闸门**禁止那个文件出现 `SecureActionButtonTemplate`**（当年 13 行安全钮锚进
---     面板、每次 Toggle 又对面板 ClearAllPoints/SetPoint，面板被锚定家族标成受保护后，战斗中我们的
---     排版写入被静默丢弃 ⇒ "右键没反应"，§8.37 / §8.38）。
---   * 这一版换了结构绕开它：**建一次 + 活锚点跟随小地图 + 之后一个 SetPoint 都不再写**，
---     Toggle 只 Show/Hide 且过 `ns:IsRestricted()` 门。
+-- 为什么单独一个文件：MicroMenu.lua 的 A2 闸门禁止那里出现 SecureActionButtonTemplate
+-- （安全钮锚进面板会把面板标成受保护，排版写入被静默丢弃 ⇒ "右键没反应"）。
+-- 本版结构绕开它：建一次 + 活锚点跟随小地图 + 之后一个 SetPoint 都不再写，Toggle 只 Show/Hide。
+-- 脱战时对受保护容器的 SetPoint / Show / Hide / SetAlpha 都能落地，静默丢弃只在战斗中发生。
 --
--- 11-05 实机（`/mui` 一次性安全框探针）推翻了一条旧假设：
---   **脱战时**对受保护容器 SetPoint / Show / Hide / SetAlpha 全都落地（left/right 跟着动了），
---   静默丢弃只在**战斗中**发生。所以只要排版全在脱战建一次、之后靠活锚点跟随，就不碰那条雷。
---
--- 代价（作者实机确认过，接受并转正）：
---   * 战斗里开不了（Show 受保护框会被拦）—— 右键是脱战手势，真在战斗中按就当没这菜单。
---   * 菜单开着时进战斗，Close 先收普通 catcher；受保护面板留到限制解除后的新 tick 再 Hide。
---   * 建行时按状态筛：**不可点的入口不建行**（18 级实测跳掉"传承" `IsEnabled=false`；
---     "游戏菜单"是暴雪自己拒绝脚本化点击，进 `FORWARD_BLOCKED` 黑名单）。
---     跳过原因记在 `skipped` 台账里，`/mui minimap securemenu` 逐条印出来——
---     静默少一行是最难查的缺陷形态，宁缺毋"死行"。
+-- 代价：战斗里开不了（右键是脱战手势）；菜单开着进战斗时，受保护面板留到限制解除后的新 tick 再 Hide。
+-- 建行按状态筛：不可点的入口不建行（传承 IsEnabled=false、游戏菜单拒绝脚本化点击），
+-- 跳过原因记在 `skipped` 台账里，`/mui minimap securemenu` 逐条印出。
 
 local ADDON_NAME, ns = ...
 
@@ -154,20 +141,14 @@ end
 --- 建载体。**必须在脱战**：建框 + 排版 + 写安全属性全在这一次做完，之后不再排版。
 local function Build()
     if built then return frame end
-    -- 受限窗口里建 = 排版写入会被静默吞（§8.38 那条），直接不建，等下次脱战再试。
+    -- 受限窗口里建 = 排版写入会被静默吞，直接不建，等下次脱战再试。
     if ns:IsRestricted() then return nil end
 
-    -- 模板名**必须串起来给**（逗号或空格都有效，11-06 实测）：只给 `SecureHandlerBaseTemplate` 的框
-    -- `SetBackdrop` 不存在，`Widget:Theme` 里那句被 pcall 静默吞掉 ⇒ 载体没有底板、12 行文字浮在世界上
-    -- （实机截图就是这个样子）。`Mix(frame, BackdropTemplateMixin)` 这条路在这台客户端不通（实测 afterMix=false）。
-    -- 容器**不要用 `SecureHandlerBaseTemplate, BackdropTemplate` 这种模板串**（11-06 实测）：
-    -- 串起来给确实能拿到 `SetBackdrop`，但 `SecureHandlerBaseTemplate` 的 `Execute` 会**一起消失**
-    -- （base：Execute=true/SetBackdrop=false；comma/space：Execute=false/SetBackdrop=true）。
-    -- 而这一版载体自始至终没有用过 `Execute`（行的属性是下面 Lua 直接 `SetAttribute`），
-    -- 用它只换来"没有底板、12 行浮在世界上"。所以容器只要普通 `BackdropTemplate`；
-    -- 安全的是**行**（`SecureActionButtonTemplate`），普通框当父级是暴雪自己的做法（动作条即如此）。
-    -- 代价照 §8.38：有了安全子件后整框 `IsProtected()=true`（锚定家族），
-    -- 所以排版全部在脱战这一次做完，之后一个 `SetPoint` 都不写。
+    -- 模板名必须串起来给：只给 `SecureHandlerBaseTemplate` 的框没有 SetBackdrop，Theme 被 pcall 吞掉，
+    -- 载体没有底板、12 行文字浮在世界上。但容器**不要**串 "SecureHandlerBaseTemplate, BackdropTemplate"
+    -- —— 那样能拿到 SetBackdrop，SecureHandlerBaseTemplate 的 Execute 却一起消失（本版从不用 Execute）。
+    -- 所以容器只要普通 BackdropTemplate；安全的是行（SecureActionButtonTemplate），普通框当父级是暴雪做法。
+    -- 有了安全子件后整框 IsProtected()=true，所以排版全在脱战这一次做完，之后一个 SetPoint 都不写。
     local container = CreateFrame("Frame", "MonetUIMicroMenuSecure", UIParent, "BackdropTemplate")
     if not container or type(container.SetBackdrop) ~= "function" then
         -- 连底衬能力都没有（异常客户端）⇒ 这版载体用不了，交回 3 行菜单。
@@ -179,13 +160,10 @@ local function Build()
     container:SetFrameLevel(30)
     container:EnableMouse(true)
     container:SetClampedToScreen(true)
-    -- 宽度必须显式给：行是 TOPLEFT/TOPRIGHT 撑到容器两侧，容器没宽就全塌成 ~0（11-05 实机
-    -- "没弹"真凶 = 只 SetHeight 没 SetWidth，探针读矩形 2x242）。
+    -- 宽度必须显式给：行是 TOPLEFT/TOPRIGHT 撑满，容器没宽就全塌成 ~0（只 SetHeight 的真凶）。
     container:SetWidth(MENU_W)
 
-    -- 活锚点：锚到暴雪 Minimap 的右上角，**只 SetPoint 这一次**。
-    -- 小地图被搬动（玩家 / 第三方收纳器）时，活锚点每拍自己重算 ⇒ 菜单跟着走，我们不再写排版。
-    -- 锚到暴雪 Minimap（本就受保护）不牵动我们的排版框，和 §8.38 那个"锚到我们要重排的框"不同型。
+    -- 活锚点：只 SetPoint 这一次，锚到暴雪 Minimap 右上角；小地图被搬动时它每拍自己重算。
     local mm = _G.Minimap
     if mm then
         container:SetPoint("BOTTOMRIGHT", mm, "TOPRIGHT", -6, 6)
@@ -193,10 +171,8 @@ local function Build()
         container:SetPoint("CENTER", UIParent, "CENTER")
     end
 
-    -- 代点的目标（那 12 颗原生微按钮）必须 IsVisible，否则引擎的 HandleAttributeClick
-    -- 对 `type="click"` 有 `clickButton:IsVisible()` 守卫，会直接什么都不做（11-05 实机：
-    -- 我们把整排微按钮藏了 ⇒ 行能弹、点了没反应）。做法：把微按钮链 shown + alpha 0
-    -- （IsVisible 只看 shown 不看 alpha）⇒ 玩家看不见底栏，但代点能落地。
+    -- 代点目标（12 颗原生微按钮）必须 IsVisible：引擎对 type=click 有 clickButton:IsVisible() 守卫。
+    -- 做法是把微按钮链 shown + alpha 0（IsVisible 只看 shown）⇒ 玩家看不见底栏，但代点能落地。
     M.ensureVisible()
 
     rows = {}
@@ -351,9 +327,9 @@ local function AnchorAt(anchor)
     return true
 end
 
---- 把所有行搬回建行时的槽位（旁表 `rowHomeY`）。定向开曾把目标行挪到首行，全量开（`Toggle`）
---- 和下一次定向开（换一颗按钮）之前都必须先归位 —— 否则位移会叠加、行越挪越乱。
---- 写的时机与 `AnchorAt` 同一族：只在脱战（`OpenTarget` / `Toggle` 的 `ns:IsRestricted()` 守门在前）。
+--- 把所有行搬回建行时的槽位（旁表 `rowHomeY`）：定向开会把目标行挪到首行，
+--- 全量 Toggle 与下一次定向开（换一颗按钮）之前都必须先归位，否则位移会叠加、越挪越乱。
+--- 写的时机与 AnchorAt 同一族：只在脱战（OpenTarget / Toggle 的 ns:IsRestricted() 守门在前）。
 local function RestoreRows()
     if not frame then return end
     for _, r in ipairs(rows) do
@@ -482,8 +458,8 @@ function M:Probe(enabledSetting)
         (rl and string.format("%.0f,%.0f %.0fx%.0f", rl, rb, rw or 0, rh or 0)) or "读不出",
         tostring(frame:IsShown())))
     -- 判据印成结论：代点目标此刻有几颗真的可点（`IsVisible`）。
-    -- **这条只读不写**（§8.38 的探针纪律：诊断命令不许产生它正在判定的状态）——
-    -- 开菜单时 `ensureVisible()` 才会去补 Show，所以这里报出来的"不可点"不等于死行。
+    -- **这条只读不写**（探针纪律：诊断命令不许产生它正在判定的状态）——
+    -- 开菜单时 ensureVisible() 才会去补 Show，所以这里报出来的"不可点"不等于死行。
     local nOK, dead = M.clickableCount()
     local targets = SecureTargets()
     ns:Print(("代点目标此刻可点 %d/%d%s（开菜单时 ensureVisible 会逐颗补 Show）"):format(

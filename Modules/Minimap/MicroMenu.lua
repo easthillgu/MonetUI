@@ -3,7 +3,7 @@
 --
 -- 入口全部"存在才画"：普通菜单只保留纯 C_* API 或我们自己的模块；需要暴雪 Lua 开窗链的
 -- 日历行声明 `secureTarget`，交给 `MicroMenuSecure` 用 `SecureActionButtonTemplate` 代点原生时钟。
--- **不再有**"探测 _G 里的暴雪开关函数然后调用它"这条路 —— 那是 11-05 开服 P0 的写法（§8.36）。
+-- 不走"探测 _G 里的暴雪开关函数然后调用它"。
 
 local ADDON_NAME, ns = ...
 
@@ -20,25 +20,18 @@ local rows       -- 已建的行
 
 --- 入口定义：每行必须且只能声明一种出口；`luaAction` 只能是纯 C_* API 或我们自己的模块。
 ---
---- ⚠ 11-05 开服实测（`/mui minimap menu`）：这里曾给每行做 `SecureActionButtonTemplate` +
---- `type="click"` 去代点暴雪微按钮，结果是 **面板自己 `IsProtected()=true`、`GetNumPoints()=0`** ——
---- 13 颗安全行锚进面板这个家族，把面板一起标成受保护，之后 `frame:SetPoint/SetHeight`
---- 全部**静默丢弃**（不记 BLOCKED、不报错），玩家看到的就是「右键小地图没反应」。
---- 信息栏那一版是同一个机制、只是它的写入会记日志（HANDOFF §8.36 / §8.37 / §8.38）。
---- ⇒ 硬规矩：安全模板控件绝不锚到「我们要重摆 / 逐拍排版」的框上。
+--- ⚠ 安全模板控件绝不锚到「我们要重摆 / 逐拍排版」的框上：13 颗安全行锚进面板后，
+--- 面板 `IsProtected()=true`、`GetNumPoints()=0`，随后的 SetPoint/SetHeight 全部静默丢弃
+--- （不报错、不记 BLOCKED），玩家看到的就是「右键小地图没反应」。
 ---
---- 代价说清楚：**这一版普通菜单只剩三行**。角色 / 法术 / 任务 / 成就 / 好友 / 收藏 / 副本 /
---- 职业 / 寻找组 / 住房 / 商店 / 帮助 / 日历在本客户端没有既能加载 UI 又能直接开窗的纯 C_* API。
---- `C_Calendar.OpenCalendar` 只请求日历数据，不会加载 `Blizzard_Calendar` 或显示 `CalendarFrame`；
---- 日历必须交给 #43 的独立安全载体代点 `GameTimeFrame`，不要在普通面板里重试安全模板。
---- 动作抽成**函数**并导出（11-07；定向动作现为 `character` —— `questlog` / `talent` 随任务、专精两格删除撤掉）：
---- 信息栏的格子（`Blocks.lua`）也要用同一批动作，
---- 而 AGENTS 的规矩是"一处判据一份实现" —— 入口表可以各开各的，**开窗逻辑不能抄第二份**。
+--- 代价：普通菜单只剩三行。角色 / 法术 / 任务 / 成就 / 好友 / 收藏 / 副本 / 职业 / 寻找组 /
+--- 住房 / 商店 / 帮助 / 日历在本客户端没有"既能加载 UI 又能直接开窗"的纯 C_* API；
+--- `C_Calendar.OpenCalendar` 只请求数据，不加载面板 —— 日历必须交给安全载体代点 GameTimeFrame。
+--- 动作抽成函数并导出（定向动作现为 character）：信息栏的格子也用同一批动作，
+--- 开窗逻辑不能抄第二份。
 local function OpenBags()
-    -- 我们自己的背包窗口，动作全在我们名下（`ToggleAllBags` 是暴雪 Lua 全局，不许调）。
-    -- **不带参数 = 开 / 关切换**：以前写死 `Toggle(true)`，信息栏的金钱 / 货币格点第二次关不掉
-    -- （11-26 玩家报「点击背包块只能开」）。`Bags:Toggle` 自己维护 `shown`，第 1798 行那条
-    -- 暴雪背包边沿守卫也走同一个状态，两边不会打架。
+    -- 不带参数 = 开 / 关切换：写死 Toggle(true) 会让信息栏的金钱 / 货币格第二次关不掉。
+    -- Bags:Toggle 自己维护 shown，暴雪背包边沿守卫也走同一状态。
     local bags = ns:GetModule("Bags")
     if bags and type(bags.Toggle) == "function" then bags:Toggle() end
 end
@@ -62,7 +55,7 @@ end
 --- 打开 #43 那个代点坞（`MicroMenuSecure`）的**全量菜单**。现在它是兜底：
 --- 信息栏里"需要代点才能开的暴雪面板"的格子优先走下面的 `OpenTargeted`（贴着格子、只留对应一行），
 --- 那条路拿不到东西时才退回这里开全量坞。
---- 信息栏本身**永远不能碰安全模板**（内容驱动排版，AGENTS 硬判据 / HANDOFF §8.64），
+--- 信息栏本身**永远不能碰安全模板**（内容驱动排版，AGENTS 硬判据），
 --- 所以这两条路都是"坞开在别处、第二击才到面板"，坞不在信息栏的锚定家族里，
 --- 不会把信息栏标成受保护。
 local function OpenMicroDock()
@@ -90,16 +83,10 @@ end
 --- 任务 / 专精 两个定向动作（`questlog` / `talent`）随两格删除一并撤掉（11-07）。
 local function OpenCharacter(anchor) OpenTargeted(anchor, "CharacterMicroButton") end
 
---- 好友格（11-07）：本客户端**没有**好友/社交的原生微按钮（实机探针：`MicroMenu` 只有 12 颗，
---- `FriendsMicroButton` / `SocialMicroButton` 都是 nil），定向代点坞对这格没有目标行；
---- `C_FriendList.ShowFriends()` 实测只刷新数据、不开面板。唯一能开社交窗的入口是
---- **暴雪 Lua 全局** `_G.ToggleFriendsFrame` —— 这是 AGENTS"暴雪 Lua 全局一律不碰"的
---- **作者批准例外**（2026-11-07 拍板），接线前在 1.60.1.70840 实测过三条：
----   ① 开窗成功：走 `SocialUIControl.IsEnabled()==true` → `SocialUIControl.Toggle()` → `SocialUIFrame`；
----   ② 前置全放行：`Kiosk.IsEnabled()=false`、`IngameFriendsListDisabled`（GameRule 79）`=false`；
----   ③ `taintLog=2` 下 open+close 各一次，`taint.log` **零新增**（SocialUI / FriendsFrame 关键字 0 条）。
---- 出错由 `BlockClick` 外层的 pcall 兜住（格子点了没反应，不报错）。
---- 若哪天它开始记 taint：撤回这里、退回 `dock`（改动只有 `Blocks.lua` 一行 + 本函数）。
+--- 好友格：本客户端**没有**好友/社交原生微按钮（MicroMenu 只有 12 颗），`C_FriendList.ShowFriends`
+--- 只刷新数据不开面板。唯一入口是暴雪 Lua 全局 `_G.ToggleFriendsFrame` —— AGENTS"暴雪 Lua 全局
+--- 一律不碰"的**作者批准例外**，接线前实测：开窗成功、前置全放行、taintLog=2 下零新增。
+--- 若日后开始记 taint：撤回这里，退回 `dock`（改动只有 Blocks.lua 一行 + 本函数）。
 local function OpenFriends()
     local fn = _G.ToggleFriendsFrame
     if type(fn) == "function" then fn() end
@@ -124,19 +111,12 @@ M.actions = {
     friends  = OpenFriends,    -- 信息栏"好友"格：直开社交窗（作者批准的例外，见 OpenFriends 头注）
 }
 
---- 曾经这里按名字取暴雪那颗微按钮、把行做成安全按钮去代点它。11-05 实测：那些行锚进面板
---- 之后面板 `IsProtected()=true`，自己的 `SetPoint` 被静默丢弃 ⇒ 菜单展不开（ENTRIES 上方注释）。
---- 所以普通面板只实现 `luaAction`（纯 C_* API / 我们自己的模块），安全代点只归独立载体。
----
---- **11-06 加的唯一出口**：`#43` 那版独立安全载体（`MicroMenuSecure.lua`）要在它的菜单里也放这几行
---- （右键开着载体时本文件的普通菜单不参与，见 `Minimap.lua` 的右键分发）。
---- 每行必须且只能声明一种出口：普通行走 `luaAction`，安全代点行走 `secureTarget`。
---- 入口定义**只有一份** —— 这里导出，载体那边读，不许抄第二份。
+--- 普通面板只实现 `luaAction`（纯 C_* API / 我们自己的模块），安全代点只归独立载体；
+--- 安全行锚进普通面板会把面板标成受保护（ENTRIES 上方注释）。
+--- 入口定义只有一份：这里导出，MicroMenuSecure 读，不许抄第二份。
 M.ownEntries = ENTRIES
 
---- 只剩"纯 C_* API"可以留在 Lua 里直接调（不牵动暴雪的 Lua 面板链，也不会把机密值比较
---- 带进我们的环境）。`Settings.OpenToCategory` 属于这类；`ToggleGameMenu` 属于暴雪 Lua 函数，
---- **不再当备用动作**（以前会走到它，正是那条红字的来源之一）。
+--- 只有"纯 C_* API"能留在 Lua 里直接调（不牵动暴雪 Lua 面板链、不把机密值比较带进我们的环境）。
 local function SafeActionFor(entry)
     return (type(entry.luaAction) == "function") and entry.luaAction or nil
 end
@@ -257,13 +237,9 @@ function M:IsOpen()
     return frame and frame:IsShown() and true or false
 end
 
---- `/mui minimap menu` 用（11-05 开服实测：玩家报"右键小地图没出菜单"，而这台机器的 taint.log
---- 对 `ADDON_ACTION_BLOCKED` 零记录，拿不到栈 ⇒ 只能把判据做成一条命令）。
---- 报三件事，每件都指向一个不同的原因：
----   ① 行能不能建出来（入口名在本客户端不存在 ⇒ 那一行整个消失，不是"点了没反应"）；
----   ② 面板/行**是不是受保护**（安全模板锚到我们要重摆的框会把整条面板传染成受保护 ——
----      信息栏 §8.37 就是这么炸的，这里就是那条风险的现场复验）；
----   ③ 开关与展开状态（设置关着 ⇒ 右键那条 `if` 根本不走到这里）。
+--- `/mui minimap menu` 用（玩家报"右键没出菜单"时，taint.log 对 ADDON_ACTION_BLOCKED 零记录，
+--- 拿不到栈 ⇒ 把判据做成命令）。报三件事：① 行能不能建出来；② 面板/行是不是受保护；
+--- ③ 开关与展开状态。
 function M:Probe(enabledSetting)
     local actions, secure, skipped = 0, 0, {}
     for _, entry in ipairs(ENTRIES) do

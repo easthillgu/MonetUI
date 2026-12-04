@@ -141,8 +141,7 @@ local function Reassert(frame)
 end
 
 --- 暴雪有时会把按钮搬回去（换区域 / 集群 Relayout / UpdateMinimapConfig 之后）。
---- 以前用 hooksecurefunc 钩 SetParent/SetPoint/SetScale（写方法槽 = 污染，见 AGENTS）；
---- 改成每 0.5 秒轮询一次"父级还是不是 container"，不是就 Reassert 按回去。
+--- 不 hooksecurefunc（写方法槽 = 污染，见 AGENTS）；每 0.5 秒轮询父级，不对就 Reassert。
 local function HookReassert(frame)
     local fd = GetFFD(frame)
     if fd.reassertHooked then return end
@@ -550,8 +549,7 @@ local function RestoreFrame(frame, saved)
             if not RestoreAlpha(info.region, info.alpha) then return false, "art" end
         end
 
-        -- 徽章存在旁表里（`Mark(btn, "badge", ...)`）：以前读的是 `frame.monetBadge` 这个
-        -- 从来不存在的字段，所以还原时徽章一直挂在屏幕上（review 2026-10-29）。
+        -- 徽章存在旁表里（`Mark(btn, "badge", ...)`）；读对象字段还原不到，徽章会一直挂着。
         local badge = Marked(frame, "badge")
         if badge and not HideDecoration(badge) then return false, "badge" end
         -- 排队按钮的动态字符徽章只藏不删（下次 Apply 复用同一块板）。
@@ -1007,10 +1005,7 @@ function B:ScanMinimapButtons()
         -- 受限窗口里宽高可能是机密数字，拿去做 `w > 0` 比较会抛（AGENTS：数字只有 ==nil / 真值 / tostring 稳）。
         w, h = (okW and Secrets.Number(w)) or 0, (okH and Secrets.Number(h)) or 0
         local nearMap = anchoredToMap(frame)
-        -- 判据口径（2026-11-26 第二版，第一版只看子树时 0 命中）：
-        -- ① 名字以 LibDBIcon 开头（即使它被挂到 UIParent / 别的容器上也能认出来）；
-        -- ② 任何带 OnClick、尺寸 ≤ 48、锚点指向 Minimap / MinimapCluster / MinimapBackdrop 的按钮；
-        -- ③ 名字里带 Minimap / MinimapIcon 的按钮（有些插件自绘，不挂锚点只按名字能认）。
+        -- 判据三项（名字前缀 / OnClick+尺寸+锚点 / 名字含 Minimap），任一命中即算插件图标。
         local byName = type(name) == "string" and (name:find("Minimap") ~= nil or name:find("MinimapIcon") ~= nil)
         if libdbi or (hasClick and nearMap and w > 0 and w <= 48 and h <= 48 and h > 0) or (byName and hasClick) then
             local okShown, shownRaw = pcall(frame.IsShown, frame)
