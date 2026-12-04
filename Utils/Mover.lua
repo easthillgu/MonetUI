@@ -1,15 +1,7 @@
 -- Utils/Mover.lua
 -- 位置服务：一个框注册一次，位置只从这里读写、只从这里吸附、只从这里锁。
---
--- 为什么要有它：以前每个模块各自 SetMovable + StartMoving，位置各存各的格式
--- （Modules/UnitFrames/UnitFrames.lua 存 GetPoint 的原始四元组，Modules/QuestTracker 存的点
--- 跟相对点还对不上），于是"拖动后 /reload 偏移"、"改 UI 缩放后错位"、"没法统一锁"全都无解。
---
--- 这里只做四件事：
---   1) 落点归一：把拖完的位置换算成"最自然的一对锚点 + 偏移"，点永远等于存下来的那对；
---   2) 网格 + 互相吸附：吸附在松手时算一次，拖动途中不跑每帧逻辑；
---   3) 锁：按组锁，战斗中不拦（锁本身不碰受保护框）；
---   4) 依赖顺序：位置相对另一个已登记的框时，先摆父框再摆子框，父框动子框跟着动。
+-- 四件事：① 落点归一（拖完的位置换算成「最自然的一对锚点 + 偏移」）；② 网格 + 互相吸附，只在松手时算一次；③ 按组锁，战斗中不拦（锁本身不碰受保护框）；④ 依赖顺序：位置相对另一个已登记的框时，先摆父框再摆子框。
+-- 各模块不再自己 SetMovable + StartMoving、各存各的位置格式 —— 否则「拖动后 /reload 偏移」「改 UI 缩放后错位」「没法统一锁」全都无解。
 
 local ADDON_NAME, ns = ...
 
@@ -20,8 +12,7 @@ local Secrets = ns.Secrets
 local Mover = {}
 ns.Mover = Mover
 
---- 已登记的框：key -> entry
--- entry = { key, frame, label, group, store(), default = {point,relativeTo,relativePoint,x,y} }
+--- 已登记的框：key -> entry = { key, frame, label, group, store(), default = {point,relativeTo,relativePoint,x,y} }
 local entries = {}
 
 local ANCHORS = { "TOPLEFT", "TOP", "TOPRIGHT", "LEFT", "CENTER", "RIGHT", "BOTTOMLEFT", "BOTTOM", "BOTTOMRIGHT" }
@@ -48,9 +39,7 @@ local function EffectiveScale(frame)
     return Secrets.Number(raw)
 end
 
---- 框的矩形，统一换算到 UIParent 的单位。
--- GetRect 的值是"屏幕坐标 × 这个框的有效缩放"，被父框缩放过（动作条 0.93、团队框 0.8）时
--- 直接拿来算吸附会差几个点，所以先除以它相对 UIParent 的缩放。
+--- 框的矩形，统一换算到 UIParent 的单位：GetRect 给的是「屏幕坐标 × 这个框的有效缩放」，被父框缩放过（动作条 0.93、团队框 0.8）时直接算吸附会差几个点。
 local function Rect(frame)
     if frame == UIParent then
         local okW, rawW = pcall(UIParent.GetWidth, UIParent)
@@ -66,8 +55,7 @@ local function Rect(frame)
     left, bottom, width, height = Secrets.Number(left), Secrets.Number(bottom),
         Secrets.Number(width), Secrets.Number(height)
     if left == nil or bottom == nil or width == nil or height == nil then return nil end
-    -- GetEffectiveScale 在受限环境下可能返回机密值（Media.lua 头部记过同一件事）：
-    -- 机密时不做除法与比较，直接把这一帧当作"读不到"，调用方用上一次的位置。
+    -- GetEffectiveScale 在受限环境下可能返回机密值：机密时不做除法与比较，直接把这一帧当作「读不到」，调用方用上一次的位置。
     local frameScale = EffectiveScale(frame)
     local parentScale = EffectiveScale(UIParent)
     if frameScale == nil or parentScale == nil or frameScale <= 0 or parentScale <= 0 then return nil end
@@ -78,9 +66,8 @@ local function Rect(frame)
     return left, bottom, width, height
 end
 
---- 从"子框相对于父框的实际摆放"反推最自然的一对锚点。
--- 贴边放（左右 / 上下相邻）时用贴边对（子框左边 ↔ 父框右边）：父框改宽度时间距不跟着变。
--- 叠在一起时用同点对（左上 ↔ 左上）：子框自己改大小不会跳。
+--- 从"子框相对于父框的实际摆放"反推最自然的一对锚点：贴边放（左右 / 上下相邻）用贴边对（子框左边 ↔ 父框右边），父框改宽度时间距不跟着变。
+-- 叠在一起时用同点对（左上 ↔ 左上），子框自己改大小不会跳。
 local function ChoosePair(child, parent)
     local cl, cb, cw, ch = child[1], child[2], child[3], child[4]
     local pl, pb, pw, ph = parent[1], parent[2], parent[3], parent[4]
@@ -125,7 +112,6 @@ local function ChoosePair(child, parent)
         return bestPoint, bestRelative, bestX, bestY
     end
 
-    -- 重叠：同点对里挑偏移最小的那对
     for i = 1, #ANCHORS do
         local anchor = ANCHORS[i]
         local x = AnchorX(cl, cw, anchor) - AnchorX(pl, pw, anchor)
@@ -175,7 +161,6 @@ local function SnapRect(rect, entry)
         rect[2] = math.floor((rect[2] + rect[4]) / step + 0.5) * step - rect[4]
     end
 
-    -- 2) 吸附：同组里其它可见框的左/中/右、下/中/上，加上屏幕的左/中/右、下/中/上
     if cfg.snap == false then return end
     local rawRange = cfg.snapRange
     local range
@@ -230,8 +215,7 @@ local function ParentOf(key)
     if not key or key == "UIParent" then return UIParent, "UIParent" end
     local other = entries[key]
     if other and other.frame then return other.frame, key end
-    -- 允许锚到**别的模块建出来的具名全局框**（如 `MonetUIMinimapPanel`）。
-    -- 这些框不在 Mover 的登记表里，但它们是真实存在的 Frame，相对定位照样成立；
+    -- 允许锚到**别的模块建出来的具名全局框**（如 `MonetUIMinimapPanel`）：它不在登记表里但确实是真实 Frame，相对定位照样成立；
     -- 只在 key 指向真正的 Frame 时才认，避免把随便一个字符串当父框吞掉。
     if type(key) == "string" then
         local global = _G[key]
@@ -242,17 +226,11 @@ local function ParentOf(key)
     return UIParent, "UIParent"
 end
 
---- 锚框「解析到了」≠「能用」：那个模块可能被关掉（SetShown(false)），
---- 或者还没布局（GetRect 给不出有效矩形）。锚在隐藏框上 SetPoint 不报错，
---- 但位置会算到屏幕外，表现成「框架凭空消失」（2026-11-09 队伍框架判例）。
----
---- **两类锚框要分开判**（2026-11-10 目标的目标判例）：
---- - Mover 里登记过的框（单位框等）：显隐由 visibility state driver 控制，**隐藏是常态**
----   （没目标时 `target` 框就是 hidden），但框布局过、GetRect 仍有效，锚上去位置是对的。
----   早先一律要求 IsShown() 会把 `targettarget` 误判成「锚不可用」→ 无 fallback →
----   落点变成 `LEFT/UIParent/LEFT 6,0`（屏幕左边缘）。这类只看矩形。
---- - 具名全局框（如 `MonetUIMinimapPanel`）：模块关掉时 SetShown(false) 是真不可用，
----   仍要求 IsShown()，团队框才会按 fallback 落回屏幕。
+--- 锚框「解析到了」≠「能用」：模块可能被关掉（SetShown(false)）或还没布局（GetRect 给不出有效矩形），
+--- 锚在隐藏框上 SetPoint 不报错，但位置会算到屏幕外，表现成「框架凭空消失」。
+--- **两类锚框分开判**：Mover 登记过的框（单位框）显隐由 visibility state driver 控制，**隐藏是常态**（没目标时 target 框就是 hidden），
+--- 但布局过、GetRect 仍有效 ⇒ 这类只看矩形（一律要求 IsShown 会把 targettarget 误判成「锚不可用」→ 落点变成屏幕左边缘）；
+--- 具名全局框（如 MonetUIMinimapPanel）模块关掉时是真不可用 ⇒ 仍要求 IsShown，团队框才会按 fallback 落回屏幕。
 local function AnchorUsable(frame, parentKey)
     if frame == UIParent then return true end
     if not frame or type(frame.GetRect) ~= "function" or type(frame.IsShown) ~= "function" then
@@ -295,9 +273,8 @@ local function Stored(entry)
     return nil
 end
 
---- 战斗中为真。优先问 Core 的 `ns:InCombat()`：本客户端先派发 PLAYER_REGEN_*、之后才翻
---- `InCombatLockdown()`，而 `ns:AfterCombat` 的排空就跑在那次派发里 —— 拿原始标志当门，
---- 排队中的挪框会把自己再排回队列（第一次脱战不生效）。
+--- 战斗中为真。优先问 Core 的 `ns:InCombat()`：本客户端先派发 PLAYER_REGEN_*、之后才翻 `InCombatLockdown()`，
+--- 而 `ns:AfterCombat` 的排空就跑在那次派发里 —— 拿原始标志当门，排队中的挪框会把自己再排回队列（第一次脱战不生效）。
 local function InCombat()
     if type(ns.InCombat) == "function" then return ns:InCombat() end
     return type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown()
@@ -307,8 +284,7 @@ local function ApplyOne(entry)
     local frame = entry.frame
     if not frame then return end
 
-    -- 挪受保护框（安全单位框 / 动作条）只能在脱战做：战斗中 SetPoint 会被拒，
-    -- 而且这记失败会算在 MonetUI 名下（AGENTS「secure 元素战斗中禁改」）。
+    -- 挪受保护框（安全单位框 / 动作条）只能在脱战做：战斗中 SetPoint 会被拒，而且这记失败会算在 MonetUI 名下。
     local isProtected = frame.IsProtected and frame:IsProtected()
     if isProtected and InCombat() then
         if ns.AfterCombat then
@@ -326,10 +302,8 @@ local function ApplyOne(entry)
     local x = stored.x or default.x or 0
     local y = stored.y or default.y or 0
 
-    -- fallback 触发有两种：① 名字压根没解析出来；② 解析到了具名框但那个框不可用
-    -- （模块被关 / 还没布局）。**两种都必须把 parent 一起换回 UIParent** ——
-    -- 只改 point/x/y 会把「绝对坐标」算到隐藏/无布局的相对框上，位置反而更离谱。
-    -- 这正是 2026-11-09「改完团队框架位置后框不见了」的根因。
+    -- fallback 触发有两种：① 名字压根没解析出来；② 解析到了具名框但那个框不可用（模块被关 / 还没布局）。
+    -- **两种都必须把 parent 一起换回 UIParent** —— 只改 point/x/y 会把「绝对坐标」算到隐藏 / 无布局的相对框上，位置反而更离谱。
     local needFallback = (parent == UIParent and parentKey ~= (relativeTo or "UIParent"))
         or not AnchorUsable(parent, parentKey)
     if needFallback then
@@ -342,9 +316,8 @@ local function ApplyOne(entry)
             y = fb.y or y
         else
             relativePoint = point
-            -- 没有 fallback 表时，「相对偏移」不能当绝对坐标留在屏幕边缘
-            -- （8.78 的 LEFT 6,0 就那么跑到左边缘的）。按原锚点方向落到
-            -- 一个屏幕内象限：框至少看得见、拖得回来，也不会压在正中间。
+            -- 没有 fallback 表时，「相对偏移」不能当绝对坐标留在屏幕边缘（LEFT 6,0 就这么跑到左边缘的）。
+            -- 按原锚点方向落到一个屏幕内象限：框至少看得见、拖得回来，也不会压在正中间。
             local sw = (UIParent.GetWidth and UIParent:GetWidth()) or 0
             local sh = (UIParent.GetHeight and UIParent:GetHeight()) or 0
             if sw > 0 and sh > 0 then
@@ -364,10 +337,8 @@ local function ApplyOne(entry)
     frame:ClearAllPoints()
     frame:SetPoint(point, parent, relativePoint, x, y)
 
-    -- 二次自愈：算完发现整框落在屏幕外（锚点矩形异常 / 旧坐标失效），有 fallback
-    -- 就落回那组绝对坐标，没有就回屏幕中心 —— 别让框静默消失。旧版条件里的
-    -- `parent ~= UIParent` 会把 needFallback 这条路径整个漏掉（那时 parent 已被
-    -- 换回 UIParent），11-10 模块关闭连锁排查补上。
+    -- 二次自愈：算完发现整框落在屏幕外（锚点矩形异常 / 旧坐标失效），有 fallback 就落回那组绝对坐标，没有就回屏幕中心 —— 别让框静默消失。
+    -- 条件里必须含 needFallback：那条路径上 parent 已被换回 UIParent，只看 parent ~= UIParent 会整个漏掉。
     if needFallback or parent ~= UIParent then
         if Offscreen(frame) then
             local fb = default.fallback
@@ -478,8 +449,7 @@ function Mover:SetLocked(group, locked)
     else
         cfg.locks[group] = locked and true or false
     end
-    -- 锁回去的那一刻把「正在拖」的记账作废：这一趟不该再落到 Store 里写位置。
-    -- 只清受影响的组；框本身不动（不碰受保护框），松手照常由 OnDragStop 收尾。
+    -- 锁回去的那一刻把「正在拖」的记账作废：这一趟不该再落到 Store 里写位置；框本身不动（不碰受保护框）。
     if locked then
         for _, entry in pairs(entries) do
             if group == nil or entry.group == group then entry.moving = false end
@@ -488,11 +458,8 @@ function Mover:SetLocked(group, locked)
 end
 
 --- 拖动：受保护的框战斗里不能动，直接不响应（锁本身不碰框，所以解锁随时有效）。
---- 2026-11-15（§8.124）：默认锁上之后，OnDragStart 被锁门拦掉，但框仍注册着拖拽。
---- 客户端偶尔也会派发一次 OnDragStop（按下→挪一点→松手，StartMoving 从没调过），
---- 旧写法会无条件 Store → ClearAllPoints + SetPoint：**锁着还能把位置写回存档**，
---- 对受保护的单位框更是凭空多一次战斗外的 SetPoint。用 entry.moving 记「这次真的
---- StartMoving 过」，没开始的松手只清状态，不写位置、不重贴组。
+--- 默认锁上后 OnDragStart 被锁门拦掉，但框仍注册着拖拽，客户端偶尔也会派发一次 OnDragStop（按下 → 挪一点 → 松手，StartMoving 从没调过）；
+--- 无条件 Store 就会 **锁着还能把位置写回存档**。用 entry.moving 记「这次真的 StartMoving 过」，没开始的松手只清状态，不写位置、不重贴组。
 local function InstallDrag(entry)
     local frame = entry.frame
     if not frame or type(frame.SetMovable) ~= "function" then return end
@@ -527,10 +494,8 @@ local function InstallDrag(entry)
     end)
 end
 
---- 把一个框交给位置服务。
---   opts.group    锁的分组（"unitframes" / "actionbars" / "minimap"……）
---   opts.default  { point, relativeTo, relativePoint, x, y }，没有存过位置时用
---   opts.store    返回存位置的那张表（一般就是 SavedVariables 里的子表）
+--- 把一个框交给位置服务。opts.group = 锁的分组（"unitframes" / "actionbars" / "minimap"……）。
+-- opts.default = { point, relativeTo, relativePoint, x, y }，没有存过位置时用；opts.store = 返回存位置的那张表（一般就是 SavedVariables 里的子表）。
 function Mover:Register(frame, key, opts)
     if not frame or not key then return end
     opts = opts or {}

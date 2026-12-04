@@ -159,54 +159,46 @@ function API:CreateFrame(parent, width, height, kind)
     return frame
 end
 
---- 应用主题背板与边框。
 function API:Theme(target, opts)
     opts = OptionsValue(opts)
     if not opts then return nil, "Invalid theme options" end
     return ApplyWidget(target, "Theme", opts)
 end
 
---- 添加面板背板。
 function API:Panel(target, opts)
     opts = OptionsValue(opts)
     if not opts then return nil, "Invalid panel options" end
     return ApplySkin(target, "Panel", nil, opts)
 end
 
---- 美化按钮。
 function API:Button(target, opts)
     opts = OptionsValue(opts)
     if not opts then return nil, "Invalid button options" end
     return ApplySkin(target, "Button", "Button", opts)
 end
 
---- 美化复选框。
 function API:CheckButton(target, opts)
     opts = OptionsValue(opts)
     if not opts then return nil, "Invalid check button options" end
     return ApplySkin(target, "CheckButton", "CheckButton", opts)
 end
 
---- 美化下拉按钮。
 function API:Dropdown(target, opts)
     opts = OptionsValue(opts)
     if not opts then return nil, "Invalid dropdown options" end
     return ApplySkin(target, "Dropdown", "Button", opts)
 end
 
---- 美化输入框。
 function API:EditBox(target, opts)
     opts = OptionsValue(opts)
     if not opts then return nil, "Invalid edit box options" end
     return ApplySkin(target, "EditBox", "EditBox", opts)
 end
 
---- 美化滚动框的滚动条。
 function API:ScrollFrame(target)
     return ApplySkin(target, "ScrollFrame", "ScrollFrame")
 end
 
---- 美化滑块。
 function API:Slider(target)
     return ApplySkin(target, "Slider", "Slider")
 end
@@ -226,7 +218,6 @@ function API:Text(target, colorKey)
     return ApplySkin(target, "ColorText", "FontString", colorKey)
 end
 
---- 创建主题状态条。
 function API:Bar(parent, width, height, textureKey)
     if not self:CanSkin() then return nil, "UI is restricted" end
     if not PositiveNumber(width) then return nil, "Width must be a positive number" end
@@ -240,7 +231,6 @@ function API:Bar(parent, width, height, textureKey)
     return bar
 end
 
---- 创建主题关闭按钮。
 function API:CloseButton(parent, size)
     if not self:CanSkin() then return nil, "UI is restricted" end
     if not PositiveNumber(size, true) then return nil, "Size must be a positive number" end

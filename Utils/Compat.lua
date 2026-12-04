@@ -1,15 +1,7 @@
 -- Utils/Compat.lua
--- 客户端能力自查（`/mui compat`）。
---
--- 为什么要有这一条命令：本仓的结论有一半是在 **retail 12.1.5** 上跑出来的，而交付目标是
--- **《无限》1.60（camelot / Interface 16001）**。同一句"本客户端没有 X"在两个客户端上可能
--- 正好相反（12.1.5 实测没有 `SecureHandlerClickTemplate`，无限的安全环境文档里却整组都有）。
--- 换客户端要跑的第一趟就是它：一条一行、只答"有没有"，`/mui compat bad` 只看"和我们的假设
--- 不符"的那几条。
---
--- 为什么不套 `Skin:Need`：那本账的语义是"名字写错了就是缺陷"；这里"不存在"本身是答案
--- （我们正因为某个东西不存在才改成了轮询 / 收养 / 状态驱动）。所以走同一个解析漏斗
--- `ns.ResolveObject`，但不记进皮肤账本。
+-- 客户端能力自查（`/mui compat`）：一条一行、只答「有没有」，`/mui compat bad` 只看与假设不符的那几条。
+-- 本仓一半结论是在 retail 12.1.5 上跑的，交付目标却是《无限》1.60（camelot / Interface 16001）—— 同一句「本客户端没有 X」在两客户端可能正好相反，换客户端第一趟先跑它。
+-- 不套 `Skin:Need`：那本账的语义是「名字写错了就是缺陷」，而这里「不存在」本身就是答案（正因为不存在才改成轮询 / 收养 / 状态驱动）；走同一个解析漏斗 `ns.ResolveObject`，但不记进皮肤账本。
 local ADDON_NAME, ns = ...
 
 local Compat = {}
@@ -29,16 +21,10 @@ local function Exists(path)
     return obj ~= nil
 end
 
---- 安全模板：只有真造一个才作数（模板名不是全局，_G 里查不到）。
---- 口径有两层假阳性，都要在附注里说清楚：
----   1. 客户端对"没有的模板"可能只是忽略 → 这行会误报"有"；所以能对上方法名的
----      （`item.method`）再查一次方法在不在，报"方法在"才算硬证据。
----      **反过来也成立**：方法名猜错会误报"无"（12.1.5 第一趟就把
----      `SecureHandlerStateTemplate` 报成"方法缺"，可我们自绘条的 `_onstate-page` 一直在用它）。
----      所以只有"有把握的方法名"才配 method，其余的结论一律降级成"名字被接受"。
----   2. 模板自带 OnLoad 的会**真的跑起来**：12.1.5 实测造一个 `ActionBarButtonTemplate`
----      就报 6 条 `RegisterActionUIButton` 参数错（它自己去找 checkboxFrame 找不到）。
----      所以模板这一组默认不探，只有 `/mui compat tmpl` 明确要时才探。
+--- 安全模板：只有真造一个才作数（模板名不是全局，_G 里查不到）。口径有两层假阳性：
+--- ① 客户端对「没有的模板」可能只是忽略 ⇒ 误报「有」，所以能对上方法名的（`item.method`）再查方法在不在，报「方法在」才算硬证据；
+---    反过来方法名猜错会误报「无」（`SecureHandlerStateTemplate` 就被报成「方法缺」，可自绘条的 `_onstate-page` 一直在用它）⇒ 只有有把握的方法名才配 method。
+--- ② 模板自带 OnLoad 的会**真的跑起来**（造一个 `ActionBarButtonTemplate` 就报 6 条 `RegisterActionUIButton` 参数错）⇒ 这组默认不探，只有 `/mui compat tmpl` 才探。
 local function TemplateExists(name, method)
     if type(_G.CreateFrame) ~= "function" then return nil end
     local ok, frame = pcall(_G.CreateFrame, "Button", nil, nil, name)
@@ -65,8 +51,7 @@ local function ProbeRestrictionEnum()
     return #got == #CLASSES, ("%d/%d：%s"):format(#got, #CLASSES, table.concat(got, ","))
 end
 
---- 受限窗口 API 是否成组存在（本仓 Core.lua 六类记账的前提）。
---- `InCombatLockdown` 只在全局那一档（12.1.5 实测命名空间里没它），别混进来算缺。
+--- 受限窗口 API 是否成组存在（本仓 Core.lua 六类记账的前提）。`InCombatLockdown` 只在全局那一档（命名空间里没它），别混进来算缺。
 local function ProbeRestrictedActions()
     local names = { "IsAddOnRestrictionActive", "GetAddOnRestrictionState", "CheckAllowProtectedFunctions" }
     local ok, nsTable = pcall(ns.ResolveObject, "C_RestrictedActions")
@@ -78,9 +63,8 @@ local function ProbeRestrictedActions()
     return #have == #names, ("%d/3 有：%s"):format(#have, table.concat(have, ","))
 end
 
---- 脚本通道（/run）到底能不能用 —— 探"函数在不在"没有意义（两个客户端都在），
---- 要的是它**回答什么**：为真时 /run 与 /script 被整体关掉，所有诊断只能走 /mui 子命令。
---- 结论口径：have = true 表示"通道可用"（我们的假设）。
+--- 脚本通道（/run）能不能用 —— 探「函数在不在」没有意义（两个客户端都在），要的是它**回答什么**：
+--- 为真时 /run 与 /script 被整体关掉，所有诊断只能走 /mui 子命令。have = true 表示「通道可用」（我们的假设）。
 local function ProbeScripts()
     local ok, fn = pcall(ns.ResolveObject, "C_AddOns.GetScriptsDisallowedForBeta")
     if not ok or type(fn) ~= "function" then
@@ -164,19 +148,15 @@ local WATCH = {
             { "DebuffFrame", "同上" },
             { "TempEnchantFrame", "同上；12.1.5 实测**没有这个名字**（BuffFrame.lua 的压制清单里是一条空枪），真名用 /mui compat find Enchant 找" },
             { "SpellFlyout", "弹出托盘：鼠标点开在 12.1.5 是越权的" },
-            -- 12.1.5 没有属正常，1.60 **实测有**（2026-11-26 读数），Forever.lua 那整套美化就是给它做的；
-            -- 所以这里不再标 absent —— 标错会让下一趟"有"被当成缺陷，反过来掩盖真缺陷。
+            -- 这一条**不标 absent**：标错会让下一趟的「有」被当成缺陷，反过来掩盖真缺陷。
             { "LFGParentFrame", "复古查找组：1.60 实测有（Forever.lua 已美化：窗口/页签/侧签/Glyph）" },
             { "LegacySystemFrame", "同上（Forever 传承进度）", "absent" },
             { "MicroMenu", "Forever 微菜单（12.1.5 也有，名字撞上了）" },
         },
     },
     {
-        -- 2026-11-26 加：`GetInventoryItemDurability` 那一轮证明过代价 —— 一句旧笔记写着
-        -- "全族不存在"，整条功能就没写，而**离线闸门全绿**（闸门只审写了的代码）。
-        -- 这一组全是"我们某处写过它不存在"的名字：want 省略 = 我们以为有，`absent` = 我们以为没有。
-        -- 每天跑 `/mui compat bad`，`≠` 就是**断言过期**，去把那半截功能补上。
-        -- 注意：快照（docs/api）未收录 ≠ 不存在（`GetInventoryItem*` 就没收录，实机却在）。
+        -- 这一组全是「我们某处写过它不存在」的名字：want 省略 = 我们以为有，`absent` = 我们以为没有；`≠` 就是**断言过期**，去把那半截功能补上。
+        -- 注意：快照（docs/api）未收录 ≠ 不存在（`GetInventoryItem*` 就没收录、实机却在）—— 一句旧笔记写着「全族不存在」曾让整条功能没写，而离线闸门全绿（只审写了的代码）。
         group = "我们写过的『不存在 / 存在』断言（断言过期在这里现形）",
         items = {
             { "GetInventoryItemDurability", "耐久槽位路径的数据源（归档 §2.1 说全族不存在；1.60 · 71139 实测有、签名 slot）" },
@@ -217,22 +197,12 @@ local RULES = {
 }
 
 -- ============================================================================
--- N4 · 运行期能力表（给代码用的判断，不是给人看的报告）
+-- N4 · 运行期能力表（给代码用的判断；WATCH 是「跑一趟 /mui compat 打全表」）
 -- ============================================================================
--- 与上面 WATCH 的分工：WATCH 是"跑一趟 /mui compat 打全表"；这里是**模块想知道
--- "这台客户端有没有 X"时的唯一出口**。以前这件事散在各文件里靠记忆写 `if`，
--- 而本仓最硬的一条判例就是：同一句"这台客户端没有 X"在 12.1.5 与 1.60 可以相反
--- （`SecureHandlerClickTemplate` 前脚测出"无"，后脚在 1.60 整组都有）。
---
--- 三条硬规矩（都是学费换来的）：
---   ① **三态**：true / false / nil（读不出）。**绝不把 nil 塌成 false**，也绝不塌成 0 ——
---      判例：`Secrets.CanMeasureHealth` 当门，结果血量文字整段空白还不报错；受限窗口里
---      `ResolveObject` 本来就会读不出，那种"不知道"必须留着下次再问。
---   ② **会造对象的探针不在运行期随手跑**：只有 `needsFrame = true` 的条目才允许造实例，
---      且受限窗口里直接返回 nil（不造）。判例：探 `ActionBarButtonTemplate` 会自己跑
---      OnLoad 报一串参数错；自建 `AuraContainer` 在战斗里 Show 会连环 ADDON_ACTION_BLOCKED。
---   ③ **只 cache 确定值**：nil 不进 cache（下次重试）；造过实例的条目记 attempted，
---      绝不重复造框。
+-- 模块想知道「这台客户端有没有 X」时的唯一出口（以前散在各文件里靠记忆写 `if`，迟早漂移）。
+-- 三条硬规矩：① **三态** true / false / nil（读不出），绝不把 nil 塌成 false 或 0 —— 判例：`Secrets.CanMeasureHealth` 当门，血量文字整段空白还不报错；
+-- ② **会造对象的探针不在运行期随手跑**：只有 `needsFrame = true` 的条目才造实例，且受限窗口里直接返回 nil（探 `ActionBarButtonTemplate` 会自己跑 OnLoad 报参数错）；
+-- ③ **只 cache 确定值**：nil 不进 cache（下次重试）；造过实例的条目记 attempted，绝不重复造框。
 local CAPABILITIES = {
     secretGate   = { path = "canaccessvalue",   note = "读值前置（Secrets.CanRead 用它）" },
     secretProbe  = { path = "issecretvalue",    note = "老前置，只当兜底" },
@@ -311,11 +281,8 @@ function Compat:Capability(key)
     return value, capCache[key .. ":note"]
 end
 
---- 普通调用点的唯一出口（#34）：问"这台客户端有没有 X"，**永不返回 nil**。
---- 不知道(nil) 塌成 `fallback`；知道就返回 true/false。逼每个调用点显式表态
---- "读不出时走哪条路"—— 而不是把 nil 当假值悄悄走错分支（判例：`Secrets.CanMeasureHealth`
---- 当门，血量整段空白还不报错）。典型：`if Compat:GetCapability("secureClickHandler", false) then`
---- 走安全模板，否则走轮询 —— 读不出也安全降级到轮询。
+--- 普通调用点的唯一出口：问「这台客户端有没有 X」，**永不返回 nil** —— 读不出就塌成 `fallback`，
+--- 逼每个调用点显式表态「读不出时走哪条路」，而不是把 nil 当假值悄悄走错分支（判例：`Secrets.CanMeasureHealth` 当门，血量整段空白还不报错）。
 function Compat:GetCapability(key, fallback)
     local value = self:Capability(key)
     if value == nil then return fallback end
@@ -323,14 +290,12 @@ function Compat:GetCapability(key, fallback)
 end
 
 -- ============================================================================
--- 行为助手（#34）：返回"这台客户端该怎么用"的值，而不是"有没有"的布尔。
--- 判例来源：RurutiaSuite Core/Compat.lua 的 GetPrimarySecureClickEvents —— 同一句
--- "按下施法还是抬起施法"在两客户端会给出不同的点击掩码组合，散落 if 迟早漂移。
+-- 行为助手：返回「这台客户端该怎么用」的值，而不是「有没有」的布尔 ——
+-- 同一句「按下施法还是抬起施法」在两客户端会给出不同的点击掩码组合，散落 if 迟早漂移。
 -- ============================================================================
 
---- 这台客户端的动作按钮是"按下施法"还是"抬起施法"（暴雪 cvar ActionButtonUseKeyDown）。
---- 读不到时默认 true（和原散落点一致：新版暴雪默认按下施法）。每次现读，不 cache
---- —— 玩家可在设置里改，CVAR_UPDATE 后必须拿到新值。
+--- 这台客户端的动作按钮是「按下施法」还是「抬起施法」（暴雪 cvar ActionButtonUseKeyDown）。读不到时默认 true（新版暴雪默认按下施法）。
+--- 每次现读、不 cache —— 玩家可在设置里改，CVAR_UPDATE 后必须拿到新值。
 function Compat:UseOnKeyDown()
     local down = true
     if type(_G.GetCVarBool) == "function" then
@@ -340,16 +305,13 @@ function Compat:UseOnKeyDown()
     return down
 end
 
---- 配套：按上面的模式给出安全按钮该注册的两个点击掩码。
---- 按下施法要收 Down+Up（否则按下去不触发），抬起施法只收 Up。
---- 调用点：`button:RegisterForClicks(Compat:SecureClickEvents())`。
+--- 安全按钮该注册的点击掩码：按下施法要收 Down+Up（否则按下去不触发），抬起施法只收 Up。用法 `button:RegisterForClicks(Compat:SecureClickEvents())`。
 function Compat:SecureClickEvents()
     if self:UseOnKeyDown() then return "AnyDown", "AnyUp" end
     return "AnyUp"
 end
 
---- 列全部能力（`/mui compat caps`）：只报**已经问过**的和"未探测"，
---- 绝不在这里造任何实例 —— 报告命令不许改变运行期状态。
+--- 列全部能力（`/mui compat caps`）：只报**已经问过**的和「未探测」，绝不在这里造任何实例 —— 报告命令不许改变运行期状态。
 function Compat:ListCapabilities()
     local keys = {}
     for k in pairs(CAPABILITIES) do keys[#keys + 1] = k end
@@ -364,9 +326,7 @@ function Compat:ListCapabilities()
     return out
 end
 
---- 读一条 GameRule 的生效状态。返回 state, 附注：
----   "active" 生效 / "inactive" 没生效 / "unknown" 读不出（调用被拒或 API 不在）
----   "notarule" 这个客户端的枚举里根本没有这条（那是好消息，不算与假设不符）
+--- 读一条 GameRule 的生效状态，返回 state, 附注：state = "active" / "inactive" / "unknown"（读不出或 API 不在）/ "notarule"（枚举里没这条，那是好消息，不算与假设不符）。
 local function RuleState(name)
     local ok, id = pcall(ns.ResolveObject, "Enum.GameRule." .. name)
     if not ok then return "unknown", "枚举读不出" end
@@ -382,9 +342,8 @@ local function RuleState(name)
     return (active and "active" or "inactive"), ("#%s"):format(tostring(id))
 end
 
---- 跑一遍，返回 client, rows, total, odd, skippedTmpl。
---- rows 每行 { 组名, 名字, 结论, 与假设不符(true/nil), 附注 } —— 这是账本的原样，不做裁剪。
---- withTmpl = 连安全模板一起探（会真造框体，见 TemplateExists 的注释）。
+--- 跑一遍，返回 client, rows, total, odd, skippedTmpl。rows 每行 { 组名, 名字, 结论, 与假设不符(true/nil), 附注 }（账本原样，不裁剪）。
+--- withTmpl = 连安全模板一起探（会真造框体，见 TemplateExists）。
 function Compat:Run(withTmpl)
     local okId, identity = pcall(function()
         return type(ns.ClientIdentity) == "function" and ns:ClientIdentity() or nil
@@ -421,7 +380,7 @@ function Compat:Run(withTmpl)
 
     for _, r in ipairs(RULES) do
         local state, note = RuleState(r[1])
-        -- 只有"生效"和"读不出"算与假设不符；"这条规则这个客户端没有"是好消息，不算缺陷
+        -- 只有「生效」和「读不出」算与假设不符；「这个客户端没这条规则」是好消息，不算缺陷
         local mismatch = (state == "active") or (state == "unknown")
         total = total + 1
         if mismatch then odd = odd + 1 end
@@ -434,9 +393,8 @@ function Compat:Run(withTmpl)
     return client, rows, total, odd, skippedTmpl
 end
 
---- 存进 SavedVariables：这一趟有 60 多行，聊天框只留最后十几行，一定被顶掉。
---- 读法（/reload 或登出后，**写入比 reload 晚一两分钟**，别立刻去读）：
----   <游戏目录>/WTF/Account/<账号>/SavedVariables/MonetUI.lua 里的 compatReport
+--- 存进 SavedVariables（这一趟 60 多行，聊天框一定被顶掉）：<游戏目录>/WTF/Account/<账号>/SavedVariables/MonetUI.lua 的 compatReport。
+--- 读法注意：/reload 或登出后**写入比 reload 晚一两分钟**，别立刻去读。
 local function SaveReport(client, rows, total, odd)
     if type(ns.DB) ~= "function" then return end
     local ok, db = pcall(function() return ns:DB() end)
@@ -445,12 +403,8 @@ local function SaveReport(client, rows, total, odd)
     db.compatReport = { client = client, when = when, total = total, odd = odd, rows = rows }
 end
 
---- 按名字片段扫框体（`/mui compat find Enchant`）。
---- 为什么要有：暴雪框体的真名是两边客户端差得最多、文档又给不出的那一类
---- （12.1.5 实测就没有 TempEnchantFrame，全 UI 里带 Enchant 的只有 4 个交易附魔框）。
---- 两条腿一起走：12.1.5 实测 `EnumerateFrames` 会把**所有**框（含子框）都吐出来，
---- 但老口径只给没有父框的顶层框（265 个， MonetUI 自己的都不在里面）——
---- 所以取根之后还逐层 `GetChildren` 补一遍，用 seen 去重。只读名字，不写任何东西。
+--- 按名字片段扫框体（`/mui compat find Enchant`）：暴雪框体的真名是两客户端差得最多、文档又给不出的那一类。
+--- `EnumerateFrames` 的老口径只给没有父框的顶层框（MonetUI 自己的都不在里面），所以取根之后还逐层 `GetChildren` 补一遍、用 seen 去重。只读名字，不写任何东西。
 local MAX_NODES, MAX_DEPTH = 40000, 12
 
 local function Note(bag, node)
@@ -465,8 +419,7 @@ end
 
 local function Walk(node, depth, bag)
     if depth > MAX_DEPTH or bag.n >= MAX_NODES then return end
-    -- `GetChildren` 返回的是**多返回值**，不是表：直接 `pcall(node.GetChildren, node)` 只会拿到
-    -- 第一个子框，`ipairs` 于是永远空转（本仓其余十处都写成 `{ ... }`）。这里必须包成表。
+    -- `GetChildren` 返回的是**多返回值**，不是表：直接 `pcall(node.GetChildren, node)` 只拿到第一个子框、`ipairs` 永远空转 ⇒ 必须包成表。
     local ok, kids = ns.Widget:ChildrenOf(node)
     if not ok or type(kids) ~= "table" then return end
     for _, child in ipairs(kids) do
@@ -504,10 +457,9 @@ function Compat:Find(sub)
     return #bag.hits
 end
 
---- 老式全局族（`/mui compat legacy`）。为什么单列一组、且**不**进 WATCH：
---- WATCH 的语义是"我们确实依赖它"，缺了就报红；而这些是**候选能力** —— 存在就能补功能，
---- 不存在也不算缺陷（缺十几个会让 `compat bad` 永远有噪音，就没人看它了）。
---- 判据同一条：1.60 是经典内核，很多"零售已删"的老全局在这里是活着的第一手 API。
+--- 老式全局族（`/mui compat legacy`）：单列一组、且**不**进 WATCH —— WATCH 的语义是「我们确实依赖它」，缺了就报红；
+--- 这些是**候选能力**，存在就能补功能、不存在也不算缺陷（缺十几个会让 `compat bad` 永远有噪音，就没人看它了）。
+--- 判据：1.60 是经典内核，很多「零售已删」的老全局在这里是活着的第一手 API。
 local LEGACY = {
     { "物品 / 装备", {
         "GetItemInfo", "GetItemInfoInstant", "GetItemCount", "GetItemQualityColor",
@@ -589,8 +541,7 @@ function Compat:Print(opts)
             elseif verdict == "客户端没这条" then state = "|cff8a8a8a客户端没这条|r"
             else state = HAVE_NOT end
             local tail = (note ~= nil and note ~= "") and (" · " .. tostring(note)) or ""
-            -- 名字压到 30 列：聊天框一行装不下"前缀 + 4 列标记 + 34 列名字"，
-            -- 一折行颜色码就会被转义成字面量，读起来全是 |cff8a8a8a。
+            -- 名字压到 30 列：聊天框装不下「前缀 + 4 列标记 + 34 列名字」，一折行颜色码就会被转义成字面量，读起来全是 |cff8a8a8a。
             ns:Print(("  %s %-30s %s%s"):format(mismatch and FLAG or CLEAN, name, state, tail))
         end
     end
@@ -605,17 +556,12 @@ function Compat:Print(opts)
 end
 
 -- ==============================================================================
--- 通用 API 兜底（多模块共用）
---
--- 这几条以前在 BuffFrame / Nameplates / Auras / UnitFrames / CastBar 里各抄了一份，
--- 副本已经开始分叉（Nameplates 的引导分支按第 7 位取 notInterruptible，CastBar 按实机
--- 实测取第 8 位 —— 而第 7 位是 castID 字符串，字符串为真，等于把所有引导标成"不可打断"），
--- 所以统一收到这里：口径只写一遍，模块侧只留一行委托。
+-- 通用 API 兜底（多模块共用，口径只写一遍、模块侧只留一行委托）
+-- 第 7 位是 castID 字符串（字符串为真），按 7 取 notInterruptible 会把所有引导标成「不可打断」—— 见 CastInfo。
 -- Utils 组先于 Modules 加载，模块加载期就能拿到 ns.Compat。
 -- ==============================================================================
 
---- 按需加载一个 LoD 插件（`CreateFrame("AuraContainer", ...)` 在插件没加载时拿不到模板）。
---- true = 本来就在 / 本次加载成功；客户端没有 C_AddOns 这套接口时 false。
+--- 按需加载一个 LoD 插件（`CreateFrame("AuraContainer", ...)` 在插件没加载时拿不到模板）。true = 本来就在 / 本次加载成功；没有 C_AddOns 这套接口时 false。
 function Compat:EnsureAddOnLoaded(name)
     local C = _G.C_AddOns
     if not C or type(C.LoadAddOn) ~= "function" then return false end
@@ -625,8 +571,7 @@ function Compat:EnsureAddOnLoaded(name)
     return true
 end
 
---- 两代方法名：新名优先、旧名兜底、都没有就返回 false（绝不裸调）。
---- 本 fork 上哪一代在只有实机才知道，容器方法（Flow* / AuraLayout*）一律走这条。
+--- 两代方法名：新名优先、旧名兜底、都没有就返回 false（绝不裸调）。本 fork 上哪一代在只有实机才知道，容器方法（Flow* / AuraLayout*）一律走这条。
 function Compat:CallOneOf(container, newName, oldName, ...)
     local f = container[newName]
     if type(f) ~= "function" and oldName then f = container[oldName] end
@@ -634,10 +579,8 @@ function Compat:CallOneOf(container, newName, oldName, ...)
     return pcall(f, container, ...)
 end
 
---- 读施法 / 引导：name, texture, startMS, endMS, notInterruptible, spellID；
---- 没在施法或受限抛错时返回 nil（调用点据此 Hide）。
---- 实机实测（2026-10-25，本客户端 11 个返回值）：第 7 位是 castID 字符串，
---- **第 8 位才是 notInterruptible**，施法与引导同一个位置 —— 别按通道取 7。
+--- 读施法 / 引导：name, texture, startMS, endMS, notInterruptible, spellID；没在施法或受限抛错时返回 nil（调用点据此 Hide）。
+--- 本客户端 11 个返回值：第 7 位是 castID 字符串，**第 8 位才是 notInterruptible**（施法与引导同一位置）—— 别按通道取 7。
 function Compat:CastInfo(unit, channel)
     local fn = channel and _G.UnitChannelInfo or _G.UnitCastingInfo
     if type(fn) ~= "function" then return nil end
@@ -646,8 +589,7 @@ function Compat:CastInfo(unit, channel)
     if not result[1] then return nil end
     if type(result[2]) == "nil" then return nil end
 
-    -- `channel and A or B` 会先真值测试 A；受限时 A 是机密值，这一测就抛。所以显式取槽。
-    -- 主口径第 8 位（施法 / 引导同一位置）；老布局退第 7 位；都不是布尔就按"可打断"。
+    -- `channel and A or B` 会先真值测试 A；受限时 A 是机密值，这一测就抛 ⇒ 显式取槽。老布局退第 7 位，都不是布尔就按「可打断」。
     local notInt = result[8]
     if type(notInt) ~= "boolean" then notInt = result[7] end
     if type(notInt) ~= "boolean" then notInt = false end   -- 宁可红色，不乱变灰
@@ -655,8 +597,7 @@ function Compat:CastInfo(unit, channel)
 end
 
 --- 团队标记贴图：索引原样交给客户端（帧索引允许机密值传入），Lua 不比较、不做表键。
---- 机密数字的 type() 仍是 "number"，所以类型门不会判掉；范围检查只给普通数字
---- （拿机密值和字面量比大小会抛）。true = 已画上，false = 已 Hide。
+--- 机密数字的 type() 仍是 "number" 所以类型门判不掉；范围检查只给普通数字（拿机密值和字面量比大小会抛）。true = 已画上，false = 已 Hide。
 local RAID_SHEET_CELLS = 4
 function Compat:SetRaidTargetIcon(tex, unit)
     if not tex then return false end

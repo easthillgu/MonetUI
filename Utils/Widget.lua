@@ -1,12 +1,11 @@
--- Utils/Widget.lua
--- Widget factory: shared UI construction (the addon's private API).
--- Everything created here can be themed: Widget:Theme() registers the widget in a weak table and every registered widget is re-tinted when Core fires "MONETUI_THEME_CHANGED" -- the loose coupling the modules rely on.
+-- Utils/Widget.lua — widget factory: shared UI construction (the addon's private API).
+-- Everything created here can be themed: Widget:Theme() registers the widget in a weak table, and every
+-- registered widget is re-tinted when Core fires "MONETUI_THEME_CHANGED" -- the loose coupling modules rely on.
 
 local ADDON_NAME, ns = ...
 
 
--- 旁表标记（见 Core.lua 的 ns:Mark）：Widget 也会被套到**暴雪的**按钮上
--- （动作条 / 宠物栏的 ButtonMaterial），写字段会把它们标脏，之后暴雪自己的安全调用就被拒。
+-- 旁表标记（见 Core.lua 的 ns:Mark）：Widget 也会套到**暴雪的**按钮上，写字段会把它们标脏，之后暴雪自己的安全调用就被拒。
 local Mark   = function(o, k, v) return ns:Mark(o, k, v) end
 local Marked = function(o, k) return ns:Marked(o, k) end
 local Color = ns.Color
@@ -17,24 +16,16 @@ local Secrets = ns.Secrets      -- Secrets.lua 在本文件之前加载（见 Ut
 local Scheduler = ns.Scheduler  -- Scheduler.lua 在本文件之前加载（见 Utils.xml）
 
 -- ---------------------------------------------------------------------------
--- 轮询式 hover / 显隐观察（见 AGENTS.md 的「界面美化原则」）
---
--- **绝不在暴雪的框体上 HookScript**：HookScript 会往这个框体的脚本槽里写我们的函数，
--- 等于给框体打上"被插件写过"的标记；它自己的脚本（例如法术书图标的 OnIconEnter →
--- ClearOnBarHighlightMarks）之后就跑在"被 MonetUI 污染"的执行里，进而把
--- ON_BAR_HIGHLIGHT_MARKS 这种全局表写脏 —— 所有动作按钮的高亮/显隐更新随之被拒。
---
--- 这里改成轮询：悬停问 frame:IsMouseOver()，按键状态也靠轮询，
--- 不写任何字段、不铺遮挡层，因此也不会吃掉点击。
+-- 轮询式 hover / 显隐观察（见 AGENTS.md「界面美化原则」）
+-- **绝不在暴雪的框体上 HookScript**：写脚本槽等于给框体打上"被插件写过"的标记，它自己的脚本（如法术书
+-- OnIconEnter → ClearOnBarHighlightMarks）之后就跑在污染环境里，把 ON_BAR_HIGHLIGHT_MARKS 写脏，动作按钮
+-- 的高亮 / 显隐更新随之被拒。改成轮询：悬停问 frame:IsMouseOver()，按键状态也靠轮询 —— 不写字段、不铺遮挡层。
 
 local Widget = {}
 
--- 主题参数常量：各模块以前各自复制一份（review 2026-10-24 第 6 条），现在单点定义。
--- bgAlpha **不**收进来：0.9 / 0.92 / 0.85 / 0.55 / 0.6 / 0.25 各处是按表面语义挑的
--- （面板 bg、施法条 bg、条底、按钮底），合并会悄悄改视觉。
+-- 主题参数常量：单点定义。bgAlpha **不**收进来：0.9/0.92/0.85/0.55/0.6/0.25 各按表面语义挑（面板 / 施法条 / 条底 / 按钮底）。
 Widget.BORDER   = 1   -- 1px Monet 发丝边（框 / 条 / 牌 / 按钮的内嵌边）
--- 文字行与条顶边之间的空隙。单一来源：Nameplates/UnitFrames 都读它（美术提升 ② 口径），
--- 别在调用点再写裸 3 —— 那是分散的第二份真值。
+-- 文字行与条顶边之间的空隙。单一来源（Nameplates / UnitFrames 都读它），别在调用点再写裸 3。
 Widget.TEXT_GAP = 3
 
 -- 弱键：自建框体被丢弃后条目跟着回收（以前是强引用，永不释放）。
@@ -45,20 +36,12 @@ local WATCH_VIS_TTL = 0.3
 --- 驱动循环遇到暂停中的框时用它替下监听表：状态照常推进，但一个回调都不跑。
 local idleList = {}
 
---- 底衬"通透度"与边框收细系数：**真相在 Color.lua**（§8.123 的对比判定也读它们）。
---- 作者口径 11-14：「很多大块的灰色，不够通透」—— 大面积面不再接近全不透明。
----   panel  0.60 → 窗底 0.96 落地 ≈0.58
----   lost   0.42 → 正文凹槽 0.96 落地 ≈0.40（**大块灰的主源**）
----   hover  0.55 → 悬停底：比常态更透一点（12-01 实测这档 alpha 差**不能**抹平：
----           暗环境里它透出更亮的世界色，反而帮 hover 拉开；真正该改的是 L* 阶梯）
---- 显式 `borderAlpha = 0` 仍是 0（那些是"不要边"的调用点）。
+--- 底衬"通透度"与边框收细系数：**真相在 Color.lua**（对比判定也读它们）。panel 0.60 / lost 0.42 / hover 0.55，
+--- 大面积面不再接近全不透明；hover 的 alpha 差**不能**抹平：暗环境里它透出更亮的世界色、反而帮悬停拉开。
 local SURFACE_FILL = Color.SURFACE_FILL
 local SURFACE_BORDER = Color.SURFACE_BORDER
 
---- 订阅表的**快照**：回调里可能自己 `Widget:Unwatch`（例如"凹槽显示时补铺"那种一次性的），
---- 那会 `table.remove` 掉**正在遍历**的那张表 —— 后面 `list[i]` 就成了 nil
---- （11-14 实机：`Widget.lua:449 attempt to index local 'cb' (a nil value)`）。
---- 做法：遍历前拍一份快照，被摘掉的条目在 `Unwatch` 里打 `dead` 标记，遍历时跳过。
+--- 订阅表的**快照**：回调里可能自己 `Widget:Unwatch`，`table.remove` 掉**正在遍历**的表 ⇒ 后面 `list[i]` 是 nil（11-14 实机）。
 local function Snapshot(list)
     local out = {}
     for i = 1, #list do out[i] = list[i] end
@@ -70,11 +53,8 @@ local function Live(e)
     return not e.dead
 end
 
---- 驱动循环用的键快照：回调里 `Widget:Unwatch` 可能把**当前这个键**从表里删掉，
---- 而 `pairs` 在删除后继续 `next()` 会抛 "invalid key to 'next'"（Lua 5.1）。
---- 2026-11-27：以前 hover 10Hz + poll 10Hz 每拍都重建这张表（每拍 × 全部在册框），
---- 实机这两路累计 2.57s / 1.72s。改成按"订阅表版本号"缓存：只有登记 / 注销时才重建，
---- 回调里再改表也只影响下一拍（驱动已经自己重读 `st` / `cbs` 并跳过 nil）。
+--- 驱动循环用的键快照：回调里 `Widget:Unwatch` 可能把**当前这个键**删掉，而 `pairs` 在删除后继续 `next()` 会抛
+--- "invalid key to 'next'"（Lua 5.1）。按"订阅表版本号"缓存，只有登记 / 注销时才重建（11-27 实机：每拍重建累计 2.57s）。
 local keyCache = setmetatable({}, { __mode = "k" })
 local keyVersion = 0
 local function BumpKeys() keyVersion = keyVersion + 1 end
@@ -92,11 +72,9 @@ local function Keys(map)
     return out
 end
 
---- 读一个框的可见性。本客户端里有**forbidden 对象**（被接管的安全框、战斗里的受保护框等）：
---- 对它们调 `IsVisible` 会抛 "Attempt to access forbidden object from code tainted by an AddOn"，
---- 而三个轮询驱动（hover 0.1s / show 0.2s / poll 0.2s）每拍都要读一次 —— 实机一个框就刷了 2087 条。
---- 第二个返回值 `readable` 为 false 时调用方这一拍**什么都不要做**：那些回调全是对这个框的写入，
---- 同样会被客户端拒，跑一次只是多一条拦截。每个框只警告一次，好让我们知道到底是谁。
+--- 读一个框的可见性。本客户端有**forbidden 对象**（被接管的安全框、战斗里的受保护框）：对它们调 `IsVisible` 会抛
+--- "Attempt to access forbidden object from code tainted by an AddOn"，而三个轮询每拍都要读一次（实机一个框刷了 2087 条）。
+--- 第二个返回值 `readable` 为 false 时调用方这一拍**什么都不要做**（回调全是对这个框的写入，跑一次只是多一条拦截）。
 local forbidWarned
 local PAUSE_RETRY = 5
 local function FrameLabel(frame)
@@ -113,8 +91,7 @@ local function FrameLabel(frame)
             end
         end
     end
-    -- 连父框也没名字（暴雪大量控件是匿名 CreateFrame）时，至少报它是什么类型的对象：
-    -- "无名框"三个字对排查没有任何信息量，"ScrollFrame（无名）"一眼就知道是谁家的东西。
+    -- 连父框也没名字（暴雪大量控件是匿名 CreateFrame）时至少报对象类型："ScrollFrame（无名）"一眼就知道是谁家的。
     if not name then
         local okT, kind = pcall(function() return frame.GetObjectType and frame:GetObjectType() end)
         if okT and type(kind) == "string" and not (Secrets and Secrets.IsSecret(kind)) then
@@ -124,9 +101,7 @@ local function FrameLabel(frame)
     return name
 end
 
---- 框的名字要**趁还能读的时候**记下来：对象变 forbidden 之后连 `GetName` 都会抛，
---- 那时告警只能报"无名框"，等于白报（实机就是这条：一个 forbidden 框全程匿名）。
---- 三个轮询在登记那一刻各问一次，之后所有报名字的地方读这本账。
+--- 框的名字要**趁还能读的时候**记下来：变 forbidden 之后连 `GetName` 都会抛，那时告警只能报"无名框"；三个轮询登记时各问一次。
 local frameLabels = setmetatable({}, { __mode = "k" })
 local function labelOf(frame)
     local known = frameLabels[frame]
@@ -136,13 +111,9 @@ local function labelOf(frame)
     return label
 end
 
---- 客户端给的**正规前置问法**：我这个调用上下文能不能访问这个对象
---- （`FrameScriptObject:CanBeAccessedInContext()`，快照确认无参、返回 bool，
---- 而且答案本身可以是机密值 `SecretReturnsForAspect`）。
---- 它比"往暴雪框上调一次 `IsVisible` 看抛不抛"高一级：临时的光环限制**不置 ordinary
---- forbidden 旗**，只在这里答 false —— 那种框走老判据会一直"可读"，回调每拍照跑，
---- 就是 AGENTS 记的那笔"读不出来的框挂进轮询永久空转、5 秒复检一次永远检不回来"。
---- @return boolean|nil true=可访问 · false=不可访问 · nil=问不出来（没有此方法/答案机密）
+--- 客户端给的**正规前置问法**：我这个上下文能不能访问这个对象（`CanBeAccessedInContext()`，无参、返回 bool，答案本身可以是机密值）。
+--- 比"调一次 `IsVisible` 看抛不抛"高一级：临时的光环限制**不置 ordinary forbidden 旗**，只在这里答 false —— 那种框走老判据会一直"可读"。
+--- @return boolean|nil true=可访问 · false=不可访问 · nil=问不出来（没有此方法 / 答案机密）
 local function ContextAccess(frame)
     if type(frame) ~= "table" then return nil end
     if type(frame.CanBeAccessedInContext) == "function" then
@@ -159,11 +130,8 @@ local function ContextAccess(frame)
     return nil
 end
 
---- 这个框是不是**根本读不了**（forbidden 对象）。先问客户端（`ContextAccess`），
---- 它给了明确答案就照它的；问不出来才退回老判据 —— 调 `IsVisible` 抛不抛
---- （"Attempt to access forbidden object from code tainted by an AddOn"，实机确定会抛的那一刀）。
---- 注意"读不到名字"不能当判据 —— 暴雪大量控件本来就是匿名 `CreateFrame`，`GetName` 老老实实返回
---- nil，框体完全可读、换肤也没问题；把它们算成 forbidden 会让告警永远指错对象。
+--- 这个框是不是**根本读不了**（forbidden）：先问客户端（`ContextAccess`），问不出来才退回老判据 —— 调 `IsVisible` 抛不抛。
+--- 注意"读不到名字"不能当判据：暴雪大量控件本来匿名，算成 forbidden 会让告警永远指错对象。
 local function Forbidden(frame)
     if type(frame) ~= "table" or type(frame.IsVisible) ~= "function" then return true end
     local access = ContextAccess(frame)
@@ -176,15 +144,12 @@ function Widget:FrameLabel(frame)
     return labelOf(frame) or "无名框"
 end
 
---- 交给我们轮询/换肤之前先问一句：这个框读得出来吗？
---- `EnumerateFrames` 会把这个客户端里**所有**帧都给我们，包括被接管的 forbidden 对象。
+--- 交给我们轮询 / 换肤之前先问一句：这个框读得出来吗？`EnumerateFrames` 会把这个客户端里**所有**帧都给我们，包括 forbidden 对象。
 function Widget:Readable(frame)
     return not Forbidden(frame)
 end
 
---- `GetChildren` / `GetRegions` 返回的是**多返回值**：`pcall(frame.GetChildren, frame)` 只能接到第一个子框，
---- 随后 `#userdata` 会抛；forbidden 对象读子级也会抛。全仓只有这一个漏斗。
---- 返回 `ok, kids`，与旧的 `ns.Widget:ChildrenOf(f)` 逐位一致。
+--- `GetChildren` / `GetRegions` 返回的是**多返回值**：`pcall(frame.GetChildren, frame)` 只能接到第一个子框，随后 `#userdata` 会抛。
 local function captureChildren(frame)
     return { frame:GetChildren() }
 end
@@ -196,11 +161,8 @@ function Widget:ChildrenOf(frame)
     return true, kids
 end
 
---- "谁把这个框交给了我们轮询" —— 只能在**登记那一刻**记下来。
---- 驱动循环每拍都是同一个 OnUpdate，栈里没有任何线索；而框一旦变成 forbidden，连名字都读不出来，
---- 到时候再问"你是谁"就永远只能答"无名框"（实机就是这条：一条无主的暂停告警查不下去）。
---- 所以每个框登记时取一次**调用点那一行**（只一行：多行栈会被后面的加载输出顶出聊天框，
---- 真正要看的第一行反而看不见），等真出问题的时候跟着告警一起报出来。
+--- "谁把这个框交给了我们轮询"：只能在**登记那一刻**记下来（驱动每拍都是同一个 OnUpdate，栈里没线索；框一旦 forbidden
+--- 连名字都读不出）。登记时取**调用点那一行**（多行栈会被加载输出顶出聊天框），真出事时跟告警一起报。
 local frameOrigins = setmetatable({}, { __mode = "k" })
 local function Origin(src, frame)
     if frameOrigins[frame] then return end
@@ -216,9 +178,7 @@ local function OriginOf(frame)
     return frameOrigins[frame] or "登记点未知"
 end
 
---- "读不出来"这一支的告警（每框一次，之后靠 `Widget:PrintStalled` 的账本看）。
---- 归因分两种写：客户端自己答"当前上下文不能访问"和"调 `IsVisible` 直接抛"不是同一种病 ——
---- 前者多半是临时光环 / 受限窗口（脱战会自己好），后者才是真碰不得的 forbidden 对象。
+--- "读不出来"这一支的告警（每框一次）：归因两种 —— 客户端答"当前上下文不能访问"（临时光环 / 受限窗口，脱战自好）vs 调 `IsVisible` 直接抛（真 forbidden）。
 local function Unreadable(frame, src, byClient)
     forbidWarned = forbidWarned or setmetatable({}, { __mode = "k" })
     if not forbidWarned[frame] then
@@ -232,20 +192,13 @@ local function Unreadable(frame, src, byClient)
 end
 
 local function Visible(frame, src)
-    -- 客户端答"这个上下文访问不了"就到此为止：不再去调 `IsVisible`（那样只会拿到机密的
-    -- 布尔、被下面当成"显示着"放回去，回调接着往一个碰不了的框上写）。
+    -- 客户端答"这个上下文访问不了"就到此为止：再调 `IsVisible` 只会拿到机密布尔、被下面当成"显示着"放回去。
     if ContextAccess(frame) == false then return Unreadable(frame, src, true) end
 
     local ok, value = pcall(frame.IsVisible, frame)
     if ok then
-        -- 受限环境里 `IsVisible` 会返回**机密布尔**（SecretWhenAnchoringSecret）：对它做真值测试
-        -- 直接抛 "attempt to perform boolean test on local 'value'"。实机 2026-11-01：
-        -- 光环按钮进了 PollWatch 之后一次刷 225 条。
-        --
-        -- 这里按"**显示着**"处理，而不是"读不出来"：
-        --   * 走 pcall 失败那条（forbidden 对象）才是真读不到，暂停逻辑在那里；
-        --   * 机密只说明"现在不让判断"，不等于框藏了。按藏了处理会让 PollWatch 永远跳过这个框
-        --     （它对 shown=false 的框不跑回调），而那正是最需要它工作的时候（战斗中）。
+        -- 受限环境里 `IsVisible` 返回**机密布尔**，真值测试直接抛（11-01 实机：光环按钮进 PollWatch 后一次刷 225 条）。
+        -- 这里按"**显示着**"处理而非"读不出来"：pcall 失败那条才是真读不到；按藏了处理会让 PollWatch 永远跳过它（而那正是战斗中）。
         if Secrets.IsSecret(value) then return true, true end
         return value and true or false, true
     end
@@ -253,11 +206,8 @@ local function Visible(frame, src)
     return Unreadable(frame, src, false)
 end
 
---- 带暂停的可见性读（三个驱动都走这里）。读不出来就先把这个框挂起 PAUSE_RETRY 秒：
---- 期间一次都不碰（不抛错、不跑回调），期满再真读一次，读得出来就自动恢复。
---- 为什么不直接把它从轮询表里摘掉：模块那边用旁表标记去重（`deepSweep` / `showHook` /
---- `reassertHooked`…），条目没了标记还在，之后这个框就永远没人管了。而"读不到"多半是
---- **战斗中临时受限**，框本身没错，脱战就该继续被照看 —— 所以只暂停，不除名。
+--- 带暂停的可见性读（三个驱动都走这里）：读不出来就挂起 PAUSE_RETRY 秒，期间一次都不碰，期满再真读一次。
+--- 为什么不直接摘掉：模块用旁表标记去重，条目没了标记还在，这个框就永远没人管；"读不到"多半是战斗中临时受限，脱战自好。
 local pausedUntil = setmetatable({}, { __mode = "k" })
 local function VisibilityOf(frame, src)
     local untilTime = pausedUntil[frame]
@@ -271,17 +221,12 @@ local function VisibilityOf(frame, src)
     return false, false
 end
 
---- 受限窗口换边（进战斗 / 脱战 / 地图 / 聊天锁定…）时把手里挂起的框全部放行：
---- 下一拍各真读一次，读得出来立刻恢复正常轮询，不用干等 5 秒复检点。
---- 走 Core 在 `ADDON_RESTRICTION_STATE_CHANGED` 里推的内部事件（Utils 比 Core 先加载，
---- 所以这里只能订阅，不能反过来调 Core 的注册接口）。
+--- 受限窗口换边（进战斗 / 脱战 / 地图 / 聊天锁定…）时把手里的框全部放行，下一拍各真读一次；Utils 比 Core 先加载，只能订阅内部事件。
 ns.EventBus:Register("MONETUI_RESTRICTION_CHANGED", function()
     for frame in pairs(pausedUntil) do pausedUntil[frame] = nil end
 end)
 
---- 现在哪些框被暂停了 + 各自是谁登记进来的（`/mui restrict` 用）。
---- 告警本身每个框只印一条，聊天一会儿就被 NPC 对话顶掉；这本账在暂停期间一直在，随时能重看。
---- 复检到能读就自动出账，所以"列出来的"= 此刻真的碰不了的框。
+--- 现在哪些框被暂停了 + 各自是谁登记的（`/mui restrict` 用）：告警每框只印一条、很快被聊天顶掉，这本账一直在。
 function Widget:PrintStalled()
     local n = 0
     for frame, untilTime in pairs(pausedUntil) do
@@ -295,12 +240,8 @@ function Widget:PrintStalled()
 end
 
 local function MouseOver(frame)
-    -- 本客户端没有 MouseIsOver / GetMouseFocus（实测都是 nil），但有 frame:IsMouseOver()。
-    -- 顺序：先按最可靠的 frame 方法，再退到全局函数。
-    -- **`IsMouseOver` 在受限状态下返回的是机密布尔**（11-06 实机：`over and true` 抛
-    -- "attempt to perform boolean test on a secret boolean value (tainted by MonetUI)" ×14，
-    -- 就在悬停轮询这一条上，每次进出战斗/受限换边都刷一轮）。值级前置：先 `IsSecret`，
-    -- 是机密就当作"这一拍读不出来"往下退，别做真值测试（AGENTS 的"布尔同理 + 值级前置"）。
+    -- 本客户端没有 MouseIsOver / GetMouseFocus（实测都是 nil），但有 frame:IsMouseOver()（先 frame 方法，再全局函数）。
+    -- **`IsMouseOver` 受限时返回机密布尔**（11-06 实机：`over and true` 抛 ×14）：先 `IsSecret`，机密就当作"这一拍读不出来"往下退。
     local okFrame, over = pcall(frame.IsMouseOver, frame)
     if okFrame and not Secrets.IsSecret(over) then return over and true or false end
     if _G.MouseIsOver then
@@ -326,10 +267,7 @@ local function EnsureHoverDriver()
         for _, frame in pairs(Keys(hoverWatch)) do
             local st = hoverWatch[frame]
             if st then
-            -- 可见性缓存 0.3 秒（实机这一路每次 1.07ms，几乎全是 VisibilityOf 的两次 pcall）。
-            -- 缓存不改变判定：框藏起来时 `IsMouseOver` 本来就返回 false，`inside` 照样会翻成
-            -- false、leave 照样立刻跑；唯一的代价是"框在光标底下凭空出现"这种情形最多晚
-            -- 0.3 秒亮起来 —— 而那个框基本要等鼠标动一下才会被真正指到。
+            -- 可见性缓存 0.3 秒（这一路每次 1.07ms，几乎全是 VisibilityOf 的两次 pcall）；框藏着时 IsMouseOver 本来就 false、leave 照样立刻跑。
             local shown, readable
             if st.visUntil and now < st.visUntil then
                 shown, readable = st.visShown, st.visReadable
@@ -337,12 +275,8 @@ local function EnsureHoverDriver()
                 shown, readable = VisibilityOf(frame, "hover")
                 st.visShown, st.visReadable, st.visUntil = shown, readable, now + WATCH_VIS_TTL
             end
-            -- 暂停中的框：shown=false → inside=false，状态照常推进但 list 是空的，
-            -- 一个回调都不跑（那些回调全是往这个框写东西，跑了也只是多一条拦截）。
-            -- 复检到可读时按真实悬停重来一次 enter。
-            -- **快照**：回调里可能自己 Unwatch（同一族坑，见 `Snapshot` 的注释）。
-            -- 只在**真要跑回调**时才拷：稳定不悬停（inside=false 且状态没跳变）时这份拷贝
-            -- 一个回调都用不到，而它的代价是"每拍 × 每个在册框一张表"（10Hz，全仓 77 处登记点）。
+            -- 暂停中的框：shown=false → inside=false，状态照常推进但 list 为空，一个回调都不跑（回调全是往这个框写）。
+            -- **快照**只在**真要跑回调**时才拷，代价是"每拍 × 每个在册框一张表"（10Hz，全仓 77 处登记点）。
             local inside = shown and MouseOver(frame)
             local list
             if inside or inside ~= st.inside then
@@ -396,11 +330,7 @@ local function EnsureHoverDriver()
     end, "控件:悬停轮询")
 end
 
---- 轮询式 hover。onEnter/onLeave/onDown/onUp 都只收到 frame。
----
---- **一个框体可以挂多个监听**：以前这里是"后来的覆盖前面的"（`st.enter = onEnter`），
---- 而 Skin:Button 先挂 HoverHighlight 再挂 ControlState —— 前者的 enter/leave 被静默顶掉，
---- 按钮的高亮就再也不亮（review 2026-10-29 4.1）。现在同一个框的各监听各存一份。
+--- 轮询式 hover（onEnter/onLeave/onDown/onUp 都只收到 frame）。**一个框可以挂多个监听**：早先是后者覆盖前者，Skin:Button 先挂的 HoverHighlight 被静默顶掉。
 function Widget:HoverWatch(frame, onEnter, onLeave, onDown, onUp)
     if not frame then return end
     local st = hoverWatch[frame]
@@ -423,8 +353,7 @@ function Widget:HoverWatch(frame, onEnter, onLeave, onDown, onUp)
     return entry
 end
 
---- 同样的轮询思路，观察"从隐藏变成显示"这一个瞬间（替掉 HookScript("OnShow")）。
---- 同样支持一个框多个监听（以前后来的覆盖前面的）。
+--- 同样的轮询思路，观察"从隐藏变成显示"这一个瞬间（替掉 HookScript("OnShow")）；同样支持一个框多个监听。
 local showWatch, showId = setmetatable({}, { __mode = "k" }), nil
 
 local function EnsureShowDriver()
@@ -434,9 +363,7 @@ local function EnsureShowDriver()
         for _, frame in pairs(Keys(showWatch)) do
             local st = showWatch[frame]
             if st then
-            -- 与 HoverWatch 同一口径：可见性读有 0.3s 缓存（实机这一路 0.2s 一拍、
-            -- 每次都要为全部在册框付两次 pcall）。藏→显最多晚 0.3s 被发现，
-            -- 换肤的显示期补扫本来就是这个量级；读不出来时仍按"这一拍什么都不做"处理。
+            -- 与 HoverWatch 同一口径：可见性读有 0.3s 缓存（这一路 0.2s 一拍、每次为全部在册框付两次 pcall）；
             local shown, readable
             if st.visUntil and now < st.visUntil then
                 shown, readable = st.visShown, st.visReadable
@@ -446,7 +373,7 @@ local function EnsureShowDriver()
             end
             if readable then
                 if shown and not st.shown then
-                    -- 快照：回调里可能自己 Unwatch（见 `Snapshot` 的注释）
+                    -- 快照：回调里可能自己 Unwatch（见 `Snapshot`）
                     local snap = Snapshot(st.list)
                     for i = 1, #snap do
                         if Live(snap[i]) then pcall(snap[i], frame) end
@@ -476,28 +403,16 @@ function Widget:ShowWatch(frame, fn)
     return fn
 end
 
---- 通用轮询：默认每 0.2 秒对登记的框体调一次 fn(frame)；第三个参数可给每个回调
---- **自己的间隔**（秒）—— 以前这里是全局 0.2 秒，调用处写的 "2 秒" 其实没生效。
---- 用在"暴雪改了状态但没有任何 Lua 钩子"的场合（按钮 enabled、皮肤需要复检的东西…）。
--- 2026-12-03：与 hoverWatch / showWatch 对齐成弱键 —— 一次性的补扫框不该被订阅表钉住。
+--- 通用轮询：默认每 0.2 秒对登记的框调一次 fn，第三个参数给每个回调**自己的间隔**（秒）。2026-12-03：与 hoverWatch / showWatch 对齐成弱键。
 local pollWatch, pollId = setmetatable({}, { __mode = "k" }), nil
 local POLL_INTERVAL = 0.2
---- 驱动帧自己的门。以前它**每帧**走一遍 pollWatch，而每拍对每个框都要问两次
---- `CanBeAccessedInContext` + `IsVisible`（各带一次 pcall）——21 处登记、30 个 deep=true
---- 面板挂在账上时，这就是几十次/帧的 pcall，可回调最快也只 0.2 秒跑一次。
---- 门槛 0.1 秒是仓内最小登记间隔（0.2）的一半，精度不受影响；
---- 真要挂比 0.1 更密的轮询，把这里一起调小，不然会被量化成 0.1。
---- 2026-11-07 起驱动改用**绝对到期时间**（`cb.due`）：不在期的框连可见性都不读，
---- 门槛只决定"多久看一次到期表"，不再决定回调精度。
+--- 驱动帧自己的门：早先它**每帧**走一遍 pollWatch（每拍每框两次 pcall），几十次/帧换来的回调最快也只 0.2 秒一次。
+--- 2026-11-07 起改用**绝对到期时间**（`cb.due`）：不在期的框连可见性都不读，门槛只决定"多久看一次到期表"。
 local POLL_TICK = 0.1
---- 到期却发现框是藏着的：隔这么久再看一次。以前是顺着 0.1 秒的拍子每拍都读一次
---- 可见性，框藏着的时段全白付；留 0.3 秒是"一显示就很快跟上"和"别白读"的折中。
+--- 到期却发现框是藏着的：隔这么久再看一次（早先是顺着 0.1 秒的拍子每拍都读一次可见性，框藏着的时段全白付）。
 local POLL_HIDDEN_RETRY = 0.3
 
---- 一个框体可以挂**多个**回调：早先这里是 `pollWatch[frame] = fn`（一个框只能一个回调），
---- 而四个模块都拿 UIParent 当锚点（Skins/System、Nameplates、Cooldown、QuestTracker）——
---- 后注册的会把先注册的**静默顶掉**，那些轮询就等于没装（"藏不掉、对不齐"的怪现象就出在这）。
---- 返回一个句柄，交给 Widget:Unwatch 注销（一次性的补扫必须注销，否则会一直空转）。
+--- 一个框可以挂**多个**回调：早先是 `pollWatch[frame] = fn`，而四个模块都拿 UIParent 当锚点，后注册的会把先注册的**静默顶掉**。返回句柄交给 Widget:Unwatch。
 function Widget:PollWatch(frame, fn, interval)
     if not frame or type(fn) ~= "function" then return end
     local list = pollWatch[frame]
@@ -510,8 +425,7 @@ function Widget:PollWatch(frame, fn, interval)
     end
     for i = 1, #list do
         if list[i].fn == fn then
-            -- 同一回调重复登记只更新间隔，不重复执行（到期时间跟着收：登记处从 2 秒改 0.2 秒
-            -- 时不用等满旧周期）。
+            -- 同一回调重复登记只更新间隔（登记处从 2 秒改 0.2 秒时不用等满旧周期）。
             local iv = tonumber(interval) or POLL_INTERVAL
             list[i].interval = iv
             local now = GetTime() or 0
@@ -529,11 +443,7 @@ function Widget:PollWatch(frame, fn, interval)
             local cbs = pollWatch[f]
             -- 回调里可能把这一整个框的订阅都摘掉（`Unwatch(f)` 不带 fn）⇒ 下一拍再说。
             if cbs then
-            -- 先问"这一拍有没有到期的回调"：没到期就连可见性都不读。
-            -- 2026-11-07 实机（`/mui perf` 已带标签）：这一路每次 0.97ms、每 0.1 秒一次，
-            -- 而回调最快也只 0.2 秒跑一次、多数登记写的是 2 秒 —— 以前的写法是每拍对
-            -- **每个**框做两次 pcall（CanBeAccessedInContext + IsVisible），为一次 2 秒
-            -- 回调白付 20 拍的可见性检查。改成绝对到期时间后，不在期的框一拍都不碰。
+            -- 先问"这一拍有没有到期的回调"：没到期就连可见性都不读（11-07 实机：这一路 0.97ms / 0.1 秒一次）。
             local due = false
             for i = 1, #cbs do
                 if now >= cbs[i].due then due = true break end
@@ -541,9 +451,7 @@ function Widget:PollWatch(frame, fn, interval)
             if due then
                 local shown, readable
                 if type(f) == "table" and f.IsVisible then shown, readable = VisibilityOf(f, "poll") end
-                -- **快照**：回调里可能自己 `Widget:Unwatch`（"凹槽显示时补铺"就是这种一次性回调），
-                -- 那会 `table.remove` 掉正在遍历的 `cbs` —— 后面 `cbs[i]` 直接是 nil
-                -- （11-14 实机：`Widget.lua:449 attempt to index local 'cb' (a nil value)`）。
+                -- **快照**：回调里可能自己 `Widget:Unwatch`，`table.remove` 掉正在遍历的 `cbs` ⇒ `cbs[i]` 直接是 nil。
                 local snap = Snapshot(cbs)
                 for i = 1, #snap do
                     local cb = snap[i]
@@ -552,9 +460,7 @@ function Widget:PollWatch(frame, fn, interval)
                             cb.due = now + cb.interval
                             pcall(cb.fn, f)
                         else
-                            -- 隐藏 / 读不出来：**不累加间隔**，0.3 秒后再看一次。
-                            -- 既不会"一显示就补执行一堆"（到期时间没有攒），也不会拖满
-                            -- 一整个周期才发现框已经能读了。
+                            -- 隐藏 / 读不出来：**不累加间隔**，0.3 秒后再看一次（既不补执行一堆，也不拖满一个周期）。
                             cb.due = now + POLL_HIDDEN_RETRY
                         end
                     end
@@ -566,11 +472,9 @@ function Widget:PollWatch(frame, fn, interval)
     return entry
 end
 
---- 注销回调。三种 Watch（PollWatch / ShowWatch / HoverWatch）都从这里走：
----   * 省略 fn 时注销该框的全部回调；
----   * 给了 fn：HoverWatch 的监听按"任一回调等于 fn"匹配整条摘掉，ShowWatch / PollWatch 按值匹配。
---- 框体没有回调了就整条移除（驱动帧自己留着，开销只是一次空循环）。
---- 遍历安全见文件头部 `Snapshot` / `Live` 的注释。
+--- 注销回调（PollWatch / ShowWatch / HoverWatch 都走这里）：省略 fn 时注销该框的全部回调；给了 fn 时
+--- HoverWatch 按"任一回调等于 fn"摘整条，ShowWatch / PollWatch 按值匹配。框体没有回调了就整条移除
+--- （驱动帧自己留着，开销只是一次空循环）。遍历安全见 `Snapshot` / `Live`。
 function Widget:Unwatch(frame, fn)
     if not frame then return end
     BumpKeys()   -- 可能删掉某个键；键快照下一拍重建（这一拍照旧走手里的快照）
@@ -597,8 +501,7 @@ function Widget:Unwatch(frame, fn)
             showWatch[frame] = nil
         else
             for i = #show.list, 1, -1 do
-                -- 这一条存的是**函数**（不是带 dead 标记的条目表）：摘掉即可；
-                -- 驱动那边的快照可能还会把它跑一次 —— 那批回调都是幂等的重涂。
+                -- 这一条存的是**函数**：摘掉即可；驱动那边的快照可能还会跑一次，那些回调都是幂等的重涂。
                 if show.list[i] == fn then table.remove(show.list, i) end
             end
             if #show.list == 0 then showWatch[frame] = nil end
@@ -623,12 +526,8 @@ function Widget:Unwatch(frame, fn)
     end
 end
 
---- 子树级鼠标静音：本客户端的 HUD 框（追踪框的任务块按钮池尤甚）点击件埋在深层，
---- 只关根框照样能点。
---- 两个旁表键各管一件事，**不能合成一个**："本来就没开鼠标"的节点要登记"已经处理过"，
---- 但还原时不能替它打开。如果只存一个键、并用 false 表示"本来没开"，那次 false 会同时
---- 被下一次的 `== nil` 判成"已处理"，而 Unmute 又只认真值、永远不清它 —— 于是这个节点
---- 之后被暴雪打开鼠标（池化按钮复用）就再也没人关回去，实机症状是"原始目标追踪还能点"。
+--- 子树级鼠标静音：本客户端的 HUD 框（追踪框的任务块按钮池尤甚）点击件埋在深层，只关根框照样能点。
+--- 两个旁表键**不能合成一个**：只存一个键时"本来就没开鼠标"的 false 会被 `== nil` 判成"已处理"，池化复用后再没人关鼠标。
 local function MuteMouseTree(node, depth, on)
     if not node then return true end
     if node.EnableMouse then
@@ -667,9 +566,7 @@ local function MuteMouseTree(node, depth, on)
         end
     end
     if depth <= 0 then return true end
-    -- `GetChildren` 返回的是**多返回值**不是表：直接 `pcall(node.GetChildren, node)` 只拿到
-    -- 第一个子框，随后 `type(kids) ~= "table"` 判掉 → 递归空转，整棵子树一个都关不掉
-    -- （`c2b6b2b` 修过同款，Groups.lua / Compat.lua 各留了一条注释）。必须包成表。
+    -- `GetChildren` 返回的是**多返回值**不是表：直接 pcall 只拿到第一个子框 → 递归空转，整棵子树一个都关不掉（必须包成表）。
     local ok, kids = ns.Widget:ChildrenOf(node)
     if not ok or not kids then return false end
     for i = 1, #kids do
@@ -678,20 +575,12 @@ local function MuteMouseTree(node, depth, on)
     return true
 end
 
---- 把暴雪的 HUD 框收起来：alpha 0 + 关鼠标。各模块以前各自抄一份
---- （BuffFrame / QuestTracker / Tooltip / 宠物条壳 / 姿态条壳），纪律却完全一样，抄的
---- 那份迟早漏一条 —— 现在只有这一处。
----
---- * **不 Hide()**：暴雪"一有更新就 Show 一次"，我们补一刀它顶一刀，屏幕上就是一闪一闪；
----   alpha 0 的框一直算显示着，不触发它的 Show 逻辑，拉锯就不存在。
---- * **不写字段 / 不卸事件 / 不换父**：那都会把这个框标成"被 MonetUI 写过"，之后它自己跑的
----   暴雪代码全记在我们名下（见 AGENTS.md 的污染模型）。
---- * 原状态存进 ns:Mark 的旁表（对象为弱键），所以重复调用只是一次表查询；
----   暴雪后来新建的池化子按钮由下一次调用补关（这就是各模块保留低频兜底的原因）。
----
--- @param opts { depth = 子树关鼠标的层数（0 = 只根框，默认 2；math.huge = 整棵树）,
---               alpha = 压到几（默认 0）, combat = "write" 时战斗里也写（默认跳过） }
--- @return 是否真的动了手（战斗里跳过返回 false）
+--- 把暴雪的 HUD 框收起来：alpha 0 + 关鼠标（BuffFrame / QuestTracker / Tooltip / 宠物条壳 / 姿态条壳 一个入口）。
+--- **不 Hide()**：暴雪"一有更新就 Show 一次"，补一刀它顶一刀就是闪烁；alpha 0 的框一直算显示着，不触发 Show。
+--- **不写字段 / 不卸事件 / 不换父**：那会把这个框标成"被 MonetUI 写过"，之后它自己跑的暴雪代码全记在我们名下。
+--- 原状态存进 ns:Mark 的旁表（弱键），重复调用只是一次表查询；暴雪新建的池化子按钮由下次调用补关。
+--- @param opts { depth = 子树关鼠标层数（0 = 只根框，默认 2；math.huge = 整棵树）, alpha = 默认 0, combat = "write" 时战斗里也写 }
+--- @return 是否真的动了手（战斗里跳过返回 false）
 function Widget:Mute(frame, opts)
     if not frame then return false end
     opts = opts or {}
@@ -724,8 +613,7 @@ function Widget:Unmute(frame, opts)
     return true
 end
 
---- 这块框现在是不是被我们压着。给"战斗里被跳过、要等脱战补一刀"的调用方判断还有没有活干：
---- 没压过就没什么可还原的，不必留在队列里空转。
+--- 这块框现在是不是被我们压着（战斗里被跳过、等脱战补一刀的调用方用它判断还有没有活干）。
 function Widget:IsMuted(frame)
     return frame ~= nil and Marked(frame, "muiMuted") == true
 end
@@ -734,17 +622,13 @@ ns.Widget = Widget
 
 -- weak keys so hidden / discarded widgets do not leak
 local themed = setmetatable({}, { __mode = "k" })
--- 槽位织纹的画笔单独存：ButtonMaterial 的框多半也在 themed 里（边框/底色重涂），
--- 两者必须互不覆盖。弱键，按钮 GC 后自动清。
+-- 槽位织纹的画笔单独存：ButtonMaterial 的框多半也在 themed 里（边框 / 底色重涂），两者必须互不覆盖。
 local slotPaints = setmetatable({}, { __mode = "k" })
 
--- Shading is geometry, not art: a StatusBar's texture is a flat tintable base colour and the volume
--- comes from a gradient set at runtime, along the bar's own axis.  Baking the ramp into the texture
--- (what monet_barfill used to do) ties the shading to one bar height -- stretch a 16px ramp over a
--- 40px slider thumb and it stops reading as a cross-section and becomes one long fade.
--- Two shared colour pairs serve every bar and every surface: SetGradient copies the values at call time,
--- so there is no per-widget state and no per-event allocation.  Built lazily and once -- a client without
--- CreateColor just keeps the flat base colour instead of raising on every bar.
+-- Shading is geometry, not art: a StatusBar's texture is a flat tintable base colour and the volume comes
+-- from a runtime gradient along the bar's own axis.  Baking the ramp into the texture ties the shading to one
+-- bar height.  SetGradient copies the values at call time, so the two pairs are shared with no per-widget state.
+-- 客户端没有 CreateColor 时保持平涂，不在每根条上抛错。
 local gradTail, gradHead   -- StatusBar fill: trailing end -> leading edge
 local surfLit, surfSunk    -- flat surface: lit on top -> sunk below
 local function EnsureGradients()
@@ -758,9 +642,8 @@ local function EnsureGradients()
 end
 
 --- Re-derive a StatusBar's fill gradient from the bar's own orientation.
--- 只在**显式要求**老视觉时用：Widget:Bar 的两条默认路径（烤进贴图的剖面）都不叠它。
--- MUST be called again after SetStatusBarTexture: that call builds a brand new texture object, and the
--- old one carried the gradient (the same trap that catches their fill rotation after a texture swap).
+-- 只在**显式要求**老视觉时用：Widget:Bar 的两条默认路径（剖面已烤进贴图）都不叠它。
+-- MUST be called again after SetStatusBarTexture: that call builds a brand new texture object, and the old one carried the gradient.
 function Widget:BarGradient(bar)
     if not bar then return end
     local tex = bar.GetStatusBarTexture and bar:GetStatusBarTexture()
@@ -773,25 +656,16 @@ function Widget:BarGradient(bar)
     tex:SetGradient(vertical and "VERTICAL" or "HORIZONTAL", gradTail, gradHead)
 end
 
---- Cross-sectional shading for a flat surface (button sheen, scroll thumb): lit from the top, sinking
--- toward the bottom.  Unlike a bar this is about the surface's thickness, not its fill direction, so it
--- is always vertical -- a 12x40 thumb reads as a rounded grip instead of a smear.
+--- Cross-sectional shading for a flat surface (button sheen, scroll thumb): lit from the top, sinking toward the bottom; always vertical (surface thickness, not fill direction).
 function Widget:TopLight(tex)
     if not tex or not EnsureGradients() then return end
     tex:SetGradient("VERTICAL", surfLit, surfSunk)
 end
 
 -- ---------------------------------------------------------------------------
--- 顶点偏移画形状（不需要材质文件）
---
--- 一块纯白方图 + SetVertexOffset 就能画三角 / 菱形：**不新开区域、不改尺寸、不改锚点**。
--- 这一点对"自己按文字高度排版"的框（任务追踪、各类提示条）是硬要求 —— 新增区域会挤动
--- 布局，改建既有贴图不会。做法取自 Aurora（Skin\texture.lua 与它的任务追踪皮肤），
--- 1.60 有 SetVertexOffset（node tools/api-lookup.js SetVertexOffset）。
---
--- 顶点序是引擎固定的：1 左上、2 左下、3 右上、4 右下；偏移是 UI 单位（像素），相对贴图
--- 当前尺寸。贴图先涂纯白再用顶点色上色：白和任何主题色相乘都不偏色，换主题只要重设颜色、
--- 不必重画几何 —— 与材质规范里"染色模具必须无色相"是同一条。
+-- 顶点偏移画形状（不需要材质文件）：一块纯白方图 + SetVertexOffset 就能画三角 / 菱形。
+-- **不新开区域、不改尺寸、不改锚点**（新增区域会挤动布局，这对按文字高度排版的框是硬要求）。
+-- 顶点序固定：1 左上、2 左下、3 右上、4 右下；偏移是 UI 单位。贴图先涂纯白再上顶点色：白乘任何主题色都不偏色。
 local SHAPES = {
     -- 每个函数返回按顶点序 1..4 的 { dx, dy }。s = 字形占整块贴图的比例。
     up = function(w, h, s)
@@ -833,7 +707,6 @@ local function ResolveColor(c, alpha)
 end
 
 --- 把一块**已有**的贴图画成形状（会覆盖它当前的材质）。
---- @param tex Texture
 --- @param kind "up" | "down" | "left" | "right" | "diamond"
 --- @param opts { color = Color 键 | { r, g, b, a }, span = 0..1 字形占比, alpha = number }
 --- @return true 已画好；false 这块贴图现在还没有尺寸（父框隐藏 / 还没布局），已排队等它出现再画
@@ -868,8 +741,7 @@ function Widget:Shape(tex, kind, opts)
         tex:SetVertexColor(r, g, b, a)
 
         done = true
-        -- 画好就摘掉轮询（本文件规范：一次性的补扫必须注销）。放到新执行上下文里摘，
-        -- 免得在驱动循环内部改它正在遍历的表。
+        -- 画好就摘掉轮询（一次性的补扫必须注销）。放到新执行上下文里摘，免得改驱动正在遍历的表。
         if C_Timer and C_Timer.After then
             C_Timer.After(0, function() Widget:Unwatch(tex, Paint) end)
         end
@@ -880,32 +752,16 @@ function Widget:Shape(tex, kind, opts)
 end
 
 -- ---------------------------------------------------------------------------
--- 状态栏：接管**暴雪自己建的**条
---
--- 与 Widget:Bar 的分工：Widget:Bar 是我们自己画的条（单位框 / 姓名板 / 冷却 / 经验条），
--- 本函数接管暴雪建的条（呼吸/疲劳条、伤害统计行、场景进度条…）：把填充换成我们的剖面，
--- 并在暴雪把填充换回去之后的下一个轮询拍重新接管。
---
--- 为什么要**复检**：暴雪的条在初始化、以及每次状态变化都会调 SetStatusBarTexture /
--- SetStatusBarColor（12.x 还把 atlas 的应用挪进了 ButtonStateBehavior.OnButtonStateChanged），
--- 只皮肤一次会在第一次状态更新时被顶掉（Aurora 的 B35 就是这条）。
---
--- **为什么是轮询而不是双钩**：Aurora 用 hooksecurefunc 挂这两个方法，但我们这边的规则更严 ——
--- 往暴雪框的方法槽写函数等于"写过这个框"，之后它自己的调用链都算 MonetUI 的执行环境
--- （AGENTS.md 的 taint 模型；tools/audit-taint.js 的 HOOK-PROTECTED 就是这条规则的闸门）。
--- 所以这里用 Widget:PollWatch 复检：读一眼填充是不是我们的，不是就换回来。代价是最长
--- 一个轮询间隔（默认 0.2 秒）会看到暴雪自己的填充，换来的是零污染。
---
--- 三条纪律：
---   * 只对**非安全框**里的暴雪条用。单位框 / 姓名板 / 动作条里的条一律自绘 Widget:Bar。
---   * 轮询回调里**不读**条的颜色：生命条的颜色可能是机密值，读出来再算就是拦截。
---     我们只写自己那份颜色；没给颜色时原样保留暴雪刚设的那个。
---   * 颜色优先级：opts.color > opts.assets[原材质] > 暴雪自己的颜色。
+-- 状态栏：接管**暴雪自己建的**条（呼吸/疲劳条、伤害统计行、场景进度条…），换成我们的剖面，并在暴雪换回去之后的下一个
+-- 轮询拍重新接管。单位框 / 姓名板 / 动作条里的条一律自绘 Widget:Bar。
+-- 为什么要复检：暴雪的条在初始化和每次状态变化都会调 SetStatusBarTexture / SetStatusBarColor，只皮肤一次会被第一次状态更新顶掉。
+-- **为什么是轮询而不是双钩**：hooksecurefunc 往暴雪框的方法槽写函数等于"写过这个框"，之后它自己的调用链都算 MonetUI 的执行环境。
+-- 三条纪律：只对**非安全框**里的暴雪条用；轮询回调里**不读**条的颜色（生命条颜色可能是机密值）；
+-- 颜色优先级 opts.color > opts.assets[原材质] > 暴雪自己的颜色。
 
 --- 这条现在填充的"身份"：atlas 名、贴图路径，或 **fileDataID（数字）**。
---- 12.x 的 `GetTexture()` 对 addon 贴图也常返回数字（实机：`WHITE8X8` → `130871`），
---- 所以两种都得认：数字同样是稳定的身份，只是不能和字符串比。
---- 读不出来（机密 / 无 Get）就是 nil。
+--- 12.x 的 `GetTexture()` 对 addon 贴图也常返回数字（实机：`WHITE8X8` → `130871`），两种都得认，
+--- 只是数字不能和字符串比。读不出来（机密 / 无 Get）就是 nil。
 local function BarAsset(bar)
     local ok, tex = pcall(bar.GetStatusBarTexture, bar)
     if not ok or not tex then return nil end
@@ -938,9 +794,7 @@ local function ApplyBar(bar, rec)
         rec.texPath = nil                 -- 换了剖面，重新记一次引擎回报的写法
     end
 
-    -- 比对用**引擎自己回报的写法**：SetTexture 传进去的字符串和 GetTexture 回来的可能不同
-    -- （斜杠 / 扩展名），拿传进去的比会永远不等 —— 那就是每隔一拍重建一次贴图对象。
-    -- 第一次设完把回报值记进 rec.texPath，之后只跟它比；暴雪换过填充就重设并重记。
+    -- 比对用**引擎自己回报的写法**：传进去的字符串和 GetTexture 回来的可能不同（斜杠 / 扩展名），拿传进去的比会永远不等 —— 那就是每拍重建一次贴图对象。
     local current = BarAsset(bar)
     local ours = (rec.texPath == UNREADABLE) or (rec.texPath ~= nil and current == rec.texPath)
     if not ours then
@@ -957,17 +811,12 @@ local function ApplyBar(bar, rec)
 end
 
 --- 接管一条暴雪状态条（可重复调用：第二次起只更新参数，不会重复登记轮询）。
---- @param opts {
----   textureKey = 材质键（省略则按条高自动选 monet_barfill_* 剖面）,
----   color      = Color 键 | { r, g, b, a }（省略则看 assets，都没有就保留暴雪自己的颜色）,
----   assets     = { [原 atlas 名或贴图路径] = Color 键 | { r, g, b } }  语义色表,
----   watch      = 复检间隔秒数（默认 0.2；给 false 关掉复检，只做一次静态换肤）,
---- }
+--- @param opts textureKey = 材质键（省略则按条高自动选 monet_barfill_* 剖面）；color = Color 键 | {r,g,b,a}；
+---             assets = { [原 atlas 名或贴图路径] = 颜色 } 语义色表；watch = 复检间隔秒数（默认 0.2，false = 只换一次）
 --- @return true 接管成功；false = 它不是 StatusBar（1.60 的 ColoredProgressBarTemplate 就是 Frame）
 function Widget:StatusBar(bar, opts)
     if not bar then return false end
-    -- 1.60 的 ColoredProgressBarTemplate 是 Frame 不是 StatusBar（见 docs/AURORA-COVERAGE.md §3）：
-    -- 对它调 SetStatusBarTexture 会直接抛，把调用方整个皮肤函数带走。
+    -- 1.60 的 ColoredProgressBarTemplate 是 Frame 不是 StatusBar：对它调 SetStatusBarTexture 会直接抛，把调用方整个皮肤函数带走。
     if type(bar.SetStatusBarTexture) ~= "function" or type(bar.SetStatusBarColor) ~= "function" then
         return false
     end
@@ -988,8 +837,7 @@ function Widget:StatusBar(bar, opts)
         if asset then rec.color = opts.assets[asset] end
     end
 
-    -- 回调必须是**稳定引用**：皮肤包会随设置变化重复 Apply，闭包一次性的话每次都是一条新轮询
-    -- （PollWatch 按函数身份去重，去不掉就叠成 N 条）。
+    -- 回调必须是**稳定引用**：PollWatch 按函数身份去重，闭包一次性的话每次 Apply 都叠一条轮询。
     if not rec.watchFn then
         rec.watchFn = function(self) ApplyBar(self, rec) end
     end
@@ -1001,9 +849,7 @@ function Widget:StatusBar(bar, opts)
     return true
 end
 
---- 立刻按登记过的参数重涂一次。
---- 给"暴雪刚改了填充、而轮询因为框还隐藏没跑"的时机用：把 `Widget:ShowWatch` 的显示跳变
---- 接过来（呼吸条每次计时启动都是这条路径）。
+--- 立刻按登记过的参数重涂一次（给"暴雪刚改了填充、而轮询因框还隐藏没跑"的时机用；呼吸条走这条路径）。
 function Widget:ReapplyBar(bar)
     local rec = bar and Marked(bar, "statusbar")
     if not rec then return false end
@@ -1011,17 +857,17 @@ function Widget:ReapplyBar(bar)
     return true
 end
 
---- The border colour for a widget: its own override if it set one, otherwise the user's global slot (see Color:GetBorderKey).
--- Only the hue comes from the key: the opacity stays the edge slot's, so switching to the (translucent) ambient tint can never make a border invisible.
+--- The border colour for a widget: its own override, otherwise the user's global slot (Color:GetBorderKey).  Only
+--- the hue comes from the key -- the opacity stays the edge slot's, so the translucent ambient tint can never hide
+--- a border.
 local function BorderColor(opts)
     local key = (opts and opts.borderKey) or Color:GetBorderKey()
     local r, g, b = Color:Get(key)
     return r, g, b
 end
 
--- Every size the addon hands to the engine goes through one of these three, so the whole UI lands on
--- the pixel grid without any call site having to remember.  They are the reason the rest of the file
--- is still allowed to call plain SetSize: a raw size is a size that missed the grid.
+-- Every size the addon hands to the engine goes through one of these three, so the whole UI lands on the grid without
+-- any call site remembering: a raw SetSize is a size that missed the grid.
 function Widget:Size(frame, width, height)
     if not frame then return frame end
     local w = Media:SnapUnit(width)
@@ -1041,20 +887,16 @@ function Widget:Height(frame, height)
     return frame
 end
 
---- 建一个框体。
---- kind = "Frame"（默认）/ "CheckButton" / "Button"……
---- template 省略时用 "BackdropTemplate"（要有 SetBackdrop）。
---- 单位框要当"安全单位按钮"用（见 Modules/UnitFrames/UnitFrames.lua）：
---- kind = "CheckButton" + template = "SecureUnitButtonTemplate, BackdropTemplate"
---- —— 两个模板写在同一条串里实测可用（SetBackdrop 在、SetAttribute 在、受保护标记也在）。
+--- 建一个框体。template 省略时用 "BackdropTemplate"（要有 SetBackdrop）。
+--- 单位框要当"安全单位按钮"用：kind = "CheckButton" + template = "SecureUnitButtonTemplate, BackdropTemplate"
+--- —— 两个模板写在同一条串里实测可用（SetBackdrop / SetAttribute / 受保护标记都在）。
 function Widget:CreateFrame(name, parent, width, height, template, kind)
     local frame = CreateFrame(kind or "Frame", name, parent, template or "BackdropTemplate")
     if width then Widget:Size(frame, width, height or width) end
     return frame
 end
 
---- 细条阈值：条高 <= 这个值就改用细条剖面（monet_barfill_thin：上亮下暗的单向）。
---- 4–6px 上 64 行渐变只剩 4 个台阶，单向剖面在细条上读起来最像"被上方打光"。
+--- 细条阈值：条高 <= 6 改用单向细条剖面（4–6px 上 64 行渐变只剩 4 个台阶，读起来最像"被上方打光"）。
 local THIN_BAR_MAX = 6
 
 --- 某条高的条该用哪张剖面填充贴图。
@@ -1063,15 +905,12 @@ function Widget:BarFillTexture(height)
     return "monet_barfill_gradient"
 end
 
--- 由 Widget:Bar 建出来的条：true = 剖面自动跟着高度走；字符串 = 调用方显式指定的材质。
--- 弱键，免得丢弃的条一直占着表。
+-- 由 Widget:Bar 建出来的条：true = 剖面自动跟着高度走；字符串 = 调用方显式指定的材质。弱键。
 local barFill = setmetatable({}, { __mode = "k" })
 
---- 按条**当前**高度重选剖面。只对 Widget:Bar 建出来的、且没显式指定材质的条生效。
---- 触发点是 Widget:Size / Widget:Height：条可以是"先建、后定高"的，建的时候拿不到最终
---- 高度；只按创建时的高度选，1px 的条会拿到"粗条"那张剖面（1px 只采样到最顶一行，
---- 整条看着和预期不一致）。用裸 SetHeight 改高的条接不到这一步 —— 走 Widget:Size/Height。
---- 能量条不走这条路径：它显式指定了扁平材质（纯高亮平涂）。
+--- 按条**当前**高度重选剖面；只对 Widget:Bar 建出来、且没显式指定材质的条生效（触发点是 Widget:Size / Height，
+--- 条可以是"先建、后定高"的）。只按创建时的高度选，1px 的条会拿到"粗条"那张剖面（只采样到最顶一行）；
+--- 用裸 SetHeight 改高的条接不到这一步。能量条显式给了扁平材质，不走这里。
 function Widget:SyncBarFill(bar, height)
     if not bar then return end
     if barFill[bar] ~= true then return end
@@ -1083,20 +922,16 @@ function Widget:SyncBarFill(bar, height)
     bar:SetStatusBarTexture(Media:Texture(key))
 end
 
---- 建一条状态条。
---- textureKey **不传**时按条高自动选剖面：细条用上亮下暗的单向细条剖面
---- （monet_barfill_thin），其余用整条单向剖面（monet_barfill_gradient）。两张都已烤进贴图，
---- 所以都不叠 Widget:BarGradient（运行时渐变会和贴图相乘，等于双倍压暗）。
---- textureKey **传了**就按字面用，**不叠任何渐变**：调用方要的是那块材质本身
---- （能量条就是这条路径 —— 纯高亮平涂，只要顶点色）。
+--- 建一条状态条。textureKey **不传**时按条高自动选剖面（细条 / 常规，两张都已烤进贴图），
+--- 所以都不叠 Widget:BarGradient（运行时渐变会和贴图相乘 = 双倍压暗）。
+--- textureKey **传了**就按字面用、不叠任何渐变（能量条走这条路径 —— 纯高亮平涂，只要顶点色）。
 function Widget:Bar(parent, width, height, textureKey)
     local key = textureKey or Widget:BarFillTexture(height)
     local bar = CreateFrame("StatusBar", nil, parent)
     bar:SetStatusBarTexture(Media:Texture(key))
     bar:SetMinMaxValues(0, 1)
     bar:SetValue(1)
-    -- 登记必须**在** Widget:Size 之前：Size 会调 SyncBarFill 按最终高度复核剖面，
-    -- 这时 barFill[bar] 还是 nil 的话那次复核就是空转（创建时选的那张就此定死）。
+    -- 登记必须**在** Widget:Size 之前：Size 会调 SyncBarFill 按最终高度复核剖面，此时 barFill[bar] 还是 nil 的话那次复核空转。
     barFill[bar] = textureKey or true
     Mark(bar, "fillKey", key)
     if width then Widget:Size(bar, width, height or 18) end
@@ -1110,12 +945,9 @@ function Widget:Bar(parent, width, height, textureKey)
     return bar
 end
 
---- 血条的"损失部分"底（review 2026-10-24 #4）：UnitFrames / Groups / Nameplates 三处原本
---- 各自复制 CreateTexture + SetAllPoints + 底色，这里统一。底色走 SetVertexColor 而不是
---- SetColorTexture 烧 texel —— 底面还要被顶点色动态改（UF / Groups 血量换色、Nameplates
---- 死亡灰化），烧死 texel 会堵死那条路（黑 texel × 灰顶点色 = 永远黑）。
---- UF / Groups 白底（之后按血量染色），Nameplates 黑底（死亡时贴中性灰）。subLevel 一律留默认 0：
---- BarWeave 的发丝线也是 BACKGROUND/0 且创建在后，天然压在 lost 之上；传 1 反而把织纹整条盖住。
+--- 血条的"损失部分"底（UnitFrames / Groups / Nameplates 三处共用）。底色走 SetVertexColor 而不是 SetColorTexture
+--- 烧 texel —— 底面还要被顶点色动态改（血量换色、死亡灰化），烧死 texel 会堵死那条路（黑 texel × 灰顶点色 = 永远黑）。
+--- UF / Groups 白底，Nameplates 黑底。subLevel 留默认 0：BarWeave 也是 BACKGROUND/0 且创建在后，天然压在 lost 之上。
 --- @return the just-created "lost health" underlay texture
 function Widget:LostBarBG(bar, r, g, b, subLevel)
     local lost = bar:CreateTexture(nil, "BACKGROUND", nil, subLevel)
@@ -1124,70 +956,42 @@ function Widget:LostBarBG(bar, r, g, b, subLevel)
     return lost
 end
 
--- The bar ground (Assets/Textures/monet_stripe_weave.tga, drawn by tools/regen-textures.js):
--- 64x64, one-direction 45° hairlines on an 8px period (profile 128,255,255,128,0,0,0,0 --
--- 2026-10-31: the period went 4 → 8 because the cloth read as fog at 50% duty; the reference
--- progress bars measure 27% and the stroke thickness was already the same.  See AGENTS.md).
--- The number is the texture's, not a taste call -- the texcoord window below is measured in it.
+-- The bar ground texture: 64x64, one-direction 45° hairlines on an 8px period (2026-10-31: 4 → 8, at 4 it read
+-- as fog at 50% duty; the reference bars measure 27%).  The number is the texture's, not a taste call -- the
+-- texcoord window below is measured in it.
 local WEAVE_SIZE = 64
 
---- The Monet ground for a bar: a fine 45° hairline cloth (monet_stripe_weave), laid over the
---- bar's background so the empty part of a bar reads as painted cloth instead of a flat hole.
---- The fill stays flat on purpose -- a bar's volume is SetGradient geometry (see
---- Widget:BarGradient), and a patterned fill would fight it.
---- ORDER MATTERS: call this AFTER the bar's other background textures, so the cloth draws
---- over them (same draw layer, creation order) while the fill still covers it.
---- The texture is TILED, not stretched: one texel per physical pixel on both axes, so the 45°
---- angle stays 45° at any bar width.  The window always starts on the same row of the tile, so
---- a 1px power bar and a 4px health bar show the same phase.
---- Cost of the 8px period, stated plainly: a bar thinner than the period can only show part of
---- one stripe, so a 4px health bar reads as dashes (lit 4 / gap 4) rather than cloth.  That is
---- the one thing to look at in-game; if it bothers, use Widget:BarWeaveDensity to thin the
---- cloth there -- do not take the period back to 4, the fog came from that.
----   opts.height  bar height in UI units (default: the bar's own height)
----   opts.alpha   opacity of the cloth (default 0.85: high enough to read against the black /
----                red "lost" colour that sits under it)
+--- The Monet ground for a bar: a fine 45° hairline cloth (monet_stripe_weave) over the bar's background, so the
+--- empty part reads as painted cloth instead of a flat hole.  The fill stays flat on purpose.
+--- ORDER MATTERS: call AFTER the bar's other background textures, so the cloth draws over them while the fill still
+--- covers it.  TILED, not stretched: one texel per physical pixel on both axes, so the 45° angle holds at any width.
+--- 8px 周期的代价：比周期还细的条只能看到一条条纹的一部分（4px 血条读成虚线）—— 觉得碍眼用 Widget:BarWeaveDensity
+--- 调淡，别把周期改回 4（雾感就是那么来的）。
+---   opts.height 条高（默认取条自己的）;  opts.alpha 布纹不透明度（默认 0.85，要压得住底下黑/红的"掉血"色）
 --- @return the weave texture, cached on the bar as __monetWeave
 function Widget:BarWeave(bar, opts)
     if not bar then return nil end
     opts = opts or {}
 
-    -- 混合模式（2026-12-01 面板织纹判例）：血条沿用默认 BLEND（0.85 的灰布要盖住
-    -- 空槽色），窗口大板 / 内容凹槽走 ADD —— 任务窗 Quest.lua 的织纹早就是 ADD。
-    -- BLEND 在亮底上几近消失（塔纳利斯 0.18 只剩 Δ5），ADD 的增益与底色无关
-    -- （0.14 ≈ Δ14），才是「环境色驱动」该有的读感。写进 mark：主题重涂 /
-    -- SyncBarFill 再调本函数时即使没带 blend，也不会被悄悄切回 BLEND。
+    -- 混合模式：血条沿用默认 BLEND（0.85 的灰布要盖住空槽色），窗口大板 / 内容凹槽走 ADD ——
+    -- BLEND 在亮底上几近消失（塔纳利斯 0.18 只剩 Δ5），ADD 的增益与底色无关（0.14 ≈ Δ14）。
+    -- 写进 mark：主题重涂 / SyncBarFill 再调本函数时即使没带 blend，也不会被悄悄切回 BLEND。
     local blend = opts.blend or Marked(bar, "weaveBlend") or "BLEND"
 
     local weave = Marked(bar, "weave")
     if not weave then
-        -- Same layer as the bar's other background textures (BACKGROUND, sublevel 0) and
-        -- created after them, so it draws over them -- the StatusBar's own fill texture sits
-        -- in a higher layer, so the fill still covers the cloth wherever the bar is filled.
-        -- (Andromeda's health element is the reference: its "lost" background is created the
-        -- same way and the fill stays on top.)
+        -- Same layer as the bar's other background textures, created after them, so it draws over them; the fill sits higher and still covers the cloth.
         weave = bar:CreateTexture(nil, "BACKGROUND")
-        -- REPEAT on both axes: the texcoord below asks for more than one tile of the
-        -- 64px stripe (1 texel = 1 physical pixel), so the default CLAMP would smear
-        -- the last column instead of repeating the hatch.
+        -- REPEAT on both axes: the texcoord below asks for more than one tile of the 64px stripe, so CLAMP would smear the last column.
         weave:SetTexture(Media.texture["monet_stripe_weave"], "REPEAT", "REPEAT")
         weave:SetAllPoints(bar)
         Mark(bar, "weave", weave)
     end
 
-    -- One texel per physical pixel on both axes.  Media:Mult() is UI units per physical pixel,
-    -- so the tile spans 64 * Mult() UI units; the count of repeats is width / (64 * Mult()).
-    -- The vertical window is CONTINUOUS (height / Mult, not rounded to whole texels): rounding
-    -- it while the horizontal span stays exact would sample x and y at different densities and
-    -- tilt the 45° hatch on fractional scales.  With both axes on the same Mult(), the angle is
-    -- 45° for every bar size, including a 1px power bar.
-    -- 尺寸机密时**不写 texcoord**（2026-12-01 实机判例，与 System.lua 的 SizeReadable 同源）：
-    -- 保护框（战斗中的单位菜单等）的 GetWidth()/GetHeight() 是机密数。以前这里直接拿它做除法、
-    -- 再把 cols 传给 SetTexCoord —— 那一步把执行环境污染成 tainted by MonetUI；随后暴雪自己的
-    -- Backdrop 布局回调在同一上下文里读机密 width 做 width - edgeSize，抛
-    -- `Backdrop.lua:226 … while execution tainted by 'MonetUI'`（宿主帧是 MenuPlate）。
-    -- 走 Secrets.Number 过一道门：读不出就不写 texcoord（贴图保留默认 0..1 铺满），
-    -- 主题色照涂、themed 登记照做，等尺寸可读那趟刷新再补上正确的平铺坐标。
+    -- One texel per physical pixel on both axes（tile = 64 * Mult() UI 单位）；竖向窗口**连续**（height / Mult 不取整），只把 x 取整会让 45° 斜纹被拉歪。
+    -- 尺寸机密时**不写 texcoord**（12-01 实机判例）：保护框的 GetWidth / GetHeight 是机密数，做除法再传 SetTexCoord
+    -- 会污染执行环境，随后暴雪自己的 Backdrop 回调抛 `Backdrop.lua:226 … tainted by 'MonetUI'`（宿主帧 MenuPlate）。
+    -- 走 Secrets.Number，读不出就不写 texcoord（保留默认 0..1 铺满），等尺寸可读那趟刷新再补上平铺坐标。
     local rawW = opts.width or (bar.GetWidth and bar:GetWidth())
     local rawH = opts.height or (bar.GetHeight and bar:GetHeight())
     local width  = Secrets and Secrets.Number and Secrets.Number(rawW) or nil
@@ -1201,8 +1005,7 @@ function Widget:BarWeave(bar, opts)
     end
 
     local r, g, b = Color:GetSurface("weave")
-    -- 浓度可以被调用方钉住（Widget:BarWeaveDensity）。留一个 mark 而不是每次传参：
-    -- 主题刷新 / SyncBarFill 会反复调本函数，靠参数传会互相覆盖回默认值。
+    -- 浓度可以被调用方钉住（Widget:BarWeaveDensity）：留 mark 而不是每次传参，免得主题刷新 / SyncBarFill 互相覆盖回默认值。
     local alpha = Marked(bar, "weaveDensity") or opts.alpha or 0.85
     weave:SetVertexColor(r, g, b, alpha)
     -- 只写我们自己的 texture；幂等，theme 重涂带不带 blend 都保持同一模式。
@@ -1218,11 +1021,7 @@ function Widget:BarWeave(bar, opts)
     return weave
 end
 
---- 标题下面的一条 1px 细线（monet_hairline）。
----
---- 这是"清爽简洁"最省的一条杠杆：Aurora 的观感本质就是「平板 + 一条细线」，靠一条发丝线把
---- 标题和内容分开，不加任何材质、不动暴雪美术。窗口标题（SkinWindow）和小节标题都可以用。
---- 线宽走 `Media:SnapUnit(1)`（1 物理像素），横向撑满 parent 减去 pad。
+--- 标题下面的一条 1px 细线（monet_hairline）。「平板 + 一条细线」是"清爽简洁"最省的一条杠杆：不加材质、不动暴雪美术。
 --- @param parent 承载细线的框（通常是窗口本身）
 --- @param title 以它的底边为基准（FontString 或区域）
 --- @param opts { pad = 8, gap = 4, alpha = 0.45, key = 去重键 }
@@ -1238,10 +1037,9 @@ function Widget:HeaderRule(parent, title, opts)
     tex:SetHeight(Media:SnapUnit(1))
     if tex.SetSnapToPixelGrid then pcall(tex.SetSnapToPixelGrid, tex, true) end
     if tex.SetTexelSnappingBias then pcall(tex.SetTexelSnappingBias, tex, 0) end
-    -- **必须标成"我们的美术"**：window + deep 的面板之后还会跑 M:SweepDeep，
-    -- 它把认不出来的 region 当暴雪美术 SetAlpha(0)。实机症状：线宽位置都对（204x1），
-    -- 但顶点 alpha 读出来是 0 —— 因为本客户端 SetAlpha 和顶点 alpha 是同一个存储（HANDOFF 8.17）。
-    -- Skin:Fade 看到 "art" 标记就跳过，所以这一行是线能不能看见的关键。
+    -- **必须标成"我们的美术"**：window + deep 的面板之后还会跑 M:SweepDeep，它把认不出来的 region 当暴雪美术
+    -- SetAlpha(0)。实机症状：线宽位置都对（204x1），但顶点 alpha 读出来是 0 —— 本客户端 SetAlpha 和顶点 alpha
+    -- 是同一个存储；Skin:Fade 看到 "art" 标记就跳过，所以这一行是线能不能看见的关键。
     Mark(tex, "art", true)
     local r, g, b = Color:GetEdge()
     tex:SetVertexColor(r, g, b, opts.alpha or 0.45)
@@ -1250,11 +1048,7 @@ function Widget:HeaderRule(parent, title, opts)
     local pad = (opts.pad or 0) * Media:Mult()
     local gap = (opts.gap or 2) * Media:Mult()
 
-    -- 两种锚法，**默认走第一种（按标题底边）**：
-    --  1) 挂在标题自己的底边上 —— 坐标无关，但对"矩形比字形小"的标题会落在字中间
-    --     （实机：时钟窗口的 TitleText 底部正好穿过"时钟"两个字，所以那条线看着像画在字上）；
-    --  2) `opts.ruleTop = 26` 这类**固定距窗口顶边**的偏移 —— 一定在标题下面，代价是逐窗口调。
-    -- 采用哪个由调用方决定，见 docs/DESIGN-LANGUAGE.md §5.2（先在实机确认再开）。
+    -- 两种锚法，**默认按标题底边**（坐标无关，但对"矩形比字形小"的标题会落在字中间，如时钟窗口）；`opts.ruleTop = 26` 是固定距窗口顶边的偏移、逐窗口调。
     tex:ClearAllPoints()
     if opts.ruleTop then
         tex:SetPoint("TOPLEFT", parent, "TOPLEFT", (opts.rulePad or 8) * Media:Mult(), -opts.ruleTop * Media:Mult())
@@ -1266,15 +1060,9 @@ function Widget:HeaderRule(parent, title, opts)
     return tex
 end
 
---- 钉住一条条的织纹浓度（默认 0.85）。
----
---- **本客户端 GetAlpha 和顶点色的 alpha 是同一个存储**：实机验过 ——
----   SetAlpha(0.25) → GetVertexColor 的 a 也是 0.25；SetVertexColor(r,g,b,0.9) → GetAlpha 也变 0.9。
---- 所以"调淡织纹"不能用 SetAlpha：下一次 Widget:BarWeave（主题刷新 / SyncBarFill 都会调）
---- 会用 SetVertexColor(...,0.85) 把区域 alpha 一起顶回去。浓度只能走这一个旋钮，
---- 而且要记在 bar 上，让之后的 BarWeave 照它来。
---- 用途：血条"损失部分"选实色（高亮红 / 浅灰 / 黑）时，那层 45° 布纹会盖在空槽色上面
---- （BACKGROUND、建在空槽之后），0.85 的灰布纹把红压成灰褐 → 玩家以为设置没生效（HANDOFF 8.17）。
+--- 钉住一条条的织纹浓度（默认 0.85）。**本客户端 GetAlpha 和顶点色的 alpha 是同一个存储**（SetAlpha(0.25) → GetVertexColor
+--- 的 a 也是 0.25），所以调淡不能用 SetAlpha：下次 BarWeave 会用 SetVertexColor 把 alpha 顶回去 —— 浓度只能走这个旋钮。
+--- 用途：血条"损失部分"选实色（高亮红 / 浅灰 / 黑）时，那层布纹会把红压成灰褐 → 玩家以为设置没生效。
 function Widget:BarWeaveDensity(bar, alpha)
     if not bar then return end
     Mark(bar, "weaveDensity", alpha)
@@ -1293,9 +1081,7 @@ end
 
 --- A FontString using the addon fonts.
 -- @param key font key in Media.font ("pixel" / "wenkai" / "cooldown"); @param colorKey "edge" | "neutral" | "highlight" | "border" | "health" | "danger" | {r,g,b}
--- @param flags optional render flags；传 Media.fontFlags / Media.outlineFlags（"默认口径"的
---        两种拼写）或不传时，按字号换挡（Media:EffectiveFlags：<12px 点阵苹方硬边、
---        ≥12px 文楷抗锯齿）；自定义 flags 尊重调用方。
+-- @param flags 传 Media.fontFlags / outlineFlags（"默认口径"）或不传时按字号换挡；自定义 flags 尊重调用方。
 function Widget:Font(parent, size, key, colorKey, justify, layer, flags)
     local fs = parent:CreateFontString(nil, layer or "OVERLAY")
     local finalSize = Media:SnapSize(size)
@@ -1309,9 +1095,8 @@ function Widget:Font(parent, size, key, colorKey, justify, layer, flags)
 end
 
 --- Re-apply an existing FontString's font (used when a widget already exists).
---- exact = true 时**不**吸附到像素格（Media:SnapSize 把 ≤10 的都夹到 10）。
---- 只有"按图标尺寸等比缩放"的场合用得上：光环图标只有 14 单位高，
---- 10px 的数字塞进去就顶满整格，按比例算出来是 8 —— 那就得让它真的是 8。
+--- exact = true 时**不**吸附像素格（SnapSize 把 ≤10 的都夹到 10）：只有"按图标尺寸等比缩放"用得上
+--- （光环图标只有 14 单位高，按比例算出来是 8 就得让它真的是 8）。
 function Widget:SetFont(fs, size, key, flags, exact)
     if not fs or not fs.SetFont then return fs end
     local finalSize = exact and (tonumber(size) or 12) or Media:SnapSize(size)
@@ -1319,23 +1104,17 @@ function Widget:SetFont(fs, size, key, flags, exact)
     return fs
 end
 
---- FitText 的换档动作。**提到函数外面**：以前它是 FitText 里的一个局部闭包，每次调用
---- 现造一个，而名字 / 血量文字在战斗里刷新很频繁（每次刷新一次闭包分配）。
+--- FitText 的换档动作，**提到函数外面**：以前是每次调用现造的局部闭包，而名字 / 血量在战斗里刷新很频繁。
 local function ApplyFontSize(fs, size, flags)
     if fs.SetFont then
         fs:SetFont(Media:FontFor("pixel", size), size, Media:EffectiveFlags(flags, size))
     end
 end
 
---- 把文本塞进 `maxWidth`：超宽就**逐档缩小字号**（1px 步进），绝不裁字。
--- 用途（玩家 2026-10-27 定的规则）：名字最多占姓名条 70%，超了就缩字号 ——
--- 姓名板 / 单位框 / 小队框全部走这一个入口，旧的按字数截断（Shorten/AbbrName）停用。
--- 机密文本、或宽度读回来是机密（FontString 锚在机密几何上时 GetStringWidth 会变机密）→
--- 不测不缩，原样按 baseSize 显示（宁可溢出也不瞎猜，见 AGENTS 秘密值规矩）。
--- 字体按**当档字号**换挡：FitText 会逐档缩字号、跨过 12 的边界时要从小字轨（点阵苹方
--- 硬边）切到大字轨（文楷 AA）或切回去，所以不能在外面定死一个 fontPath。
+--- 把文本塞进 `maxWidth`：超宽就**逐档缩小字号**（1px 步进），绝不裁字。名字最多占姓名条 70%（玩家 10-27 定），姓名板 / 单位框 /
+-- 小队框全走这一个入口。机密文本或宽度读回来是机密 → 不测不缩，原样按 baseSize 显示。字体按**当档字号**换挡（跨 12 要切轨）。
 -- @param fs FontString；text 要显示的文本；maxWidth 允许的最大宽度（UI 单位）
--- @return 最终字号（像素字符串，未吸附网格 —— 缩字需要连续档）
+-- @return 最终字号（未吸附网格 —— 缩字需要连续档）
 function Widget:FitText(fs, text, maxWidth, baseSize, flags, minSize, boxWidth)
     if not (fs and fs.SetText) then return baseSize end
     baseSize = tonumber(baseSize) or 12
@@ -1349,9 +1128,8 @@ function Widget:FitText(fs, text, maxWidth, baseSize, flags, minSize, boxWidth)
     if not (maxWidth and maxWidth > 0) then return baseSize end
 
     -- 名字框固定 SetSize 的调用方（Groups）显式传 boxWidth：盒子比限额窄就以盒子为准。
-    -- **不要用 fs:GetWidth() 去猜** —— 自动宽度的 FontString（只锚一个点）GetWidth 跟着
-    -- 文本走，等于把限额压到"文本自身宽度"，然后 `width > maxWidth` 是同源浮点
-    -- 比大小，毛刺一翻就白白缩一档（2026-10-28 实机判例：玩家名 10 号被压成 9）。
+    -- **不要用 fs:GetWidth() 去猜**：自动宽度的 FontString（只锚一个点）等于把限额压成"文本自身宽度"，
+    -- 同源浮点比大小，毛刺一翻就白缩一档（2026-10-28 实机：玩家名 10 号被压成 9）。
     local box = tonumber(boxWidth)
     if box and box > 0 and box < maxWidth then
         maxWidth = box
@@ -1370,15 +1148,10 @@ function Widget:FitText(fs, text, maxWidth, baseSize, flags, minSize, boxWidth)
     return size
 end
 
---- 把一个颜色键解析成 r, g, b, a；返回 nil = 不认识的键（调用方决定回退）。
----
---- **这是唯一的键表**：`Widget:ColorText` 和 `Skin:ColorText` 都走它。
---- 以前两处各写一份映射，`Skin:ColorText` 那份还是 `Color:Get(key)` —— 于是任何新键
---- （比如 2026-10-31 加的 "bright"）在皮肤层会**静默落成 edge**（实机：主菜单大字仍然
---- 是 0.41/0.47/0.53，一看就是 edge 的色）。新增键只改这里，两处一起生效。
----
---- 认的键：table{r,g,b,a} / "edge" / "ambient" / "highlight" / "border" / "health" /
---- "resource" / "danger" / "neutral" / "bright" / "white"
+--- 把一个颜色键解析成 r, g, b, a；返回 nil = 不认识的键（调用方决定回退）。**这是唯一的键表**：`Widget:ColorText` 和
+--- `Skin:ColorText` 都走它（以前两处各写一份，`Skin` 那份走 `Color:Get(key)`，新键在皮肤层会**静默落成 edge**）。
+--- 认的键：table{r,g,b,a} / "edge" / "ambient" / "highlight" / "border" / "health" / "resource" / "danger" /
+--- "neutral" / "bright" / "white"
 function Widget:PaletteColor(colorKey)
     if type(colorKey) == "table" then
         return colorKey.r, colorKey.g, colorKey.b, colorKey.a or 1
@@ -1396,17 +1169,13 @@ function Widget:PaletteColor(colorKey)
     if colorKey == "resource" then return Color:GetResource() end
     if colorKey == "neutral" then return Color:GetNeutral() end
     if colorKey == "bright" then
-        -- 大字 / 大按钮用的高对比文字色：从 neutral 往白推，**不带任何彩相**。
-        -- 为什么需要这一档：neutral 是给正文的（0.51/0.49/0.49 @0.85），摆在主菜单那种
-        -- 200×36 的深色大按钮上会读成"禁用"；而 highlight 是职业色，按
-        -- docs/DESIGN-LANGUAGE.md §7-a 不许进通用静态文字。所以只加这一档中性的亮字。
+        -- 大字 / 大按钮用的高对比文字色：从 neutral 往白推、**不带彩相**（neutral 在 200×36 深色大按钮上读成"禁用"，highlight 是职业色不许进通用文字）。
         local nr, ng, nb = Color:GetNeutral()
         local k = 0.62
         return nr + (1 - nr) * k, ng + (1 - ng) * k, nb + (1 - nb) * k, 1
     end
     if colorKey == "white" then
-        -- 清单#1：HUD 数字/计时等必须纯白、不随主题变的文字。bright 是 neutral 推白 62%，
-        -- 不是纯白；这一档是恒定 1,1,1,1，专给"永远白字"的场景。
+        -- 清单#1：HUD 数字 / 计时等必须纯白、不随主题变的文字（bright 是 neutral 推白 62%，不是纯白）。
         return 1, 1, 1, 1
     end
     return nil
@@ -1451,21 +1220,11 @@ function Widget:StyleCooldownText(cd, size, key, color, flags, exact)
 end
 
 -- ---------------------------------------------------------------------------
--- 箭头：**只 ship 一张朝上的图**，其余方向全部靠这里转（滚动条上下 / 翻页左右 / 旋转左右）。
---
--- 为什么不四张图：同一根 V 形折线的四个方向本就是同一张图的刚体变换，四张图意味着四处
--- 生成、四处改比例、四处漂移。转向两条路：
---   * up ↔ down 是 180°，用 4 参 `SetTexCoord` 双轴镜像 —— 逐像素精确，**不重采样**；
---   * left / right 是 90°，4 参 texcoord 只能做轴对齐矩形，做不了转 90°（本客户端没有
---     8 参形式），所以走 `Texture:SetRotation`。代价是非整数 UI 缩放下整张图重采样一次，
---     在 20px 上下的箭头里看不出来。
---
--- **旋转方向的口径**：`SetRotation(θ)` 把贴图**逆时针**转 θ 弧度（EllesmereUI 的排序箭头
--- 「升序 ▲ / 降序 ▼」与折叠箭头「展开 ▼ / 收起 ►」两个用例只在这一种约定下同时成立）。
---
--- **基图朝上**时推出来的符号是：θ=+π/2 → 朝左、θ=-π/2 → 朝右。
--- 12.1.5 实机踩过一次（历史证据；硬证据只是同晚 c58fae9 正文自述 retail 在线 = 间接）：最初把 Ellesmere 那组数值（它是**基图朝左**）原样抄过来，
--- 左右正好反了。**换基图方向就要重新推一遍**，别照抄别的插件的符号。
+-- 箭头：**只 ship 一张朝上的图**，其余方向全部靠这里转（四张图 = 四处生成、四处改比例、四处漂移）：
+--   * up ↔ down 是 180°，用 4 参 `SetTexCoord` 双轴镜像 —— 逐像素精确、**不重采样**；
+--   * left / right 是 90°，4 参 texcoord 做不了（本客户端没有 8 参形式），走 `Texture:SetRotation`。
+-- **旋转口径**：`SetRotation(θ)` 把贴图**逆时针**转 θ 弧度；基图朝上时 θ=+π/2 → 朝左、-π/2 → 朝右。
+-- 12.1.5 踩过一次（照抄 Ellesmere 那组 —— 它是**基图朝左** —— 左右正好反了）：**换基图方向就要重新推**。
 local ARROW_ROT = { left = math.pi / 2, right = -math.pi / 2 }
 local ARROW_UV = {
     up    = { 0, 1, 0, 1 },
@@ -1474,9 +1233,7 @@ local ARROW_UV = {
     right = { 0, 1, 0, 1 },
 }
 
---- 把一张**朝上**的箭头贴图转到 dir（`"up"` / `"down"` / `"left"` / `"right"`）。
--- 幂等：texcoord 与 rotation 都是全量重设，重复调用结果一致。
--- 配合 `Skin:SwapArt` 用：先 SwapArt 换成本仓的图（它会把 texcoord 归 0..1），再转方向。
+--- 把一张**朝上的**箭头贴图转到 dir（"up"/"down"/"left"/"right"）；幂等。配合 `Skin:SwapArt` 用：先换成本仓的图（它会把 texcoord 归 0..1），再转方向。
 function Widget:Arrow(tex, dir)
     if not tex or type(tex.SetTexCoord) ~= "function" then return tex end
     local uv = ARROW_UV[dir]
@@ -1489,11 +1246,8 @@ function Widget:Arrow(tex, dir)
 end
 
 --- Our close button: UIPanelCloseButton 的尺寸与行为 + **统一的 ✕ 材质**。
--- 皮肤这一步刻意放在工厂里，不留给调用点：以前每个调用点自己补一句 `Skin:CloseButton(close)`，
--- 2026-11-03 发现 InfoBar 属性面板漏了这一句 —— 面板上就是暴雪的红色圆钮，和其余窗口的
--- 细金 ✕ 并排两种画风。忘不掉的做法是把唯一入口（`Skin:CloseButton`）挪进这里。
--- `Skin:CloseButton` 幂等（`SwapArt` 对已换过 art 的贴图直接返回、主题钩子有 `Mark` 守卫），
--- 所以 SimpleConfig / Bags 里那两处显式调用重复跑也无害，不必删。
+-- 皮肤这一步刻意放在工厂里、不留给调用点（2026-11-03：InfoBar 属性面板漏了这一句，就是暴雪的红色圆钮）。
+-- `Skin:CloseButton` 幂等，所以 SimpleConfig / Bags 那两处显式调用重复跑也无害，不必删。
 function Widget:CloseButton(parent, size)
     local btn = CreateFrame("Button", nil, parent, "UIPanelCloseButton")
     Widget:Size(btn, size or 24)
@@ -1505,24 +1259,16 @@ function Widget:CloseButton(parent, size)
     return btn
 end
 
---- (Re)build the backdrop table and push it to the frame.  Split out of Theme so it can be re-run on
---- its own: every value here is derived from Media:Mult(), i.e. from the uiScale CVar, so a UI scale
---- change invalidates all of them.  Without this the borders built before the player moved the slider
---- keep their old physical width while newly created widgets get the new one -- two border widths on
---- screen at once.
+--- (Re)build the backdrop table and push it to the frame.  Split out of Theme so it can re-run on its own:
+--- every value here is derived from Media:Mult(), so a UI scale change invalidates all of them -- otherwise
+--- widgets built before the slider moved keep their old physical width (two border widths on screen at once).
 function Widget:ApplyBackdrop(frame, opts)
     if not frame or not frame.SetBackdrop then return end
-    -- 机密尺寸的框**不能**在这里建九宫格：Backdrop 的 `SetupTextureCoordinates` 会拿
-    -- 机密宽/高做 `width - edgeSize` 的算术，抛
-    -- "attempt to perform arithmetic on local 'width' (a secret number value, while execution tainted by 'MonetUI')"
-    -- （2026-11-30 实机判例：战斗里右键单位框弹的保护菜单，它的孩子底板尺寸就是机密的）。
-    -- 记一笔 pending 直接跳过，`Refresh` 下次碰到尺寸可读再补建。
-    -- 2026-12-01 复犯判例：这里以前只问 `issecretvalue`，但那只是"值是不是机密"，
-    -- 不是"此刻能不能拿它做算术"（`Secrets.lua` 的 CanRead 注释讲的就是这条区别）。
-    -- 保护菜单里存在 issecretvalue=false 而 canaccessvalue=false 的上下文 —— 旧门放过，
-    -- SetBackdrop 随后在 tainted by MonetUI 的栈里让 Backdrop.lua:226 拿机密宽做算术而抛错。
-    -- 统一走 Secrets.Number（内部先 CanRead 再 Add0，读不出返回 nil）；没有 Secrets 的老构建
-    -- 退回原来的 issecretvalue 判据，行为不变。
+    -- 机密尺寸的框**不能**在这里建九宫格：Backdrop 的 `SetupTextureCoordinates` 会拿机密宽/高做
+    -- `width - edgeSize` 的算术，抛 "... (a secret number value, while execution tainted by 'MonetUI')"
+    -- （2026-11-30 实机：战斗里右键单位框弹的保护菜单）。记一笔 pending 直接跳过，Refresh 再补建。
+    -- 只问 `issecretvalue` 不够：那是"值是不是机密"，不是"此刻能不能做算术"（CanRead 的区别）——
+    -- 统一走 Secrets.Number；没有 Secrets 的老构建退回 issecretvalue 判据，行为不变。
     local readable
     if Secrets then
         local okW, w = pcall(frame.GetWidth, frame)
@@ -1548,9 +1294,7 @@ function Widget:ApplyBackdrop(frame, opts)
         Mark(frame, "backdrop", bd)
     end
     bd.bgFile = Media.texture.blank
-    -- Square corners: a continuous line of WHITE8X8.  edgeSize / insets are physical pixels
-    -- (thickness * Media:Mult()), so the line stays crisp at any UI scale instead of softening
-    -- when scale ~= 1.
+    -- Square corners: a continuous line of WHITE8X8; edgeSize / insets are physical pixels (thickness * Media:Mult()).
     local edge = opts.thickness * Media:Mult()
     bd.edgeFile = Media.texture.blank
     bd.edgeSize = edge
@@ -1558,8 +1302,7 @@ function Widget:ApplyBackdrop(frame, opts)
     frame:SetBackdrop(bd)
 end
 
---- Register a frame for themed background + border.
--- @param opts table { thickness=, bgAlpha=, borderAlpha=, bgTexture=, borderKey= }
+--- Register a frame for themed background + border. @param opts table { thickness=, bgAlpha=, borderAlpha=, bgTexture=, borderKey= }
 function Widget:Theme(frame, opts)
     if not frame then return frame end
     opts = opts or {}
@@ -1590,26 +1333,20 @@ function Widget:Refresh(frame, opts)
             local r, g, b = Color:GetSurface("lost")
             frame.bg:SetColorTexture(r, g, b, opts.bgAlpha or 0.25)
         end
-        -- The woven ground follows the theme like the flat background does, and its texcoord
-        -- window follows the UI scale (one texel per physical pixel).
+        -- The woven ground follows the theme like the flat background does, and its texcoord window follows the UI scale.
         if opts.weave then
             Widget:BarWeave(frame, { alpha = opts.weaveAlpha })
         end
     elseif opts.kind == "text" then
         Widget:ColorText(frame, opts.colorKey)
     elseif frame.SetBackdropColor then
-        -- 底色的阶梯档：默认 panel（最暗那档 = 常规窗口/框底）；正文凹槽这类要"比窗口亮一档"的
-        -- 传 bgSurface = "lost"。键只多这一个可选值，其余调用点不传就是原行为。
-        -- 悬停档（hover）也走**命名档**，不在这里现算乘数（DESIGN-LANGUAGE §3）：
-        -- 2026-11-02 真像素实测 D +3 —— 有效底 L* 12.6 → 15.0，正文 neutral 对比度 5.72 → 5.38，
-        -- 离下一档 lost(28) 还差 13.0；扫描出的天花板是 +10（正好 4.50），+3 是最克制的那一档。
-        -- `hover` 是**在 panel 之上**定义的一档，所以只对常态底生效：本来就挂在更高档（lost 28）
-        -- 的正文凹槽悬停时不降档，那一块只动边框。
+        -- 底色的阶梯档：默认 panel（常规窗底），正文凹槽这类要"比窗口亮一档"的传 bgSurface = "lost"。
+        -- 悬停档（hover）也走**命名档**，不在这里现算乘数：实测 D +3 时有效底 L* 12.6 → 15.0、正文对比度
+        -- 5.72 → 5.38，仍在线内（天花板是 +10）；`hover` 是在 panel 之上定义的一档，所以只对常态底生效。
         local base = opts.bgSurface or "panel"
         local hovered = opts.hovered and true or false
         local pr, pg, pb
-        -- 悬停短过渡（美术提升 ⑦）：登记了 hoverFade 的框按 hoverMix (0..1) 在 panel↔hover
-        -- 两档间插值；未登记（全仓默认）走原来的瞬时切档，逐位不变。只写我们自己的背板。
+        -- 悬停短过渡：登记了 hoverFade 的框按 hoverMix (0..1) 在 panel↔hover 间插值；未登记走原来的瞬时切档。
         local mix = opts.hoverMix
         if mix and mix > 0 and mix < 1 and base == "panel" then
             local ar, ag, ab = Color:GetSurface("panel")
@@ -1618,13 +1355,9 @@ function Widget:Refresh(frame, opts)
         else
             pr, pg, pb = Color:GetSurface(hovered and base == "panel" and "hover" or base)
         end
-        -- **通透度**（作者口径 11-14："很多大块的灰色，不够通透"）：乘在调用点 alpha 上的
-        -- 按档位系数。只作用于**底衬**（SetBackdropColor），不碰条填充 / 织纹 / 文字 / 边框。
-        -- 为什么只在这一处能改干净：`bgAlpha = 0.96` 散在 ~40 个调用点上，逐点改既漏又难回退；
-        -- 而在"表面阶梯"这一层收口，全窗口一次到位，数值也只在一处可调。
-        --   panel（窗底）     0.96 → ≈0.77
-        --   lost（正文凹槽）  0.96 → ≈0.60  ← **大块灰的主源**，降得最多
-        --   hover（悬停底）   比常态亮一点，但不能比常态更实
+        -- **通透度**（作者 11-14：「很多大块的灰色，不够通透」）：乘在调用点 alpha 上的按档系数。只作用于**底衬**
+        -- （SetBackdropColor），不碰条填充 / 织纹 / 文字 / 边框。`bgAlpha = 0.96` 散在 ~40 个调用点上，逐点改既漏
+        -- 又难回退；在阶梯这一层收口，全窗口一次到位。panel ≈0.77、lost ≈0.60（大块灰的主源）、hover 不能更实。
         local fill = (opts.bgAlpha or 0.85) * (SURFACE_FILL[base] or 1)
         frame:SetBackdropColor(pr, pg, pb, fill)
 
@@ -1633,11 +1366,7 @@ function Widget:Refresh(frame, opts)
             -- A live state (threat glow ...) outranks the themed colour and lives in this opts table, so a theme-refresh broadcast re-applies *it* instead of stomping it.
             frame:SetBackdropBorderColor(state.r, state.g, state.b, state.a or 1)
         else
-            -- alpha 只从**常态那一份**取（opts.borderAlpha → edge 的 a），highlight 只贡献 RGB。
-            -- 理由：`Color:GetHighlight()` 自带 a = 0.5（那是调色板里"高亮文字"的强度），
-            -- 拿它当边框 alpha 会让页签这类只走 HoverHighlight、后面没有 ControlState 二次覆写的
-            -- 控件，悬停边框比改动前（`opts.alpha or 1`）更暗；`Skin:ControlState` 的悬停分支
-            -- 早就是"取 highlight 的色、alpha 自己给"，这里跟它对齐。
+            -- alpha 只从**常态那一份**取（opts.borderAlpha → edge 的 a），highlight 只贡献 RGB：GetHighlight 自带 a=0.5（高亮文字强度），当边框 alpha 会让悬停边框更暗。
             local r, g, b = BorderColor(opts)
             local _, _, _, a = Color:GetEdge()
             if hovered then
@@ -1650,11 +1379,7 @@ function Widget:Refresh(frame, opts)
             frame:SetBackdropBorderColor(r, g, b, ba)
         end
 
-        -- 面板 / 凹槽的装饰织纹也要跟着主题走（12-01 执行级抽样）：
-        -- Skin:Panel / Skin:Well 先 Widget:Theme(bg, ..) 登记（kind="frame"），之后才
-        -- BarWeave 把 weave 贴图与 alpha 记回 themed[frame]。上面的 "bar" 分支够不着
-        -- frame 类，以前换地图后大板 / 凹槽的斜纹会停在旧主题色，只有按钮在重涂。
-        -- 不传 blend：BarWeave 从 weaveBlend mark 读回 ADD，不会退回血条的 BLEND。
+        -- 面板 / 凹槽的装饰织纹也跟着主题走：themed 登的是 kind="frame"，上面的 "bar" 分支够不着（以前换地图后斜纹停在旧色）。不传 blend：BarWeave 从 weaveBlend mark 读回 ADD。
         if opts.weave and opts.weaveAlpha ~= nil then
             Widget:BarWeave(frame, { alpha = opts.weaveAlpha })
         end
@@ -1662,14 +1387,14 @@ function Widget:Refresh(frame, opts)
 end
 
 --- Give a themed frame a live border colour, or take it back with no colour.
--- Dynamic states (threat glow, hover) write here instead of SetBackdropBorderColor: the override is kept in the widget's theme entry, so a MONETUI_THEME_CHANGED repaint applies the same override rather than resetting to the global slot.  Returns false for a frame that was never themed.
+-- The override is kept in the widget's theme entry, so a MONETUI_THEME_CHANGED repaint applies the same override
+-- rather than resetting to the global slot.  Returns false for a frame that was never themed.
 function Widget:SetBorderState(frame, r, g, b, a)
     local opts = frame and themed[frame]
     if not opts then return false end
 
     if r then
-        -- The table is reused: the state layer repaints the border on every
-        -- pulse frame, and a fresh table each time would be pure garbage.
+        -- The table is reused: the state layer repaints the border on every pulse frame, a fresh table would be garbage.
         local state = opts.borderState
         if not state then
             state = { r = r, g = g, b = b, a = a }
@@ -1684,14 +1409,11 @@ function Widget:SetBorderState(frame, r, g, b, a)
     return true
 end
 
---- 悬停整块提亮（A5 / D +3）唯一的入口：把悬停态写进 widget 自己的主题条目，再重刷一次。
--- 和 `SetBorderState` 同一套理由：状态存在 `themed[frame]` 的 opts 里，所以
--- MONETUI_THEME_CHANGED 重涂时**重放的是悬停态**，不会被全局色盖回去；同一拍里
--- 背板（surface `hover`）和边框（highlight）一起动，调用点不用各写一份。
--- 只吃命名档，不在这里现算乘数（DESIGN-LANGUAGE §3）。
+--- 悬停整块提亮（A5 / D +3）的唯一入口：把悬停态写进 widget 自己的主题条目，再重刷一次。和 `SetBorderState`
+-- 同一套理由：状态存在 `themed[frame]` 的 opts 里，所以 MONETUI_THEME_CHANGED 重涂时**重放的是悬停态**；
+-- 同一拍里背板（hover）和边框（highlight）一起动。只吃命名档，不现算乘数。
 -- @return false 表示这个框没进过工厂（没登记），调用方自己退回原路径
--- 悬停短过渡的按需驱动（美术提升 ⑦）：只在 hoverFade 框状态切换的那 0.1 秒里挂，
--- 走 Profile 进 /mui perf 外部账；到端点自动摘掉，不在空闲时每帧空转。
+-- 悬停短过渡的按需驱动：只在 hoverFade 框状态切换的那一小段时间里挂，到端点自动摘掉，不在空闲时每帧空转。
 local HOVER_FADE_SEC = Math.FX.hoverFade
 local hoverTicker                      -- 复用同一个壳，避免每次 hover 都 CreateFrame
 local hoverActive = {}                 -- [frame] = true，正在过渡的框
@@ -1719,8 +1441,7 @@ local function HoverStep(_, elapsed)
     if done and hoverTicker then hoverTicker:SetScript("OnUpdate", nil) end
 end
 
---- 给**我们自己**的背板登记「悬停短过渡」（美术提升 ⑦）。只认 Widget:Theme 登过记的框，
---- 暴雪控件拿不到 themed 条目 ⇒ 返回 false、行为逐位不变。
+--- 给**我们自己**的背板登记「悬停短过渡」：只认 Widget:Theme 登过记的框，暴雪控件拿不到 themed 条目 ⇒ 返回 false。
 function Widget:EnableHoverFade(frame)
     local opts = frame and themed[frame]
     if not opts then return false end
@@ -1753,10 +1474,9 @@ function Widget:SetHoverLift(frame, on)
     return true
 end
 
---- Re-tint every widget created through the factory.
--- Also re-derives the backdrop geometry, not just the colours: edgeSize / insets are built from
--- Media:Mult(), so a UI scale change leaves them stale.  `rescale` is set by the UI_SCALE_CHANGED
--- handler; on an ordinary theme change only the colours move and the backdrop is left alone.
+--- Re-tint every widget created through the factory.  Also re-derives the backdrop geometry, not just the
+-- colours: edgeSize / insets come from Media:Mult(), so a UI scale change leaves them stale (`rescale` is set
+-- by the UI_SCALE_CHANGED handler; on an ordinary theme change only the colours move).
 function Widget:RefreshThemes(rescale)
     for frame, opts in pairs(themed) do
         if frame then
@@ -1798,13 +1518,9 @@ function Widget:ApplyBorder(frame, thickness, borderKey)
     return frame
 end
 
---- 光环类小按钮的 1px 主题边框重涂(共用点,review 2026-10-24 #4):
---- UnitFrames 的 AuraContainer 按钮(TintAuraButton)与 Nameplates 的 debuff 按钮色带
---- 原来各写一套。两类目标分叉:
---- - 带 Backdrop 的框体 → 交给 Widget:ApplyBorder(顺带重建几何,主题换色/缩放两用),
----   颜色忽略传参,恒走主题边框色(与 UF 现状一致);
---- - 纯 Texture(暴雪按钮的色带)→ 先垫白 texel 再 SetVertexColor:染色走顶点色,
----   主题_changed 之后可以重复重涂(沿用 LostBarBG 的那套道理,texel 不烧死)。
+--- 光环类小按钮的 1px 主题边框重涂(共用点):UnitFrames 的 AuraContainer 与 Nameplates 的 debuff 色带原本各写一套。
+--- 带 Backdrop 的框体 → 交给 Widget:ApplyBorder(顺带重建几何),颜色恒走主题边框色;
+--- 纯 Texture → 先垫白 texel 再 SetVertexColor(染色走顶点色,_CHANGED 之后可重复重涂,texel 不烧死)。
 --- r/g/b 缺省 = 当前主题边框色;pcall 全程兜底(受限环境这些目标可能暂时拿不到)。
 --- @return the target (for chaining), ok=nil when the target was unusable
 function Widget:TintIconBorder(target, r, g, b, a)
@@ -1818,7 +1534,9 @@ function Widget:TintIconBorder(target, r, g, b, a)
     return target
 end
 
---- Subtle hover highlight used by the modules: one shared driver breathes the border alpha every ~1.2 s between 40% and full while hovered -- the Andromeda "button hover animation" idea, run against our border slot so it reads as the Monet edge quietly pulsing.
+--- Subtle hover highlight used by the modules: one shared driver breathes the border alpha every ~1.2 s between
+--- 40% and full while hovered -- the Andromeda "button hover animation" idea, run against our border slot so it
+--- reads as the Monet edge quietly pulsing.
 local pulsing = setmetatable({}, { __mode = "k" })
 local PULSE_PERIOD = 1.2
 local pulseSubId = nil
@@ -1837,12 +1555,10 @@ local function RestoreBorder(frame)
     end
 end
 
---- IsMouseOver that can never raise.
--- This client declares IsMouseOver's return as SecretWhenAnchoringSecret: it is a SECRET boolean
--- whenever the frame's anchoring is secret (protected frames in combat, exactly when a threat pulse is
--- running).  pcall does not help -- the call succeeds and hands back a secret -- and `not secret` or
--- `secret and x` raises.  Every hover question in the addon goes through this one guarded answer.
--- The secret test has to come before ANY comparison: `value == nil` on a secret raises too.
+--- IsMouseOver that can never raise.  This client declares IsMouseOver's return as SecretWhenAnchoringSecret:
+-- it is a SECRET boolean whenever the frame's anchoring is secret (protected frames in combat), pcall does not
+-- help -- the call succeeds and hands back a secret -- and `not secret` / `secret and x` raise.  Every hover
+-- question goes through this one guarded answer; the secret test must come before ANY comparison.
 function Widget:IsMouseOver(frame)
     if not frame or type(frame.IsMouseOver) ~= "function" then return false end
     local ok, value = pcall(frame.IsMouseOver, frame)
@@ -1852,17 +1568,10 @@ function Widget:IsMouseOver(frame)
     return value and true or false
 end
 
---- 呼吸订阅只在**账上真有为悬停而呼吸的框**时存在（照 Nameplates:SyncGuard /
---- Tooltip:SyncJobs 的写法：计数归零就摘订阅）。
---- 以前两条都是错的：
----   * `Widget:Pulse` 每被调一次就 `pulseSubId = Scheduler:EveryFrame(PulseTick)`，
----     老 id 被覆盖、永不摘 —— 鼠标扫过一排背包格子（`Widget:Highlight` 的 OnEnter
----     每次都调 Pulse）就等于永久多挂 N 条每帧回调；
----   * `Widget:UnPulse` 反过来无条件摘整条订阅，两个格子同时呼吸时先离开的那个
----     会把还悬停着的那个的动画和收尾一起带走（边框永久停在半透明，而且没人再复位）。
---- tick 与 SyncPulse 互相引用（tick 清账要摘订阅、装订阅要拿 tick 当回调），
---- 所以先前置声明、再各写实现。写反了其中一个是**全局 nil**：静态闸门全绿，
---- 第一次悬停才炸（AGENTS「新增 helper 一律放在依赖之后」）。
+--- 呼吸订阅只在**账上真有为悬停而呼吸的框**时存在（照 Nameplates:SyncGuard 的写法：计数归零就摘订阅）。以前两条
+--- 都是错的：`Pulse` 每调一次就新挂一条每帧回调、老 id 被覆盖、永不摘（鼠标扫过一排背包格子 = 永久多挂 N 条）；
+--- `UnPulse` 又无条件摘整条订阅，先离开的那个会把还悬停着的动画和收尾一起带走（边框永久停在半透明）。
+--- tick 与 SyncPulse 互相引用，所以先前置声明、再各写实现：写反了其中一个是**全局 nil**，第一次悬停才炸。
 local PulseTick, SyncPulse
 
 --- Border breath tick, driven by the unified scheduler (batch B).
@@ -1895,8 +1604,8 @@ SyncPulse = function()
     end
 end
 
---- Start the border breath on a frame.  Public so hand-written hover scripts (the bag slots also drive a tooltip) can breathe exactly like Widget:Highlight -- one driver, one look.
---   r,g,b  hue to breathe;  amax peak alpha (default 1)
+--- Start the border breath on a frame.  Public so hand-written hover scripts (bag slots also drive a tooltip) breathe exactly like Widget:Highlight -- one driver, one look.
+--   r,g,b 色相;  amax 峰值 alpha（默认 1）
 function Widget:Pulse(frame, r, g, b, amax)
     if not frame or not frame.SetBackdropBorderColor then return end
     pulsing[frame] = { r = r, g = g, b = b, amax = amax or 1, t = 0 }
@@ -1904,8 +1613,7 @@ function Widget:Pulse(frame, r, g, b, amax)
     SyncPulse()
 end
 
---- Stop the breath and put the border back (dynamic state first).
---- 只摘**这一个框**：还有别的框在呼吸时订阅必须留着（见 SyncPulse）。
+--- Stop the breath and put the border back (dynamic state first); 只摘**这一个框**，别的框还在呼吸时订阅得留着。
 function Widget:UnPulse(frame)
     if not frame then return end
     pulsing[frame] = nil
@@ -1928,31 +1636,24 @@ function Widget:Highlight(frame, alpha)
     return frame
 end
 
---- The Monet button/slot "material": a seamless weave tile laid UNDER the content (this is the Andromeda/NDui "tiled backdrop texture" step, drawn from scratch) plus an ADD-blended top-lit gradient sheen (monet_barfill) OVER the content.
--- Both layers are tintable, so one theme colour drives the whole material; purely additive -- two texture regions, the frame itself untouched, which keeps it safe on Blizzard secure buttons.
--- Weave uses ADD blend (same as Andromeda's BackdropStripes): on a black 0.25 well it adds a faint cloth brightening instead of covering; the vertex alpha (default 0.25) is the strength.
---   opts.weaveAlpha / opts.alpha  strength of weave / sheen (defaults 0.25 / 0 -- the通透 style: no white wash, faint cloth only);  opts.r,g,b tint;  opts.weaveLayer,Sublevel / layer,Sublevel draw layers (BACKGROUND/2, OVERLAY/1)
--- 2026-12-01：织纹颜色从固定白改成 `Color:GetSurface("weave")`，与窗口大板 / 凹槽同色系；
--- 画笔挂独立弱表 slotPaints，Widget:RefreshThemes 末尾遍历重涂，只写顶点色、不碰几何与脚本
--- （AGENTS 禁用的全局 hooksecurefunc(SetPoint) 那套坚决不上）。opts.r/g/b 显式传入仍优先。
--- 主题色每次重涂都重新取，不缓存进闭包 —— 缓存会让换地图后按钮停在旧色。
+--- The Monet button/slot "material": a seamless weave tile UNDER the content plus an ADD-blended top-lit sheen OVER it.
+-- Both layers are tintable (one theme colour drives the material) and purely additive, so the frame itself is untouched —
+-- safe on Blizzard secure buttons.  Weave uses ADD so a low vertex alpha reads as cloth grain, not a grey wash.
+--   opts.weaveAlpha / opts.alpha 强度 (0.25 / 0 -- 通透风格：不上白纱，只有淡布纹);  opts.r,g,b 显式色;
+--   opts.weaveLayer,Sublevel / layer,Sublevel 绘制层 (BACKGROUND/2, OVERLAY/1)
+-- 织纹颜色取 `Color:GetSurface("weave")`，与窗口大板 / 凹槽同色系；画笔挂独立弱表 slotPaints，RefreshThemes 末尾
+-- 只重写顶点色、不碰几何与脚本。主题色每次重涂都重新取、**不缓存进闭包**（缓存会让换地图后按钮停在旧色）。
 function Widget:ButtonMaterial(frame, opts)
     if Marked(frame, "material") then return Marked(frame, "material") end
     opts = opts or {}
 
     local weave = frame:CreateTexture(nil, opts.weaveLayer or "BACKGROUND", nil, opts.weaveSublevel or 2)
-    -- Same fine 45° hatch as the bar ground, tiled 1 texel = 1 physical pixel: a 28px
-    -- button shows 28x28 texels of the 64px tile, so two neighbouring buttons continue
-    -- the same hatch instead of each squeezing a whole tile into its own square.
+    -- Same fine 45° hatch as the bar ground, tiled 1 texel = 1 physical pixel, so neighbouring buttons continue it.
     weave:SetTexture(Media.texture["monet_stripe_weave"], "REPEAT", "REPEAT")
     weave:SetAllPoints(frame)
-    -- ADD blend (Andromeda style): the hatch brightens the black well instead of painting over it,
-    -- so a low vertex alpha reads as faint cloth grain rather than a grey wash.
+    -- ADD blend: the hatch brightens the black well instead of painting over it, so a low vertex alpha reads as grain.
     weave:SetBlendMode("ADD")
-    -- 尺寸安全门（2026-12-01 Backdrop taint 判例，与 BarWeave 同源）：ButtonMaterial
-    -- 会套到暴雪的受保护按钮（收养的宠物条 / 姿态条），战斗中它们的 GetWidth()/GetHeight()
-    -- 是机密数。以前这里直接拿来做除法再传 SetTexCoord，会污染执行环境；改走 Secrets.Number，
-    -- 读不出就保留默认 0..1 铺满，等尺寸可读那趟再补正。同样不能在 PollWatch 里比较机密值。
+    -- 尺寸安全门（与 BarWeave 同源）：ButtonMaterial 会套到暴雪的受保护按钮，战斗中 GetWidth / GetHeight 是机密数；走 Secrets.Number，读不出保留默认 0..1。
     local function FitWeave()
         local okW, rawW = pcall(frame.GetWidth, frame)
         local okH, rawH = pcall(frame.GetHeight, frame)
@@ -1964,22 +1665,16 @@ function Widget:ButtonMaterial(frame, opts)
             0, math.max(0, fh / (mult * WEAVE_SIZE)))
     end
     FitWeave()
-    -- Action buttons are created at Blizzard's template size and resized to the user's
-    -- buttonSize later; re-fit so the hatch stays 1:1 at the final size.
-    --
-    -- **只有我们自己的框才挂 OnSizeChanged**：ButtonMaterial 也会套到**暴雪的受保护按钮**上
-    -- （收养的宠物条 / 姿态条），给它们写脚本槽等于把它们标脏，之后暴雪自己的
-    -- SetShown / 冷却刷新都会被判成"以 MonetUI 的名义执行"（AGENTS 的污染模型）。
-    -- 暴雪那一侧改用轮询比对尺寸：变了再 re-fit，同样保持 1:1。
+    -- Action buttons are created at Blizzard's template size and resized later; re-fit so the hatch stays 1:1.
+    -- **只有我们自己的框才挂 OnSizeChanged**：给暴雪的受保护按钮写脚本槽等于把它们标脏，之后它自己的
+    -- SetShown / 冷却刷新都算"以 MonetUI 的名义执行"。暴雪那一侧改用轮询比对尺寸（同样 1:1）。
     local fname = frame.GetName and frame:GetName()
     if type(frame.HookScript) == "function" and fname and fname:find("^MonetUI") then
         frame:HookScript("OnSizeChanged", FitWeave) -- TAINT-OK: 名字门控，只挂我们自己的框
     else
         local lastW, lastH
         Widget:PollWatch(frame, function()
-            -- 用闭包里的 frame（不用 self:）：test-skin-lua 会把 Widget.lua 里的 self:X
-            -- 当成 Widget 自己的方法去校验，而 GetWidth 是框体方法。
-            -- 同样先过 Secrets.Number 再比较：机密尺寸直接 ~= 比较也会污染执行环境。
+            -- 用闭包里的 frame（不用 self:）：test-skin-lua 会把 self:X 当成 Widget 方法去校验。先过 Secrets.Number。
             local okW, rawW = pcall(frame.GetWidth, frame)
             local okH, rawH = pcall(frame.GetHeight, frame)
             local w = okW and Secrets and Secrets.Number and Secrets.Number(rawW) or nil
@@ -1992,10 +1687,7 @@ function Widget:ButtonMaterial(frame, opts)
     end
     local weaveAlpha = opts.weaveAlpha or 0.25
     local function PaintWeave()
-        -- 主题色**每次重取**，绝不缓存进闭包：MONETUI_THEME_CHANGED 会回来重涂，
-        -- 把第一次的值存成 upvalue 就会永久停在旧主题（12-01 执行级抽样探针抓到：
-        -- vcCalls 递增但颜色不变 —— 重涂跑了，涂的还是旧色）。
-        -- 显式 opts.r/g/b 是调用方钉死的，优先且刷新时保持不变。
+        -- 主题色**每次重取**，绝不缓存进闭包：MONETUI_THEME_CHANGED 回来重涂时存成 upvalue 就永久停在旧主题。
         local cr, cg, cb
         if opts.r ~= nil then
             cr, cg, cb = opts.r, opts.g, opts.b
@@ -2005,17 +1697,14 @@ function Widget:ButtonMaterial(frame, opts)
         weave:SetVertexColor(cr or 1, cg or 1, cb or 1, weaveAlpha)
     end
     PaintWeave()
-    -- 主题重涂：单独挂在弱表上（**不写 themed[frame]** —— 这些按钮多半已被 Widget:Theme
-    -- 登记，覆盖会丢掉边框/底色的重涂条目）。只重涂我们自己的 texture 顶点色，
-    -- 不动暴雪按钮的几何 / 脚本 / hook。
+    -- 主题重涂单独挂弱表（**不写 themed[frame]** —— 这些按钮多半已被 Widget:Theme 登记，覆盖会丢边框/底色条目）。
     slotPaints[frame] = PaintWeave
 
     local sheen = frame:CreateTexture(nil, opts.layer or "OVERLAY", nil, opts.sublevel or 1)
     sheen:SetTexture(Media.texture["monet_barfill"])
     sheen:SetAllPoints(frame)
     sheen:SetBlendMode("ADD")
-    -- The sheen is a flat base colour too; the top-lit look comes from this gradient, not from the art.
-    -- Under ADD a dark end simply stops adding, so the button reads lit from above and neutral below.
+    -- The sheen is a flat base colour too; the top-lit look comes from this gradient (under ADD a dark end stops adding).
     Widget:TopLight(sheen)
     sheen:SetVertexColor(opts.r or 1, opts.g or 1, opts.b or 1, opts.alpha or 0)
 
@@ -2023,8 +1712,9 @@ function Widget:ButtonMaterial(frame, opts)
     return Marked(frame, "material")
 end
 
---- Soft drop shadow around a frame: four gradient strips reaching outward from the frame edge (opaque where they touch the frame, fading to nothing at the far side), tinted from the Monet ambient tone so it reads as a cool painted grey-blue.
--- Pure SetGradient geometry -- no texture ships for it and the fade direction is explicit per side, which a single edgeFile texture cannot guarantee (the Andromeda equivalent is one self-drawn ui-shadow-outline used as an edgeFile).
+--- Soft drop shadow around a frame: four gradient strips reaching outward from the frame edge (opaque where they touch
+-- the frame, fading to nothing at the far side), tinted from the Monet ambient tone.  Pure SetGradient geometry -- no
+-- texture ships, and the fade direction is explicit per side, which one edgeFile texture cannot guarantee.
 --   opts.size   reach, in physical pixels (default 6);  opts.alpha  opacity at the frame edge (default 0.55)
 function Widget:Shadow(frame, opts)
     if not frame then return nil end
@@ -2073,14 +1763,9 @@ function Widget:Shadow(frame, opts)
         return tex
     end
 
-    -- SetGradient puts minColor at the BOTTOM for VERTICAL and at the LEFT for HORIZONTAL.  So the
-    -- argument order depends on which end of the strip touches the frame, and the four strips do NOT
-    -- pair up the way it looks like they should:
-    --   top / bot are VERTICAL, anchored at the frame's top / bottom edge.  For top that edge is the
-    --   strip's BOTTOM (opaque end must be minC); for bot it is the strip's TOP (opaque end must be
-    --   maxC).  lef / rig are HORIZONTAL: for lef the frame edge is the RIGHT end (maxC), for rig the
-    --   LEFT end (minC).  Passing them the other way round fades the shadow from nothing at the window
-    --   edge to 0.55 alpha out in open space -- a halo instead of a contact shadow.
+    -- SetGradient: minColor at the BOTTOM for VERTICAL, at the LEFT for HORIZONTAL.  So the order depends on which end
+    -- touches the frame, and the strips do NOT pair up the obvious way: top = strip's BOTTOM → near first; bot = TOP →
+    -- near last; lef = RIGHT → near last; rig = LEFT → near first.  Swapped, it fades 0 → 0.55 outward: a halo.
     local top = Strip("VERTICAL", near, far,
         "TOPLEFT", sh, "TOPLEFT", 0, reach,
         "TOPRIGHT", sh, "TOPRIGHT", 0, reach)
@@ -2109,9 +1794,7 @@ function Widget:Shadow(frame, opts)
     return sh
 end
 
--- 像素环：一串小方块沿着框体的边缘跑。
--- 暴雪的宠物条用一圈旋转的"蚂蚁"（按钮的 AutoCastOverlay.Shine）提示自动施法；这个环把它替掉。
--- 全部是几何 + 纯色方块，不带贴图：颜色由主题给，粗细按物理像素算（任何 UI 缩放下都是同一个粗细）。
+-- 像素环：一串小方块沿框体边缘跑（替掉暴雪宠物条那圈旋转的"蚂蚁" AutoCastOverlay.Shine）；纯几何方块，不带贴图。
 local pixelGlows = setmetatable({}, { __mode = "k" })
 
 --- 沿正方形边框走一圈：d 是从左上角起、顺时针量出的边长距离，返回相对中心的 x / y。
@@ -2123,9 +1806,7 @@ local function SquarePoint(side, d)
     return -half, -half + (d - side * 3)
 end
 
---- 把一串方块摆到环上。
--- 动画环：头像素在前，尾巴依次往后（沿着跑动的反方向排），整串沿边框跑。
--- 静态环：方块等距铺满一圈，不动（自绘动作条关掉时的样子）。
+--- 把一串方块摆到环上。动画环：头像素在前、尾巴依次往后；静态环：等距铺满一圈、不动。
 local function LayoutPixelGlow(st)
     local side = st.side
     if not side or side <= 0 then return end
@@ -2153,8 +1834,7 @@ local function LayoutPixelGlow(st)
     end
 end
 
--- 一个驱动跑所有动画环：环自己在转，驱动只在有动画环的时候醒着（静态环铺一次就不再吃每帧开销）。
--- 迁到 Scheduler：有动画环时 EveryFrame 醒来，环清零时退回（注销订阅、主帧随之自 Hide）。
+-- 一个驱动跑所有动画环：环自己转，驱动只在有动画环时醒着（走 Scheduler，环清零就注销订阅）。
 local animatedGlows = 0
 local pixelGlowId = nil
 local function PixelGlowTick(elapsed)
@@ -2190,14 +1870,9 @@ function Widget:RefreshPixelGlow(frame)
 end
 
 --- 开启（或更新）一个框体的像素环。环画在框体自己的 ARTWORK 层：图标之上，按键提示之下。
---   opts.side     环的边长，单位是框体自己的单位（默认取框体宽度）
---   opts.scale    框体父链上的缩放：物理像素要靠它换算成框体单位
---   opts.static   true = 静态环（等距铺满一圈、不动），默认是沿边框跑的动画环
---   opts.pixel    一颗方块几物理像素（默认 2）；  opts.spacing  方块之间几物理像素（默认 3）
---   opts.count    动画环几颗方块（默认 7）；  opts.period  跑一圈几秒（默认 3.5）
---   opts.pitch    静态环的点距，物理像素（默认 4）；  opts.ringAlpha  静态环的透明度（默认 0.85）
---   opts.alpha    尾巴的透明度（默认 0.2）；  opts.headAlpha  头部的透明度（默认 1）
---   opts.r,g,b    颜色（默认取主题的 highlight 槽）
+--   opts.side 环边长（默认框宽）; opts.scale 父链缩放（物理像素换算用）; opts.static true = 静态环
+--   opts.pixel/spacing 方块尺寸/间距（默认 2/3）; opts.count/period 动画环颗数/圈速（默认 7/3.5）
+--   opts.pitch/ringAlpha 静态环点距/透明度（默认 4/0.85）; opts.alpha/headAlpha 尾/头透明度（默认 0.2/1）; opts.r,g,b
 function Widget:PixelGlow(frame, opts)
     if not frame then return end
     opts = opts or {}
@@ -2288,11 +1963,10 @@ function Widget:StopPixelGlow(frame)
 end
 
 --- An oil-painted brush underline (monet_brush_stroke) beneath `anchor` -- our version of Andromeda's gradient hairline.
--- The art carries its own colours (cream core / ochre rim / dark dry edge, five tones in all), so it is only faded, never re-tinted.
--- The texture is stretched between the two anchors and squeezed to `height`, and the art is drawn for exactly that:
--- there is no thickness taper (a taper would stretch into a long spike) and every variation along the length is an
--- integer number of periods, so the stroke stays a stroke at any width.
---   opts.gap  distance below the anchor, physical px (default 3);  opts.height  stroke height, physical px (default 9);  opts.alpha  (default 0.9)
+-- The art carries its own colours (cream core / ochre rim / dry edge, five tones), so it is only faded, never re-tinted.
+-- Stretched between the two anchors and squeezed to `height`: no thickness taper (a taper would stretch into a spike)
+-- and every lengthwise variation is an integer number of periods, so the stroke stays a stroke at any width.
+--   opts.gap 距锚点下方（默认 3 物理px）; opts.height 笔画高（默认 9）; opts.alpha (默认 0.9)
 function Widget:Rule(frame, anchor, opts)
     if not frame or not anchor then return nil end
     if Marked(frame, "rule") then return Marked(frame, "rule") end
@@ -2308,10 +1982,8 @@ function Widget:Rule(frame, anchor, opts)
     return tex
 end
 
---- A plain 1px rule (monet_hairline) stretched between two points -- the quiet sibling of Widget:Rule,
--- which draws the hand-painted brush underline.  Same "texture carries no direction" trick: the 256x1 art
--- is one opaque row, so it only reads as a hairline while the widget stays 1px tall; give it height and it
--- becomes a separator band, which is usually what you want anyway.
+--- A plain 1px rule (monet_hairline) stretched between two points -- the quiet sibling of Widget:Rule.  The 256x1 art
+-- is one opaque row, so it reads as a hairline only at 1px tall; give it height and it becomes a separator band.
 --   opts.alpha (default 0.55);  opts.anchor  anchor point pair, default TOPLEFT/TOPRIGHT
 function Widget:Hairline(frame, anchor, opts)
     if not frame or not anchor then return nil end
@@ -2322,25 +1994,19 @@ function Widget:Hairline(frame, anchor, opts)
     tex:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -(opts.gap or 1))
     tex:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -(opts.gap or 1))
     tex:SetHeight(Media:SnapUnit(1))
-    -- A hairline is the one place where texel snapping is unambiguously right: the image is a single
-    -- opaque row, so any sub-texel placement is pure blur.  Both setters are call:ok on this client.
-    -- (Animated fills want the opposite -- snapping makes a growing bar jump a pixel at a time --
-    -- which is why this is set per texture and not globally.)
+    -- A hairline is where texel snapping is unambiguously right: one opaque row, any sub-texel placement is blur (animated fills want the opposite, hence per texture).
     if tex.SetSnapToPixelGrid then pcall(tex.SetSnapToPixelGrid, tex, true) end
     if tex.SetTexelSnappingBias then pcall(tex.SetTexelSnappingBias, tex, 0) end
     local r, g, b = Color:GetEdge()
     tex:SetVertexColor(r, g, b, opts.alpha or 0.55)
-    -- Deliberately NOT Skin:Track()ed.  A hairline is drawn on one of our own frames, so there is no
-    -- Blizzard art to roll back; on Skin's undo list it would only make the Skins toggle hide our own
-    -- separators.  This used to call self:Track() -- but Track lives on Skin, not Widget, so every
-    -- call raised "attempt to call method 'Track' (a nil value)".
+    -- Deliberately NOT Skin:Track()ed: no Blizzard art to roll back, and on Skin's undo list the Skins toggle would hide it.
     Mark(frame, "hairline", tex)
     return tex
 end
 
---- Four brush ornaments on the frame corners (monet_corner), a small flourish Andromeda has no equivalent for -- its only chrome decoration is a gradient hairline.
--- The ornament lives on a child frame raised above the content level, so a window's own buttons can never bury the corners; it keeps the asset's painted two-tone (tinted only for opacity).
---   opts.size  edge length, physical px (default 16);  opts.alpha  (default 0.9);  opts.omit  corner names left bare, e.g. { "TOPRIGHT" } when a close button owns it
+--- Four brush ornaments on the frame corners (monet_corner), on a child frame raised above the content level so a
+-- window's own buttons can never bury them; the asset's painted two-tone is kept (tinted only for opacity).
+--   opts.size 边缘长（默认 16 物理px）; opts.alpha (默认 0.9); opts.omit 不画的角，如 { "TOPRIGHT" }（那颗钮占了位置）
 function Widget:Corners(frame, opts)
     if not frame then return nil end
     if Marked(frame, "corners") then return Marked(frame, "corners") end

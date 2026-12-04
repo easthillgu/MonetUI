@@ -7,9 +7,7 @@ local ADDON_NAME, ns = ...
 local Math = {}
 ns.Math = Math
 
---- 动效时长的单一来源（美术提升 ⑧）：出现 / 停留 / 消失三段节奏收在一张表里，
---- 各模块引用它、不再自写魔法数；数值就是各模块现役值，收口这一步零视觉变化。
---- 颜色不在这里 —— 一律从 Color 的主题槽取（DESIGN-LANGUAGE §3）。
+--- 动效时长的单一来源（出现 / 停留 / 消失三段）；颜色不在这里 —— 一律从 Color 的主题槽取。
 Math.FX = {
     fadeIn      = 0.15,  -- Toast 淡入
     fadeOut     = 0.25,  -- Toast 淡出
@@ -110,8 +108,7 @@ function Math:RGBToHex(r, g, b)
     return string.format("%02x%02x%02x", r, g, b)
 end
 
---- "#rrggbb" / "rrggbb" -> 0..1 的 r,g,b；非法返回 nil（调用点走兜底）。
---- Skin 的聊天页签色与配置面板的色板都走这一个漏斗（曾经两边各抄了一份）。
+--- "#rrggbb" / "rrggbb" -> 0..1 的 r,g,b；非法返回 nil（调用点走兜底）。Skin 页签色与配置色板共用这一个漏斗。
 function Math:HexToRGB(hex)
     if type(hex) ~= "string" then return nil end
     local h = hex:gsub("#", "")
@@ -121,8 +118,7 @@ function Math:HexToRGB(hex)
     return tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255
 end
 
---- 1234 -> "1.2K", 1500000 -> "1.5M", 42 -> "42".
--- style = "cn" switches to the Chinese 万 / 亿 scale: 12345 -> "1.2万", 1.5e8 -> "1.5亿".
+--- 1234 -> "1.2K", 1500000 -> "1.5M"；style = "cn" 走 万 / 亿 刻度（12345 -> "1.2万"）。
 function Math:ShortNumber(value, decimals, style)
     value = tonumber(value)
     if not value then return "0" end
@@ -211,8 +207,7 @@ function Math:DurationText(seconds)
 end
 
 --- Seconds until the displayed value next changes.
---- `half` = true : the display rounds to the nearest bucket (change at k*bucket + bucket/2)
---- `half` = false: the display floors to the bucket            (change at k*bucket)
+--- half = true: 显示四舍五入到桶（k*bucket + bucket/2 处变）；half = false: 向下取整（k*bucket 处变）。
 local function TimeToNextChange(seconds, bucket, half)
     local boundary
     if half then
@@ -225,13 +220,9 @@ local function TimeToNextChange(seconds, bucket, half)
     return wait
 end
 
---- Action-bar countdown text with two tunable clock switches (TenthTH / MmssTH):
----   seconds < tenthsTH  -> one decimal        ("4.3")
----   seconds >= mmssTH   -> mm:ss / h:mm / d   ("1:05", "2:05", "3d")
----   otherwise           -> the existing compact DurationText ("42", "59m")
---- tenthsTH / mmssTH <= 0 disables that switch.
---- Returns: valueText, suffix, secondsUntilTheTextChanges, bucket.
---- bucket is "seconds" | "minutes" | "hours" | "days" so the caller can tint it.
+--- Action-bar countdown text, two tunable clock switches:
+---   seconds < tenthsTH -> 一位小数 ("4.3")；seconds >= mmssTH -> mm:ss / h:mm / d ("1:05", "3d")；否则紧凑 DurationText ("42", "59m")；阈值 <= 0 = 关掉。
+--- Returns: valueText, suffix, secondsUntilTheTextChanges, bucket（"seconds"|"minutes"|"hours"|"days"，供调用方上色）。
 function Math:Countdown(seconds, tenthsTH, mmssTH)
     seconds = tonumber(seconds)
     if not seconds or seconds < 0 then return "", "", nil, nil end
@@ -283,10 +274,7 @@ function Math:Percent(current, maximum, decimals)
     return tonumber(string.format("%." .. (decimals or 0) .. "f", current / maximum * 100))
 end
 
---- Cut a UTF-8 string down to `limit` CHARACTERS, appending "..." when anything was dropped.
--- Walks the character boundaries instead of using string.sub: a byte-wise cut can land inside a
--- Chinese character, and the font then draws a broken glyph.  A string that already fits is
--- returned as-is, so callers pay nothing for the common case.
+--- Cut a UTF-8 string to `limit` CHARACTERS + "..."：按字符边界走（按字节切会落在汉字中间，画出破字形），够了就原样返回。
 function Math:Shorten(str, limit, dots)
     if type(str) ~= "string" then return str end
     limit = tonumber(limit)
@@ -305,11 +293,9 @@ function Math:Shorten(str, limit, dots)
     return str:sub(1, pos - 1) .. (dots and "..." or "")
 end
 
---- "Lady Sylvanas Windrunner" -> "L. S. Windrunner": every word but the last becomes an initial.
--- A Chinese name carries no spaces, so this leaves it alone -- Math:Shorten is what caps those.
+--- "Lady Sylvanas Windrunner" -> "L. S. Windrunner"：除最后一个词外都缩成首字母；中文名无空格，原样留下（长度上限交给 Shorten）。
 function Math:AbbrName(name)
     if type(name) ~= "string" then return name end
-    -- The capture keeps the whole first character (lead byte plus its continuation bytes) and drops
-    -- its own trailing space, so each word collapses to "X. ".
+    -- 捕获组保留整个首字符（前导字节 + 其后续字节）并吃掉自己的尾随空格，每个词收缩成 "X. "。
     return (name:gsub("(%s?)(.[\128-\191]*)%S+%s", "%2. "))
 end

@@ -1,17 +1,7 @@
 -- Utils/ModuleDefs.lua
--- 模块清单的**唯一来源**：默认开关、配置面板分组、中文名都在这里写一次。
---
--- 为什么放在 Utils 而不是 Config：Utils.xml 在 Core.lua 之前加载，而 Core 在加载期就要
--- 用这张表投影出 DEFAULTS.modules；Config 在 Core 之后，来不及喂它。这里只放纯数据，
--- 加载期不碰任何 ns:Xxx() 接口（那些方法要到 Core 才存在）。
---
--- 字段：
---   key     必须和 Modules/** 里 `ns:Register("Key", M)` 的名字逐字相同。
---   default 显式写 true/false —— 不再靠 IsModuleEnabled 的 "nil ≠ false 当开" 隐式默认，
---           否则玩家关一次落盘 false、重开又写出 true（true ≠ 默认 nil，StripDefaults 清不掉）。
---   group / label 两者齐全 = 进配置面板的模块管理页（顺序 = 本表顺序）。
---   没有 group/label 的两种：ownToggle = 面板上有自己的专属开关（BossFrames/GroupFrames），
---   dev = 仅开发版（release 的 strip-dev 会把注册文件摘掉，玩家没有也不需要开关）。
+-- 模块清单的唯一来源：默认开关、配置面板分组、中文名都只在这里写一次。
+-- 为什么在 Utils：Utils.xml 先于 Core.lua 加载，Core 加载期就要用这张表投影 DEFAULTS.modules；这里只放纯数据，不碰 ns:Xxx()（那些要到 Core 才有）。
+-- 字段：key 必须与 ns:Register("Key", M) 逐字相同；default 必须显式 true/false（靠 nil 当开会把玩家关掉的又写成 true，StripDefaults 清不掉）；group+label 齐全才进面板（顺序 = 本表顺序）；ownToggle = 有专属开关；dev = 仅开发版（release 的 strip-dev 摘掉注册文件）。
 local ADDON_NAME, ns = ...
 
 local defs = {

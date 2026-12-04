@@ -1,38 +1,15 @@
 -- Utils/Scheduler.lua
--- Unified frame-driven scheduler (batch B design, TODO 2.1).
--- One master frame replaces the ad-hoc `CreateFrame("Frame")` + `SetScript("OnUpdate")`
--- driver frames that each feature used to build for itself (Widget pulse, action-bar park
--- watch, minimap pins, combat text driver, ...). Subscriptions are interval-driven; an
--- intervalMs of <= 0 registers an "every frame" subscription whose callback receives the
--- master frame's elapsed time. The master frame shows when work exists and hides again
--- once the last subscription is gone, so an idle addon costs one hidden frame.
---
--- 三条纪律（2026-11-03 上线前补的）：
---   1) 回调一律 pcall 包住：一个订阅抛错不能吞掉同拍其余订阅（以前姓名板守卫一抛，
---      鼠标提示的兜底扫描当拍就没跑）。失败只印第一条 + 第二条说明"后续被静默"，
---      计数留着给诊断读 —— 照 EventBus 的做法，不刷屏。
---   2) 回调里再注册订阅 = 遍历中往表里插键，Lua 5.1 明说是未定义行为。新订阅先攒进
---      `pending`，下一拍并入，本拍不跑。
---   3) 单位只在入口换算一次：`intervalMs` 收毫秒、`elapsed` 是秒（历史 bug 745164a）。
---   4) 回调签名只能是 `(elapsed)` —— 本调度器投**一个**参数，不像 SetScript 的
---      `(self, elapsed)`。2026-11-07 判例：Cursor 把 OnUpdate 换成 EveryFrame 时签名没跟着改，
---      `_` 吃掉 dt、`elapsed` 恒 nil、`clock` 永不前进，拖尾整条消失、零报错零卡顿。
---      闸门：`node tools/scheduler-callback-probe.js`（R1 形参 ≤1 / R2 冒号方法不许裸名传）。
---   5) 注册必须带显式标签：`Every(ms, fn, "模块:用途")`。本客户端没有 `debug` 表（1.60.1 实测
---      `debug=false`），拿不到源码位置，标签是 `/mui perf` 里唯一能回答「#5 是谁」的东西。
---      同一条闸门的 R4 会拦下匿名注册。
+-- 统一帧驱动调度器：一个主帧替掉各功能自建的 OnUpdate 驱动帧；intervalMs <= 0 = 每帧订阅（回调收 elapsed，秒），有活才 Show、最后一个订阅走了就 Hide。
+-- 纪律 ①-③：回调一律 pcall（一路抛错不能吞掉同拍其余订阅，失败只印前两条）；回调里再注册 = 遍历中插键（Lua 5.1 未定义）⇒ 先进 pending 下一拍并入；intervalMs 收毫秒、elapsed 是秒，只在入口换算一次。
+-- 纪律 ④-⑤：回调签名只能是 `(elapsed)`（本调度器只投一个参数，不像 SetScript 的 (self, elapsed)）；注册必须带标签 `Every(ms, fn, "模块:用途")` —— 本客户端无 debug 表，标签是 /mui perf 里唯一能回答「#5 是谁」的东西。
 
 local ADDON_NAME, ns = ...
 
 local Scheduler = {}
 ns.Scheduler = Scheduler
 
---- 诊断数据面的版本号（`/mui perf` 会打出来）。每次改 Snapshot 行结构或账本语义就 +1，
---- 用途很具体：2026-11-07 出现过「以为装上了新代码、其实客户端还在跑旧版」的一轮误读
----（凭证：输出里没有新增的 `@ 文件:行` 字段）。有版本号就不必靠猜字段。
----   1 = 只有订阅明细 + 聚合
----   2 = 加外部驱动账（Profile / ExternalSnapshot）+ Snapshot 行带 where 来源
----   3 = where 换成注册处显式传的 tag（本客户端无 debug 表，自动取源不可行，见下）
+--- 诊断数据面版本号（`/mui perf` 会打出来）：每次改 Snapshot 行结构或账本语义就 +1 —— 避免「以为装了新代码、其实还在跑旧版」，不必靠猜字段。
+--- 1 = 订阅明细 + 聚合；2 = 加外部驱动账（Profile / ExternalSnapshot）+ Snapshot 行带 where；3 = where 换成注册处显式传的 tag。
 Scheduler.diagRev = 3
 
 local masterFrame, masterAnim = nil, nil
@@ -46,16 +23,12 @@ local ticking = false
 local failures = {}   -- id -> 这一路被静默掉的失败次数
 local timings = {}    -- id -> { calls, cost, max }（秒）
 
--- 聚合账：逐路明细在注销时删掉（id 单调递增，留着就是每次注册攒一行垃圾永不回收），
--- 总数留在 totals 里，`Scheduler:Count()` 的第二返回值读它。
+-- 聚合账：逐路明细在注销时删掉（id 单调递增，留着就是每次注册攒一行永不回收的垃圾），总数留在 totals 里，`Count()` 的第二返回值读它。
 local totals = { calls = 0, cost = 0, failures = 0 }
 
---- 外部计时账（#42 收尾，2026-11-07）。Widget 的三张 watch 表（hover / show / poll）
---- 不是本表的订阅 —— 它们各自建帧、没有 id 也没有 intervalSec —— 但同样要能在
---- `/mui perf` 里看到。**以前它们完全不可见**，于是"找最贵的一路"这个用途只对
---- 在册的几路成立（实测在册 3 路，而全仓自建 OnUpdate 驱动 50 处）。
---- 为什么另开一本而不是塞进 timings：Snapshot 的行格式按订阅写死（intervalSec /
---- everyFrame），混进字符串 key 会让 PrintStats 的 `%d` 直接抛错。数据面分开、打印时合并。
+--- 外部计时账：Widget 的三张 watch 表（hover / show / poll）不是本表的订阅（各自建帧、没有 id 也没有 intervalSec），
+--- 但同样要能在 `/mui perf` 里看到 —— 全仓自建 OnUpdate 驱动有 50 处，只看在册订阅等于瞎。
+--- 另开一本而不塞进 timings：Snapshot 行格式按订阅写死，混进字符串 key 会让 PrintStats 的 `%d` 直接抛错；数据面分开、打印时合并。
 local external = {}   -- key -> { label, calls, cost, max }（秒）
 
 local function RecordExternal(key, label, dt)
@@ -74,9 +47,8 @@ local function HasWork()
     return next(subs) ~= nil or next(pending) ~= nil
 end
 
---- 失败记账。`dead` = 回调跑完之后这一路已经不在册（回调自己把自己注销了）：
---- 那时 `failures[id]` 刚被 Unregister 清掉，再写一笔就会把它复活成"僵尸行"，
---- 所以只进聚合账 + 打一条，不落明细。
+--- 失败记账。`dead` = 回调跑完之后这一路已经不在册（回调自己把自己注销了）：那时 `failures[id]` 刚被 Unregister 清掉，
+--- 再写一笔就会把它复活成"僵尸行"，所以只进聚合账 + 打一条，不落明细。
 local function ReportFailure(id, err, dead)
     totals.failures = totals.failures + 1
     if dead then
@@ -93,11 +65,9 @@ local function ReportFailure(id, err, dead)
     end
 end
 
---- 计时源（#42，11-05 实机）：`GetTime()` 的粒度量不到一帧里的微小差值 ——
---- `/mui perf` 在 1.60 上每一路都是 `累计 0.000s · 峰值 0.000s`（18083 次调用全归零），
---- 于是"找最贵的一路"这个用途整个失效。这台客户端有 `debugprofilestop`
---- （实测 `type=function`、返回**毫秒**且带四位小数：`83597232.4398`）⇒ 优先用它，
---- 没有才退回 `GetTime`。两者都读不到就不计时，一个回调都不许因为仪表而抛。
+--- 计时源：`GetTime()` 的粒度量不到一帧里的微小差值（1.60 上每一路都是 累计 0.000s / 峰值 0.000s，18083 次调用全归零），
+--- 「找最贵的一路」整个失效。这台客户端有 `debugprofilestop`（type=function、返回**毫秒**且带四位小数）⇒ 优先用它，没有才退 GetTime。
+--- 两者都读不到就不计时：一个回调都不许因为仪表而抛。
 local HaveProfileStop = type(_G.debugprofilestop) == "function"
 
 local function Now()
@@ -127,8 +97,7 @@ local function RecordCost(id, dt)
     totals.cost = totals.cost + dt
 end
 
---- pcall 在这里、不在调用点：一个订阅的失败不能影响同拍其余订阅。
---- 保持原有语义：每帧订阅收 elapsed，定频订阅**不收参数**（有的回调看 `...`）。
+--- pcall 在这里、不在调用点：一个订阅的失败不能影响同拍其余订阅。每帧订阅收 elapsed，定频订阅**不收参数**（有的回调看 `...`）。
 local function Invoke(id, sub, elapsed)
     local before = Now()
     local ok, err
@@ -138,10 +107,8 @@ local function Invoke(id, sub, elapsed)
         ok, err = pcall(sub.fn)
     end
     local after = Now()
-    -- 回调可能**把自己注销**（Toast 播完就把动画订阅摘掉）：那一拍 Unregister 刚把
-    -- `timings[id]` / `failures[id]` 删掉，这里再记一笔就会把它们复活成"僵尸账"
-    -- —— calls 停在 1、永不更新、也不会被清掉，而且在 /mui perf 里照样占一行（静默）。
-    -- 所以只在**仍活着**时落明细；已经死了的那条，错误照旧报（见 ReportFailure 的 dead）。
+    -- 回调可能**把自己注销**（Toast 播完就摘掉动画订阅）：那一拍 Unregister 刚把 `timings[id]` / `failures[id]` 删掉，
+    -- 这里再记一笔就会把它们复活成"僵尸账"（calls 停在 1、永不更新，在 /mui perf 里照样占一行）。只在**仍活着**时落明细，错误照旧报。
     if sub.active then
         RecordCost(id, (before and after) and (after - before) or nil)
     end
@@ -190,9 +157,8 @@ local function GetMaster()
         masterFrame = CreateFrame("Frame")
         masterFrame:Hide()
         masterFrame:SetScript("OnUpdate", function(_, elapsed) MasterTick(elapsed) end)
-        -- 没有每帧订阅时，用 AnimationGroup 的 OnLoop 每 0.05s 驱动一次；
-        -- 客户端在两次回调之间不跑 Lua，比起 OnUpdate 每帧空转省一大截。
-        -- 有每帧订阅（光标拖尾 / 提示框跟随）时仍切回 OnUpdate，保住 60Hz 手感。
+        -- 没有每帧订阅时用 AnimationGroup 的 OnLoop 每 0.05s 驱动一次：客户端在两次回调之间不跑 Lua，
+        -- 比 OnUpdate 每帧空转省一大截。有每帧订阅（光标拖尾 / 提示框跟随）时仍切回 OnUpdate，保住 60Hz 手感。
         masterAnim = masterFrame:CreateAnimationGroup()
         masterAnim:SetLooping("REPEAT")
         local step = masterAnim:CreateAnimation()
@@ -241,21 +207,12 @@ local function SyncRunning()
     masterRunning = false
 end
 
---- `intervalMs` 是**毫秒**（调用点都按毫秒写），而 OnUpdate 给的 `elapsed` 是**秒** ——
---- 所以在这里换算一次存成秒。以前直接把 250 当阈值存进去，和秒级累加器比，
---- 等于"250 秒一次"：姓名板守卫和鼠标提示兜底扫描都写的是 250，实际几分钟才跑一拍，
---- 而且不报错、看起来还在工作（AGENTS：单位混用的症状不是"差一点"）。
---- 订阅标签，只用于诊断：`/mui perf` 里 `#5` 这种编号本身说明不了任何事
----（2026-11-07 实机：#5 640 次调用累计 0.70s、平均 1.1ms/次，全仓没人知道它是谁）。
----
---- 为什么最终走「注册处显式传标签」而不是自动取源码位置：本客户端（1.60.1 / build 70862）
---- **根本没有 `debug` 表** —— `/mui perf diag` 实测 `debug=false · getinfo=false`。
---- 先前两版分别试过「按栈层取」和「按函数取」，都只返回 nil，白花了两轮实机验证。
---- 所以标签改由调用点写：`Scheduler:Every(100, fn, "控件:悬停轮询")`。
---- 下面 WhereOf 只作为「有 debug 的客户端」的兜底，本客户端恒 nil，不要再指望它。
---- 裸名 `debug` 会被 `tools.wuxian.check` 判成 missing-lib（误报：我们本来就有 type 守卫，
---- 取不到就早退）。所以只取一次、用一个 local 持有：行为完全不变，只是让静态闸门
---- 看得见"先探后用"，0 错误的那条验收线才成立。
+--- `intervalMs` 是**毫秒**（调用点都按毫秒写），而 OnUpdate 给的 `elapsed` 是**秒** —— 只在这里换算一次。
+--- 直接把 250 当阈值存进去 = 「250 秒一次」：姓名板守卫和鼠标提示兜底扫描实际几分钟才跑一拍，且不报错、看起来还在工作。
+--- 标签只用于诊断：`/mui perf` 里 `#5` 这种编号说明不了任何事。为什么由注册处显式传、而不是自动取源码位置：
+--- 本客户端（1.60.1 / 70862）**根本没有 `debug` 表**（实测 debug=false · getinfo=false），「按栈层取」「按函数取」两版都只返回 nil；
+--- 下面 WhereOf 只作「有 debug 的客户端」的兜底，本客户端恒 nil。裸名 `debug` 会被 `tools.wuxian.check` 判成 missing-lib，
+--- 所以只 rawget 一次用 local 持有：行为不变，只是让静态闸门看得见「先探后用」。
 local debugLib = rawget(_G, "debug")
 
 local function WhereOf(fn)
@@ -271,8 +228,7 @@ local function WhereOf(fn)
     return string.format("%s:%d", name, line)
 end
 
---- 诊断能力自检（`/mui perf diag`）。上面那版按栈层取来源在本客户端返回空，
---- 事后靠猜；以后遇到「诊断字段是空的」，先跑这个看客户端到底给了什么。
+--- 诊断能力自检（`/mui perf diag`）：遇到「诊断字段是空的」，先跑这个看客户端到底给了什么。
 function Scheduler:ProbeDebug()
     local out = {
         hasDebug = type(debugLib) == "table",
@@ -356,13 +312,9 @@ function Scheduler:Count()
     }
 end
 
---- 给「按需挂 / 摘的 OnUpdate 驱动」套一层计时壳（#42 收尾，2026-11-07）。
---- 为什么这些驱动不搬进订阅表：施法条、名板投射条、属性面板、滚动条拖动都是
---- **只在干活的那段时间存在**的每帧回调，搬成常驻订阅就变成空闲也每帧空转；
---- 但它们恰恰是战斗中最密的每帧路径，在 `/mui perf` 里完全看不见同样说不过去。
---- 于是：驱动照旧自己 `SetScript("OnUpdate", Scheduler:Profile(key, label, fn))`，
---- 挂上期间每一拍记一笔到 `external` 账（数据面与订阅表分开 —— Snapshot 的行格式
---- 按 intervalSec 写死，字符串 key 混进去会让 PrintStats 的 `%d` 直接抛错）。
+--- 给「按需挂 / 摘的 OnUpdate 驱动」套一层计时壳。施法条、名板投射条、属性面板、滚动条拖动都是**只在干活时存在**的每帧回调：
+--- 搬成常驻订阅会空闲也每帧空转，但它们恰恰是战斗中最密的每帧路径，所以驱动照旧自己 SetScript("OnUpdate", Scheduler:Profile(key, label, fn))，
+--- 挂上期间每拍记一笔到 external 账（与订阅表分开：Snapshot 行格式按 intervalSec 写死，字符串 key 会让 PrintStats 的 `%d` 抛错）。
 --- 壳**不 pcall、不吞错、不改参数**：原回调抛错照旧冒到客户端，那是既有行为。
 function Scheduler:Profile(key, label, fn)
     if not key or type(fn) ~= "function" then return fn end
@@ -391,9 +343,7 @@ function Scheduler:ExternalSnapshot()
 end
 
 --- 清零全部计时账（订阅明细 + 聚合 + 外部驱动），**不动订阅本身**。
---- 为什么需要：峰值（max）是历史最高，改完一处想看"现在多少钱"时不清零就永远读的是旧尖峰。
---- 2026-11-07 InfoBar 内存块那次 24.5ms 就是靠清零前后对比才确认是它（累计约 2×24ms、
---- 其余 540 帧近乎 0 ⇒ 每 5 秒固定掉一帧）。
+--- 峰值（max）是历史最高：改完一处想看「现在多少钱」不清零就永远读旧尖峰（InfoBar 那次 24.5ms 就是靠清零前后对比才确认是它）。
 function Scheduler:ResetCosts()
     for id in pairs(timings) do timings[id] = nil end
     for id in pairs(failures) do failures[id] = nil end
@@ -401,8 +351,7 @@ function Scheduler:ResetCosts()
     totals.calls, totals.cost, totals.failures = 0, 0, 0
 end
 
---- 逐路数据面（`/mui perf` 命令本体不在这次范围内，先把账做出来）。
---- 按累计耗时排序，最贵的在最前面；只读，不改任何状态。
+--- 逐路数据面：按累计耗时排序（最贵的在最前），只读、不改任何状态。
 function Scheduler:Snapshot()
     local rows = {}
     for id, sub in pairs(subs) do
