@@ -278,6 +278,9 @@ local function WindowShowPass(frame)
     pcall(M.SkinScrollsIn, M, frame)
     pcall(Skin.HidePortraits, Skin, frame)
     pcall(Skin.WatchMaximizeMinimize, Skin, frame)
+    -- 画面类子树（模型 / 场景）在 LoD 窗口里是"第一次显示才出生"的：这里再认一次，
+    -- 认到就把整棵摘掉（类型判定有缓存，重复进来只是一次查表）。
+    pcall(M.ExemptContent, M, frame)
     IconPass(frame)
 end
 
@@ -465,6 +468,89 @@ local function UnreadableDesc(frame)
     return ("%s · 父链 %s"):format(kind, #parents > 0 and table.concat(parents, " ← ") or "读不出")
 end
 
+--- 单个物品格按钮的铺平 / 裁切 / 品质边。图标扫与大扫（`SweepNode`）共用的**唯一**实现：
+--- 以前这段内联在 `IconWidgetsIn` 的循环里，合并遍历要么复制一份（两份会漂），要么就只能继续分开走两遍。
+local SkinIconButton
+
+--- ---------------------------------------------------------------------------
+--- 单趟合并深扫（算法层）
+--- 旧版一条 deep pass = 四棵独立递归：按钮（`SkinButtonsIn`，1 层 / 可到 deepRows）、滚动条
+--- （`SkinScrollsIn`，3 层）、滑块（`SkinSlidersIn`，1 层）、图标（`IconWidgetsIn`，4 层）。
+--- 同一棵子树被走四遍，每个节点各取一次 `GetChildren` —— 每次都是一次 pcall + 一张新表
+--- （对象多的窗口一秒几百张）。合并成一趟 DFS 之后：
+---   * 节点访问量 ≈ 四者取最大值（原来是相加），临时表分配约降到 1/4；
+---   * 节点类型只问一次（`SubKind` 已做一次性缓存）；
+---   * 豁免 / 别家插件子树只在**进入前**判一次，原来要在四条递归里各判一次。
+--- 每个节点做的事与原版逐条对齐（含 `SkinScrollsIn` 只认精确 "Button"、图标扫只沿 Frame 下潜）。
+--- 深度档按"离 root 几层"计：按钮默认 1 层、滚动条 3 层、图标 5 层 —— 旧 `IconWidgetsIn` 的
+--- 入口判据是 `depth > 4`，而它从 0 起算、进来先处理一层再递归，实际扫到的正是第 5 层。
+local ICON_MAX_DEPTH   = 5
+local SCROLL_MAX_DEPTH = 3
+
+local function SweepNode(child, kind, isButton, depth, controlOpts, withInfo, btnDepth)
+    -- ① 按钮扫（`M:SkinButtonsIn` 同序同判；物品格跳过）
+    if depth <= btnDepth then
+        if kind == "RadioButton" then
+            pcall(Skin.RadioButton, Skin, child, controlOpts)
+        elseif kind == "CheckButton" then
+            pcall(Skin.CheckButton, Skin, child, controlOpts)
+        elseif isButton then
+            local okItem, isItem = pcall(LooksLikeItemButton, child)
+            if not okItem or not isItem then pcall(Skin.Button, Skin, child, controlOpts) end
+        end
+    end
+
+    -- ② 滚动条扫（`M:SkinScrollsIn` 同判：ScrollFrame / atlas 箭头 / ScrollBox 的 `.Thumb`）
+    if depth <= SCROLL_MAX_DEPTH then
+        if kind == "ScrollFrame" then
+            pcall(Skin.ScrollFrame, Skin, child)
+        elseif kind == "Button" then
+            pcall(Skin.ScrollArrowButton, Skin, child)
+        elseif child.Thumb then
+            pcall(Skin.ScrollThumb, Skin, child.Thumb)
+        end
+    end
+
+    -- ③ 滑块：原版只看直接子层，这里保持一致（滑块都挂在容器第一层）
+    if depth == 1 and kind == "Slider" then
+        pcall(Skin.Slider, Skin, child)
+    end
+
+    -- ④ 图标铺平：原版只认精确 "Button"（EventButton 之类不进），只沿 Frame 下潜
+    if depth <= ICON_MAX_DEPTH and kind == "Button" then
+        pcall(SkinIconButton, child, withInfo)
+    end
+end
+
+--- 一趟走完四类补扫。返回访问过的节点数（对账用：改前四棵加起来 vs 现在这一趟）。
+local function SweepTree(root, controlOpts, withInfo, btnDepth)
+    if not root or type(root.GetChildren) ~= "function" then return 0 end
+    btnDepth = tonumber(btnDepth) or 1
+    local visited = 0
+    local walk
+    walk = function(node, depth)
+        local ok, kids = ns.Widget:ChildrenOf(node)
+        if not ok or type(kids) ~= "table" then return end
+        for i = 1, #kids do
+            local child = kids[i]
+            -- 豁免 / 别家插件子树：整棵不进（合并之后这是**唯一**一次判定机会）
+            if not ns.Widget:IsWalkExempt(child) and not ns.Widget:IsForeignFrame(child) then
+                local kind, isButton = SubKind(child)
+                if kind ~= nil then
+                    visited = visited + 1
+                    SweepNode(child, kind, isButton, depth, controlOpts, withInfo, btnDepth)
+                    local descend = depth < btnDepth or depth < SCROLL_MAX_DEPTH
+                    if not descend and depth < ICON_MAX_DEPTH and kind == "Frame" then descend = true end
+                    if descend then walk(child, depth + 1) end
+                end
+            end
+        end
+    end
+    walk(root, 1)
+    return visited
+end
+ns.SweepTree = SweepTree      -- 诊断 / 离线对账入口
+
 function M:SweepDeep(frame, controlOpts, withInfo, rowDepth)
     if not frame or type(frame.GetChildren) ~= "function" then return end
     -- 读不出可见性 = forbidden 对象（被引擎接管的安全框）：挂常驻轮询只会永远检不回来。
@@ -481,12 +567,8 @@ function M:SweepDeep(frame, controlOpts, withInfo, rowDepth)
     -- 轮询里的抛错不在任何 Apply 的 pcall 保护下，而且每秒一次 —— 自己吞，并借
     -- Skin:WarnOnce 报名字（受限框读 GetChildren 就会被拒）。
     local sweep = function()
-        local ok, err = pcall(function()
-            M:SkinButtonsIn(frame, controlOpts, rowDepth)
-            M:SkinScrollsIn(frame)
-            M:SkinSlidersIn(frame)
-            M:IconWidgetsIn(frame, nil, withInfo)
-        end)
+        if not M.active then return end
+        local ok, err = pcall(SweepTree, frame, controlOpts, withInfo, rowDepth)
         if not ok then
             -- 名字走 Widget 那本账：这个框变 forbidden 之后 GetName 自己也会抛。
             local label = Widget:FrameLabel(frame)
@@ -499,7 +581,9 @@ function M:SweepDeep(frame, controlOpts, withInfo, rowDepth)
     if fd.deepSweep then return end
     fd.deepSweep = true
     -- 0.5 秒一趟，不是 PollWatch 的 0.2 默认：深扫要递归子树 + 每格两次 pcall，
-    -- 是美化侧最贵的一条（旧账本「控件:自定轮询 14.21s」的大头）。
+    -- 是美化侧最贵的一条（旧账本「控件:自定轮询 14.21s」的大头）。2026-12-04 起这趟是**单趟合并遍历**
+    -- （`SweepTree`：按钮 / 滚动条 / 滑块 / 图标一趟走完，节点访问量从四份相加降到取最大），
+    -- 再加上豁免 / 归属摘子树 —— 同样的 0.5 秒，做的事比改前少一个量级。
     -- 窗口第一次显示有 ShowWatch 的 WindowShowPass 立即补（滚动条 / 肖像 / 图标），
     -- 这里只管"显示着的时候懒建出来的行"—— 这些行晚半秒穿上皮肤，不值得 5Hz 递归。
     Widget:PollWatch(frame, sweep, 0.5)
@@ -519,13 +603,16 @@ function M:SweepDeep(frame, controlOpts, withInfo, rowDepth)
                 if okKids and type(kids) == "table" then
                     for i = 1, #kids do
                         local child = kids[i]
-                        -- forbidden 子件上连 GetObjectType 都会抛（SkinButtonsIn 同款），pcall。
-                        local okKind, kind = pcall(child.GetObjectType, child)
-                        if okKind and (kind == "EditBox" or kind == "SearchBox") then
-                            local cfd = GetFFD(child)
-                            if not cfd.deepEditBox then
-                                cfd.deepEditBox = true
-                                DRESSERS.editbox(child, { control = controlOpts })
+                        -- 豁免 / 别家插件子树整棵不进（与深扫同一套判据）
+                        if not ns.Widget:IsWalkExempt(child) and not ns.Widget:IsForeignFrame(child) then
+                            -- forbidden 子件上连 GetObjectType 都会抛（SkinButtonsIn 同款），pcall。
+                            local okKind, kind = pcall(child.GetObjectType, child)
+                            if okKind and (kind == "EditBox" or kind == "SearchBox") then
+                                local cfd = GetFFD(child)
+                                if not cfd.deepEditBox then
+                                    cfd.deepEditBox = true
+                                    DRESSERS.editbox(child, { control = controlOpts })
+                                end
                             end
                         end
                     end
@@ -543,6 +630,49 @@ function M:SweepDeep(frame, controlOpts, withInfo, rowDepth)
     M:SweepTemplates(frame, controlOpts)
 end
 
+--- 直接子件里有没有"我们这层要换肤的东西"（三切按钮 / 复选 / 单选 / 滚动条 / 滑块 / 输入框）。
+--- 有就不豁免 —— 宁可多扫，不能把真控件漏掉（Ellesmere 那条红线的判据）。
+function M:HasSkinnableControl(frame)
+    local ok, kids = ns.Widget:ChildrenOf(frame)
+    if not ok or type(kids) ~= "table" then return false end
+    for i = 1, #kids do
+        local kind = SubKind(kids[i])
+        if kind == "Button" or kind == "CheckButton" or kind == "RadioButton"
+            or kind == "ScrollFrame" or kind == "Slider" or kind == "EditBox" then
+            return true
+        end
+    end
+    return false
+end
+
+--- "画面类"子树整棵豁免（模型 / 场景）：子件全是引擎画的，没有三切按钮 / 滚动条 / 输入框，
+--- 深度遍历只会一路 pcall 到底 —— 正是 Ellesmere `ExemptWalk` 要摘掉的那类节点。
+--- 判据走**类型**（`GetObjectType`，暴雪 API）而不是名字：窗口名各客户端不一样，类型是稳定信号。
+--- 扫到 2 层：模型一般挂在容器下一两层（人物面板 `.Model` / 收藏窗的 `DressUpModel`）。
+function M:ExemptContent(root, depth)
+    depth = depth or 0
+    if not root or depth > 2 then return 0 end
+    if ns.Widget:IsWalkExempt(root) then return 0 end
+    local ok, kids = ns.Widget:ChildrenOf(root)
+    if not ok or type(kids) ~= "table" then return 0 end
+    local n = 0
+    for i = 1, #kids do
+        local child = kids[i]
+        local kind = SubKind(child)
+        if kind ~= nil then
+            if ns.Widget:IsContentFrame(child, kind) then
+                if not M:HasSkinnableControl(child) then
+                    ns.Widget:ExemptWalk(child)
+                    n = n + 1
+                end
+            elseif kind == "Frame" then
+                n = n + M:ExemptContent(child, depth + 1)
+            end
+        end
+    end
+    return n
+end
+
 --- 模板层补扫：只处理**静态**控件（金币 / 输入框 / 1.60 的 ColoredProgressBar），
 --- 不碰按钮 —— 所以可以安全地加到每一个面板上，而不用把 `deep`（会重铺每个按钮）也打开。
 ---
@@ -550,6 +680,7 @@ end
 --- 回调必须是稳定引用（AGENTS：在 Apply 里现造闭包会每触发一次多挂一条轮询）。
 function M:SweepTemplates(frame, controlOpts)
     if not frame or type(frame.GetChildren) ~= "function" then return end
+    if ns.Widget:IsWalkExempt(frame) then return end
     local fd = GetFFD(frame)
     if fd.extrasSweep then return end
     if not Widget:Readable(frame) then return end
@@ -676,6 +807,9 @@ function M:Dress(spec, opts)
                 -- 这些区里的金属框同样是暴雪那套族，逐窗名单覆盖不全（见 Skin.CHROME_ATLAS）。
                 M:SweepChrome(frame)
 
+                -- 画面类子树（模型 / 场景）整棵豁免：一次判定，之后所有递归都不进。
+                M:ExemptContent(frame)
+
                 -- 物品图标铺平 + 裁切（**默认开**，`icons = false` 才关）：子树里带 .icon 指纹的
                 -- 按钮压掉圆角遮罩 / 原生槽框，图标 8% 裁切 + 品质色方边（素底兜底）——
                 -- 与背包 / 动作条同一语言。与 deep 互补——deep 的按钮扫**跳过**物品按钮，
@@ -752,6 +886,7 @@ local LooksLikeItemButton = function(button) return Skin:LooksLikeItemButton(but
 --- Restyle every direct child Button of a frame, skipping item buttons.
 function M:SkinButtonsIn(frame, opts, depth)
     if not frame or type(frame.GetChildren) ~= "function" then return end
+    if ns.Widget:IsWalkExempt(frame) then return end
     -- `depth` 只给"列表行藏在 ScrollBox 好几层下面"的窗口用（社交窗的行是四深，直接子件档永远扫不到）。
     -- 默认仍然 1 层：递归深度是轮询成本的主要来源，不给所有窗口默认打开。
     local maxDepth = tonumber(depth) or 1
@@ -789,31 +924,30 @@ end
 --- 不抬会被整个盖住（Bags 案判例；Bags 自绘白字在 9，不受影响）。
 --- @param withInfo 透传给 Skin:ItemQualityBorder：这些格子额外挂"等级数字 + 冷却遮罩"
 ---   （只有人物面板那类点名 `slotInfo = true` 的面板会开）。
-function M:IconWidgetsIn(frame, depth, withInfo)
-    if not frame or type(frame.GetChildren) ~= "function" then return end
-    depth = depth or 0
-    if depth > 4 then return end
-    -- GetChildren 也会撞 forbidden object（bad argument #1 ... self:GetChildren()）——
-    -- 不裹起来整棵子树连同 body 一起炸。
-    local okKids, children = ns.Widget:ChildrenOf(frame)
-    if not okKids or type(children) ~= "table" then return end
-    for i = 1, #children do
-        local child = children[i]
-        -- forbidden 对象上连 GetObjectType 都会抛（见 SkinButtonsIn 同款注释）：SubKind 内部挡住并缓存成功结果。
-        local kind = SubKind(child)
-        if kind ~= nil then
-            if kind == "Button" then
+--- `.itemButton / .ItemButton` 拆包：真正的格子按钮挂在容器框的字段上（「容器 frame > ItemButton > 一格」）。
+--- **判据不能写成 `pcall(f) == "Button"`**：函数调用的多返回值在比较式里被截成第一个（恒 true）——
+--- 本仓原来那两处就是这么写的，等于死判据，带容器的那批格子一直没被认出来过。这里接住第二个返回值。
+local ITEM_BUTTON_KEYS = { "itemButton", "ItemButton" }
+local function ItemButtonOf(frame)
+    if type(frame) ~= "table" then return nil end
+    for i = 1, #ITEM_BUTTON_KEYS do
+        local okInner, inner = pcall(FieldOf, frame, ITEM_BUTTON_KEYS[i])
+        if okInner and type(inner) == "table" and type(inner.GetObjectType) == "function" then
+            local okKind, kind = pcall(inner.GetObjectType, inner)
+            if okKind and kind == "Button" then return inner end
+        end
+    end
+    return nil
+end
+
+--- 单个物品格按钮的铺平 / 裁切 / 品质边。图标扫与合并深扫共用的**唯一**实现：
+--- 以前这段内联在 `IconWidgetsIn` 的循环里；合并遍历要么复制一份（两份早晚会漂），要么就得多走一遍。
+--- 参数就是"格子按钮本身"（`.itemButton / .ItemButton` 的拆包在函数里做）。
+--- @param withInfo 透传给 `Skin:ItemQualityBorder`（等级数字 + 冷却遮罩，只有点名 slotInfo 的档会开）
+SkinIconButton = function(child, withInfo)
                 if not Marked(child, "iconFlat") then
                     -- `.itemButton / .ItemButton` 指纹：真正的格子按钮挂在字段上（容器框包一格）。
-                    local target = child
-                    for _, key in ipairs({ "itemButton", "ItemButton" }) do
-                        local okInner, inner = pcall(FieldOf, child, key)
-                        if okInner and type(inner) == "table" and inner.GetObjectType
-                            and pcall(inner.GetObjectType, inner) == "Button" then
-                            target = inner
-                            break
-                        end
-                    end
+                    local target = ItemButtonOf(child) or child
                     -- **方形门**：铺平档只认近似方形（宽高比 ≤ 1.5）的按钮 —— `.icon` 不是物品格专属，
                     -- 训练师列表行（316x40 / 301x47）也有，误铺平会把图标拉满整行。
                     -- `sized` 与 `isSlot` 分开：尺寸还没落地（LoD 拍 w/h=0 或机密）不是"按设计跳过"，
@@ -884,18 +1018,31 @@ function M:IconWidgetsIn(frame, depth, withInfo)
                     -- 角色面板这种点名 slotInfo 的档会被挡在外面 —— 等级数字和耐久从来没加上过。
                     -- ItemQualityBorder 幂等：已标过的格子只补信息件，不重铺美术 / 不抢 texcoord。
                     if withInfo then
-                        local target = child
-                        for _, key in ipairs({ "itemButton", "ItemButton" }) do
-                            local okInner, inner = pcall(FieldOf, child, key)
-                            if okInner and type(inner) == "table" and inner.GetObjectType
-                                and pcall(inner.GetObjectType, inner) == "Button" then
-                                target = inner
-                                break
-                            end
-                        end
+                        local target = ItemButtonOf(child) or child
                         pcall(Skin.ItemQualityBorder, Skin, target, withInfo)
                     end
                 end
+end
+
+--- Flatten + square-crop every item-icon Button in a frame's subtree（保留的"点名补扫"入口）。
+--- 轮询用的深扫已经走 `SweepTree` 一趟，别在这里再递归一遍。
+function M:IconWidgetsIn(frame, depth, withInfo)
+    if not frame or type(frame.GetChildren) ~= "function" then return end
+    depth = depth or 0
+    if depth > ICON_MAX_DEPTH then return end
+    if ns.Widget:IsWalkExempt(frame) then return end
+    -- GetChildren 也会撞 forbidden object（bad argument #1 ... self:GetChildren()）——
+    -- 不裹起来整棵子树连同 body 一起炸。
+    local okKids, children = ns.Widget:ChildrenOf(frame)
+    if not okKids or type(children) ~= "table" then return end
+    for i = 1, #children do
+        local child = children[i]
+        -- 豁免 / 别家插件子树整棵不进（与合并深扫同一套判据）
+        if not ns.Widget:IsWalkExempt(child) and not ns.Widget:IsForeignFrame(child) then
+            -- forbidden 对象上连 GetObjectType 都会抛（见 SkinButtonsIn 同款注释）：SubKind 内部挡住并缓存成功结果。
+            local kind = SubKind(child)
+            if kind == "Button" then
+                pcall(SkinIconButton, child, withInfo)
             elseif kind == "Frame" then
                 M:IconWidgetsIn(child, depth + 1, withInfo)
             end
@@ -907,6 +1054,7 @@ end
 --- because ScrollBox scrollbars are anonymous Frames nested inside the list).
 function M:SkinScrollsIn(frame, depth)
     if not frame or type(frame.GetChildren) ~= "function" then return end
+    if ns.Widget:IsWalkExempt(frame) then return end
     depth = depth or 0
     -- GetChildren 本身也可能撞 forbidden object（本函数带递归，IconWidgetsIn 同款判例），裹住。
     local okKids, children = ns.Widget:ChildrenOf(frame)
@@ -935,6 +1083,7 @@ end
 --- Restyle every direct child Slider of a frame.
 function M:SkinSlidersIn(frame)
     if not frame or type(frame.GetChildren) ~= "function" then return end
+    if ns.Widget:IsWalkExempt(frame) then return end
     local okKids, children = ns.Widget:ChildrenOf(frame)
     if not okKids or type(children) ~= "table" then return end
     for i = 1, #children do

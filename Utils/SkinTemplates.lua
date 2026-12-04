@@ -179,27 +179,36 @@ end
 --- 已经铺过的直接跳过（旁表标记）。
 function Skin:ExtrasIn(frame, opts, depth)
     if not frame or type(frame.GetChildren) ~= "function" then return end
+    if ns.Widget:IsWalkExempt(frame) then return end
     depth = depth or 0
 
-    for _, child in next, { frame:GetChildren() } do
-        local okKind, kind = pcall(child.GetObjectType, child)
-        if okKind then
-            if kind == "EditBox" then
-                if not GetFFD(child).extras then
-                    GetFFD(child).extras = true
-                    pcall(self.EditBox, self, child)
-                end
-            elseif kind == "Frame" then
-                local sub = self:Recognize(child)
-                if sub == "money" then
-                    pcall(self.Money, self, child)
-                elseif sub == "coloredbar" then
-                    pcall(self.ColoredBar, self, child)
+    -- 走 Widget:ChildrenOf（pcall 包住的 GetChildren）：本客户端受限框上连取子件都会抛，
+    -- 直接 `{ frame:GetChildren() }` 会把整段 2 秒补扫炸掉。
+    local okKids, kids = ns.Widget:ChildrenOf(frame)
+    if not okKids or type(kids) ~= "table" then return end
+    for i = 1, #kids do
+        local child = kids[i]
+        -- 豁免 / 别家插件子树整棵不进（与深扫同一套判据）
+        if not ns.Widget:IsWalkExempt(child) and not ns.Widget:IsForeignFrame(child) then
+            local okKind, kind = pcall(child.GetObjectType, child)
+            if okKind then
+                if kind == "EditBox" then
+                    if not GetFFD(child).extras then
+                        GetFFD(child).extras = true
+                        pcall(self.EditBox, self, child)
+                    end
+                elseif kind == "Frame" then
+                    local sub = self:Recognize(child)
+                    if sub == "money" then
+                        pcall(self.Money, self, child)
+                    elseif sub == "coloredbar" then
+                        pcall(self.ColoredBar, self, child)
+                    end
                 end
             end
-        end
-        if depth < 3 then
-            pcall(self.ExtrasIn, self, child, opts, depth + 1)
+            if depth < 3 then
+                pcall(self.ExtrasIn, self, child, opts, depth + 1)
+            end
         end
     end
 end

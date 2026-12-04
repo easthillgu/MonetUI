@@ -54,7 +54,10 @@ ok(/if entry\.ilvl or entry\.cd then UpdateSlotInfo\(btn, entry\) end/.test(SKIN
   'B3 0.5s 品质驱动顺带刷新等级/冷却，不开第二根定时器');
 ok(/pcall\(Skin\.ItemQualityBorder, Skin, target, withInfo\)/.test(SKINS),
   'B4 图标扫描把 withInfo 透传给边框');
-ok(/M:IconWidgetsIn\(frame, nil, withInfo\)/.test(SKINS),
+// 2026-12-04：深扫改成单趟合并遍历（SweepTree）后，withInfo 仍在同一条链路里透传 ——
+// 断言跟着改判据，意图不变：可见期补扫必须带着这一档的 slotInfo，懒建格子跑不掉。
+ok(/pcall\(SweepTree, frame, controlOpts, withInfo, rowDepth\)/.test(SKINS)
+   && /M\.IconWidgetsIn, M, frame, nil, fd\.iconInfo/.test(SKINS),
   'B5 SweepDeep 的可见期补扫也带上（懒建格子跑不掉）');
 ok(/M:SweepDeep\(frame, opts\.control, opts\.slotInfo(, opts\.deepRows)?\)/.test(SKINS),
   'B6 Dress 的 deep 分支从面板规格取 slotInfo（第四个参数 deepRows 可有可无）');

@@ -1108,6 +1108,9 @@ local function NewBackdropFrame(parent, levelOffset)
         ok, frame = pcall(CreateFrame, "Frame", nil, parent)
     end
     if not ok or not frame then return nil end
+    -- 自建框白名单（Widget:Own）：我们造的框引用是脏的，不登记就会被"帧归属"判成别家插件，
+    -- 之后任何递归扫描都会把自己刚挂的底衬连带子树整棵摘掉。
+    Widget:Own(frame)
     local level = (parent.GetFrameLevel and parent:GetFrameLevel() or 1) + (levelOffset or -1)
     pcall(frame.SetFrameLevel, frame, math.max(0, level))
     pcall(frame.EnableMouse, frame, false)

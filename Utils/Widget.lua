@@ -209,25 +209,152 @@ function Widget:RegionsOf(frame)
     return true, regions
 end
 
+-- ---------------------------------------------------------------------------
+-- 子树豁免 + 帧归属（EllesmereUI BlizzardSkin 的 `ExemptWalk` / `IsForeignFrame` 同款机制）
+--
+-- 我们的美化是**轮询式**的：不停暴雪的框（AGENTS 禁令），靠每 0.5 秒对整棵窗子树递归补扫。
+-- 于是有两类节点是纯亏的：
+--   ① 内容是"画面"的子树（模型预览 / 场景）：几百个池化帧里一个可换肤控件都没有；
+--   ② 别家插件挂进暴雪窗口的子树：扫到了也只会把别人的观感改坏。
+-- Ellesmere 用两个机制把这两类整棵摘掉，我们照机制、不照代码：判据全走暴雪 API ——
+-- `GetObjectType`（类型）、`issecurevariable`（**读污染但不扩散**）、`IsForbidden`（读不读得出来）。
+-- 结论一律进弱旁表（弱键），绝不往暴雪对象写字段（那是本仓四个污染判例的起点）。
+
+--- 画面类框：子件（贴图 / 模型 / 场景光）全是引擎画的，永远不会长出三切按钮 / 滚动条 /
+--- 输入框 / 下拉 / 翻页钮。**按类型认，不按名字**：窗口名各客户端（含时光服）不一样，类型是稳定信号。
+local CONTENT_TYPES = {
+    PlayerModel = true,
+    DressUpModel = true,
+    ModelScene = true,
+    Model = true,
+}
+
+--- 豁免树：按框弱键。命中即整棵跳过 —— 不进、不回调、不递归。
+local walkExempt = setmetatable({}, { __mode = "k" })
+
+--- 把一个子树标成"纯内容，别再扫"。调用方负责确认它里面没有可换肤控件（Ellesmere 的红线同款）。
+function Widget:ExemptWalk(frame)
+    if type(frame) == "table" then walkExempt[frame] = true end
+end
+
+function Widget:IsWalkExempt(frame)
+    return walkExempt[frame] == true
+end
+
+--- 这个对象是不是画面类（模型 / 场景）。`kind` 可传已读到的 `GetObjectType` 结果，省一次调用。
+function Widget:IsContentFrame(frame, kind)
+    if kind == nil then
+        if type(frame) ~= "table" or type(frame.GetObjectType) ~= "function" then return false end
+        local ok, got = pcall(frame.GetObjectType, frame)
+        if not ok then return false end
+        kind = got
+    end
+    return type(kind) == "string" and CONTENT_TYPES[kind] == true
+end
+
+--- 归属判定结果缓存：`"ours" | "blizzard" | "addon" | "unknown"`。无名的池化行一律 `"unknown"`
+--- （它们本来就是暴雪的，缓存下来就不再逐拍重问名字）。
+local frameOwner = setmetatable({}, { __mode = "k" })
+--- 我们自己造的框（`CreateFrame` 出来的）。**白名单的意义**：我们造的框引用天然是脏的，
+--- 按归属判定会被当成别家插件 —— 建框那一刻登记进来，才不会把自己刚挂的底衬摘出扫描范围。
+local ownFrames = setmetatable({}, { __mode = "k" })
+
+function Widget:Own(frame)
+    if type(frame) ~= "table" then return frame end
+    ownFrames[frame] = true
+    frameOwner[frame] = "ours"
+    return frame
+end
+local function SecureVar(...)
+    if type(_G.issecurevariable) ~= "function" then return nil end
+    local ok, secure = pcall(_G.issecurevariable, ...)
+    if not ok or type(secure) ~= "boolean" then return nil end
+    return secure
+end
+
+--- 这个框是谁的（Ellesmere `IsForeignFrame` 同款判据，只读不写）：
+--- 暴雪的安全代码给自己的框留下的是**安全引用**（具名框的全局槽 / 父框上指向它的键位），
+--- 任何插件造的框留下的一定是**脏引用**。`issecurevariable` 读这个污染而**不扩散**，判定无副作用。
+--- @param deep boolean 无名框要不要再翻一遍父框键位（一次扫描，结论缓存；只给扫描根用）
+--- @return "ours"|"blizzard"|"addon"|"unknown"
+function Widget:FrameOwner(frame, deep)
+    local known = frameOwner[frame]
+    if known then return known end
+    if ownFrames[frame] then frameOwner[frame] = "ours" return "ours" end
+    if type(frame) ~= "table" then return "unknown" end
+
+    -- ① 具名框：全局槽指回自己 ⇒ 谁登记了这个名字，就是谁造的。
+    local okName, name = pcall(frame.GetName, frame)
+    if okName and type(name) == "string" and name ~= "" and not Secrets.IsSecret(name)
+        and rawget(_G, name) == frame then
+        local secure = SecureVar(name)
+        if secure ~= nil then
+            local owner = secure and "blizzard" or "addon"
+            frameOwner[frame] = owner
+            return owner
+        end
+    end
+
+    -- ② 无名框（列表池的行）：默认按暴雪家处理 —— 别家插件挂进窗口的框绝大多数是具名的，
+    -- 深扫没必要为这条边界付"逐拍翻父表"的钱。`deep` 只给扫描根用一次。
+    if deep then
+        local okP, parent = pcall(frame.GetParent, frame)
+        if okP and type(parent) == "table" then
+            local secureRef, insecureRef = false, false
+            pcall(function()
+                for k, v in pairs(parent) do
+                    if type(k) == "string" and v == frame and not Secrets.IsSecret(v) then
+                        local secure = SecureVar(parent, k)
+                        if secure == true then secureRef = true break end
+                        if secure == false then insecureRef = true end
+                    end
+                end
+            end)
+            if insecureRef then frameOwner[frame] = "addon" return "addon" end
+            if secureRef then frameOwner[frame] = "blizzard" return "blizzard" end
+        end
+    end
+
+    frameOwner[frame] = "unknown"
+    return "unknown"
+end
+
+--- 扫描时要不要跳过这个子树：**别家插件的框**。
+--- 开关留着（`Widget.skipForeign = false` 可整体关掉），排查观感问题时不改代码就能回退。
+Widget.skipForeign = true
+
+function Widget:IsForeignFrame(frame)
+    if not self.skipForeign then return false end
+    if ownFrames[frame] then return false end
+    return self:FrameOwner(frame) == "addon"
+end
+
 --- 深度受限地遍历子框：对每个子框调用 `fn(child, depth)`，返回访问过的帧数（root 本身不算）。
 --- 某个分支取不到子件（forbidden / 没有 GetChildren）就停在那条分支，不抛。
+--- 豁免子树与别家插件的子树**整棵不进**（不回调用方、不递归）：省掉的是"几百个节点逐个问类型
+--- + 每个节点一次 GetChildren"。这两个判定都是 O(1) 表查（结论一次成形、弱键缓存）。
 --- 需要同时看 region / 可见性 / carry 的遍历（Skin:WalkFrames、Forever）各有语义，别硬套这一层。
 function Widget:WalkChildren(root, maxDepth, fn)
-    if not root or type(maxDepth) ~= "number" or type(fn) ~= "function" then return 0 end
-    local visited = 0
-    local function walk(node, depth)
+    if not root or type(maxDepth) ~= "number" or type(fn) ~= "function" then return 0, 0 end
+    local visited, skipped = 0, 0
+    local walk
+    walk = function(node, depth)
         if depth > maxDepth then return end
         local ok, kids = self:ChildrenOf(node)
         if not ok or type(kids) ~= "table" then return end
         for i = 1, #kids do
             local child = kids[i]
-            visited = visited + 1
-            fn(child, depth)
-            walk(child, depth + 1)
+            if walkExempt[child] or self:IsForeignFrame(child) then
+                skipped = skipped + 1
+            else
+                visited = visited + 1
+                fn(child, depth)
+                walk(child, depth + 1)
+            end
         end
     end
     walk(root, 1)
-    return visited
+    return visited, skipped
 end
 
 --- "谁把这个框交给了我们轮询"：只能在**登记那一刻**记下来（驱动每拍都是同一个 OnUpdate，栈里没线索；框一旦 forbidden

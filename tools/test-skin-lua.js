@@ -24,6 +24,7 @@ const skinsFilesSrc = skinPanelFiles
   .map(f => srcOf(path.join('Modules', 'Skins', f)))
   .join('\n');
 const skins = srcOf('Modules/Skins/Skins.lua');
+const skinTemplates = srcOf('Utils/SkinTemplates.lua');
 
 let bad = 0;
 function check(label, ok, detail) {
@@ -536,8 +537,10 @@ console.log('\n[19] LoD 图标裁切不许失效（2026-11-13 作者报「特别
 // ③ 非 deep+lazy 的窗口登录后**再没有图标补扫路径**（WindowShowPass 只补滚动条/肖像/方向钮）；
 // ④ 裁切驱动用 stripped[icon] 只摘一次遮罩，与它自己的注释相反 —— 模板把遮罩挂回来后
 //    SetTexCoord 被客户端拒（"Cannot set tex coords when texture has mask"），裁剪永久失效。
-const iconWidgets = /function M:IconWidgetsIn\(frame, depth, withInfo\)([\s\S]*?)\nend/.exec(skins);
-check('IconWidgetsIn 已定义', !!iconWidgets);
+// 2026-12-04：单钮那一段从 `IconWidgetsIn` 的循环里抽成了 `SkinIconButton`（合并深扫也要用同一份，
+// 复制一份两份早晚会漂）。断言对象随之改成那一个函数；四条根因的判据一个字没变。
+const iconWidgets = /SkinIconButton = function\(child, withInfo\)([\s\S]*?)\nend/.exec(skins);
+check('物品格单钮皮肤 SkinIconButton 已定义（IconWidgetsIn 的共用实现）', !!iconWidgets);
 if (iconWidgets) {
   const b = iconWidgets[1];
   const iGuard = b.indexOf('if not Marked(child, "iconFlat") then');
@@ -826,6 +829,43 @@ check('Widget:Refresh 的 frame 分支在挂过织纹时补一次 BarWeave',
 check('槽位画笔不缓存主题色（换地图不会停在旧色）',
       !/if wr == nil then wr, wg, wb = Color:GetSurface/.test(widget)
       && /slotPaints\[frame\] = PaintWeave/.test(widget));
+
+// [27] 2026-12-04 单趟合并深扫 + 子树豁免 + 帧归属（Ellesmere `ExemptWalk` / `IsForeignFrame` 的机制）。
+// 三条都是"少走节点"：合并把同一棵子树走四遍变成走一遍，豁免把内容子树（模型 / 场景）整棵摘掉，
+// 归属判定把别家插件挂进窗口的框摘掉（**只读** issecurevariable，不写对象字段）。
+const sweepTree = (/local function SweepTree\(root, controlOpts, withInfo, btnDepth\)([\s\S]*?)\nend/.exec(skins) || [])[1] || '';
+console.log('\n[27] 合并深扫 / 子树豁免 / 帧归属');
+check('SweepTree 已定义并挂在 ns 上（诊断 / 对账入口）',
+      !!sweepTree && /ns\.SweepTree = SweepTree/.test(skins));
+check('深扫走单趟（不再串行调四条补扫）',
+      /pcall\(SweepTree, frame, controlOpts, withInfo, rowDepth\)/.test(skins)
+      && !/M:SkinButtonsIn\(frame, controlOpts, rowDepth\)/.test(skins));
+check('合并遍历进入节点前判豁免与归属（各一次，整棵跳过）',
+      /not ns\.Widget:IsWalkExempt\(child\) and not ns\.Widget:IsForeignFrame\(child\)/.test(sweepTree));
+check('合并遍历按各自深度档分派（按钮 btnDepth / 滚动条 3 / 图标 4 / 滑块 1）',
+      /depth <= btnDepth/.test(skins) && /depth <= SCROLL_MAX_DEPTH/.test(skins)
+      && /depth <= ICON_MAX_DEPTH/.test(skins) && /depth == 1 and kind == "Slider"/.test(skins));
+check('四条补扫 + 模板层都加了豁免门（点名补扫不会被豁免树带进来）',
+      ['M:SkinButtonsIn', 'M:SkinScrollsIn', 'M:SkinSlidersIn', 'M:IconWidgetsIn']
+        .every(fn => new RegExp('function ' + fn.replace(':', '\\:') + '\\([\\s\\S]*?IsWalkExempt\\(frame\\)').test(skins))
+      && /IsWalkExempt\(frame\)/.test(skinTemplates));
+check('Widget:ExemptWalk / FrameOwner / Own 三个入口已定义，归属判定只读 issecurevariable',
+      /function Widget:ExemptWalk\(frame\)/.test(widget)
+      && /function Widget:FrameOwner\(frame, deep\)/.test(widget)
+      && /function Widget:Own\(frame\)/.test(widget)
+      && /issecurevariable/.test(widget)
+      && !/widgetExempt.*=.*frame\.[A-Za-z]/i.test(widget));
+check('归属判定有缓存（foreign / blizzard / unknown 都不逐拍重问）',
+      /local frameOwner = setmetatable\(\{\}, \{ __mode = "k" \}\)/.test(widget)
+      && /if known then return known end/.test(widget));
+check('自建框在 CreateFrame 之后立刻登记（否则自己的底衬会被判 foreign）',
+      /Widget:Own\(frame\)/.test(skin));
+check('画面类子树按类型豁免（先验直接子件里没有可换肤控件）',
+      /CONTENT_TYPES = \{/.test(widget)
+      && /function M:ExemptContent\(root, depth\)/.test(skins)
+      && /if not M:HasSkinnableControl\(child\) then/.test(skins));
+check('WalkChildren 两个计数器都返回（visited / skipped 可离线对账）',
+      /return visited, skipped/.test(widget));
 
 console.log('\n' + (bad === 0 ? '全部通过' : bad + ' 项未通过'));
 process.exit(bad === 0 ? 0 : 1);
