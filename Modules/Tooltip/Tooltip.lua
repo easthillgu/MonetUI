@@ -1,49 +1,23 @@
 -- Modules/Tooltip/Tooltip.lua
--- 鼠标提示：**位置** + **内容增强**（精简自 Andromeda 的 modules/tooltip）。
+-- 鼠标提示：位置 + 内容增强（精简自 Andromeda 的 modules/tooltip）。
 --
--- 位置有三种摆法（设置键 anchor）：
---   cursor  —— 跟随光标；贴到屏幕右/上边缘时**翻到光标另一侧**，再越界就顶回屏幕内；
---   minimap —— 提示框的**右下角对齐小地图面板的右上角**（贴在地图上沿、右边缘齐平），
---              长得顶出屏幕顶边就改把顶边钉在屏幕顶沿；
---   off     —— 不动，用暴雪自己的锚点。
---   偏移按物理像素算（Media:Mult），不随 UI 缩放浮动。
+-- 位置三种（设置键 anchor）：cursor 跟随光标、贴边翻到另一侧再夹回屏幕；
+-- minimap 右下角对齐小地图面板右上角（顶出屏幕就钉在屏幕顶沿）；off 用暴雪自己的锚点。
+-- 偏移按物理像素算（Media:Mult），不随 UI 缩放浮动。
 --
--- **锚点所有权（2026-11-10 修「偶尔跑到小地图上」）**：暴雪每次 SetOwner / Show 都会给
--- GameTooltip 重写锚点（小地图图标、动作条按钮的提示尤其频繁）。原来只靠 cursorKey /
--- mmKey 去重，那两个键记的是"我们上次的输入"，不是"当前锚点还是不是我们写的"：
--- 输入恰好没变（同样行数的两个提示、光标没动）就跳过写入，提示框留在暴雪刚写的锚点上。
--- 现在摆位前回读一次 GetPoint，不是我们写的那一份就强制重贴（AnchorIntact / SetAnchor）。
--- 另外面板**临时隐藏**不再退回跟随光标 —— 光标多半正停在小地图图标上，跟回去就是
--- "提示框盖在小地图上"；只有小地图模块真的关掉才走跟随。
+-- **锚点所有权**：暴雪每次 SetOwner / Show 都会重写 GameTooltip 锚点，而我们记的
+-- cursorKey / mmKey 只是"上次的输入"。输入没变时不能跳过写入 —— 摆位前回读 GetPoint，
+-- 不是我们那一份就强制重贴（AnchorIntact / SetAnchor）。面板临时隐藏也不退回跟随光标
+-- （光标常停在小地图图标上，跟回去就是"提示框盖住小地图"）。
 --
--- 内容（三样，其余在 HANDOFF 3.13 里写了为什么砍）：
---   * 单位：一行「目标: <名字>」—— 这个单位正在打谁（名字用职业色，NPC 用中性色）；
---   * Alt：一行 ID —— 单位是 NPC ID（GUID 里的 creature 编号）、物品是 itemID、法术是 spellID。
---   这两行画在**我们自己的小框**里（挂在提示框下沿，1px 主题色边框），不用 tooltip:AddLine ——
---   本客户端的提示框是数据行驱动的，追加的行会被下一次重填抹掉（HANDOFF 3.18）。
---   * 正文染色（开关 neutralText）：把暴雪画在提示框里的**通用说明文字**（无彩色的属性行、
---     纯黄的描述行）归一成主题 neutral；品质 / 职业 / 套装绿 / 未达标红这些**身份信息**不碰，
---     标题行整行不参与 —— 判据与实证理由见 RecolorStaticText 的注释。
+-- 内容三样：单位「目标: 谁」一行、Alt 显示 ID、（可选）正文归一染色。
+-- 前两行画在**我们自己的小框**里（挂提示框下沿），不用 tooltip:AddLine —— 本客户端提示框
+-- 是数据行驱动的，追加行会被下一次重填抹掉。
 --
--- 触发（2026-11-03 改）：**暴雪自己的 tooltip 数据回调** `TooltipDataProcessor.AddTooltipPostCall`
--- —— 它在 Blizzard 每次填完数据之后叫我们一次，所以内容**不再晚一帧**，也不需要在
--- 每次重填之间空转。这一层是 FrameXML 的表，不是 `C_*` API：
--- **以前注释里写的"本客户端没有 TooltipDataProcessor（手册零命中）"是误判** ——
--- `docs/api` 快照只收 `Blizzard_APIDocumentationGenerated`，FrameXML 层的名字本来就不在里面，
--- "快照缺席 ≠ 客户端没有"（AGENTS「模板造出来没报错 ≠ 模板存在」同一条口径）。
--- 实据：本客户端装着五套插件都在用它（`Lueur/NodeScan.lua:1862`、`EnhanceQoLTooltip`、
--- `DungeonsForever/Core/TipLines.lua:858`、`Polestar/Core/Hooks.lua:229`、`EnhanceQoLVendor`）。
---
--- 为什么仍**不是钩子**：`HookScript` / `hooksecurefunc` 写的是暴雪框的脚本槽 / 方法槽，
--- AGENTS 的污染模型明令禁止（GameTooltip 也一样，`SharedTooltip_SetBackdropStyle` 都没敢 hook）。
--- post-call 不碰任何方法槽：我们只是被暴雪叫一次。
---
--- 退路：那个表或 `AllTypes` 拿不到 / 注册被拒时（`/mui tooltip diagnose` 看状态），
--- 内容层退回 250ms 兜底扫描 —— 摆位与显隐本来就靠每帧那一路，功能不因缺 API 而死。
---
--- 幂等：内容变了（换了目标 / 换了物品 / Shift 比对 / 按下 Alt）才重补一次；补完记签名，
--- 签名没变就不再碰 —— 否则往同一个提示框里反复加一行，会一直长。
--- Alt 起落走 `MODIFIER_STATE_CHANGED`（按 `idsByAlt` 开关**按需注册**，关掉就摘事件）。
+-- 触发用暴雪自己的 `TooltipDataProcessor.AddTooltipPostCall`（FrameXML 层，不在 C_* 快照里；
+-- 快照缺席 ≠ 客户端没有），内容不再晚一帧。它不是钩子：不碰任何方法槽。
+-- 表或 AllTypes 拿不到时退回 250ms 兜底扫描（`/mui tooltip diagnose` 看状态）。
+-- 幂等：内容签名变了才重补；Alt 起落走 MODIFIER_STATE_CHANGED（按需注册）。
 
 local ADDON_NAME, ns = ...
 
@@ -60,15 +34,12 @@ ns.Tooltip = M
 local OFFSET = 14
 --- 提示框与小地图面板之间让开的距离（物理像素）。
 local MM_GAP = 8
---- 翻边阈值（UI 单位）：光标离右边缘不足这么宽就翻到左边、离下边缘不足这么高就翻到上面。
---- **只和光标位置有关，不看提示框宽高** —— 以前按"放不放得下"翻边，而宽高会被内容
---- （Shift 对比、我们追加的 ID 行）改变，鼠标停在临界位置就会左右横跳（玩家 2026-10-26 报"位置乱跑"）。
+--- 翻边阈值（UI 单位）：**只和光标位置有关**，不看提示框宽高 —— 宽高会随内容变化，
+--- 按"放不放得下"翻边会让鼠标停在临界位置时左右横跳。
 local EDGE_W = 420
 local EDGE_H = 320
---- 内容兜底扫描间隔（毫秒）。即时那一路是暴雪的 post-call；这里只兜两件事：
----   ①那个 FrameXML 表在本客户端拿不到（退化为纯轮询）；
----   ②"目标: 谁"这类**没有重填事件**的状态漂移（悬停期间别人的目标变了，暴雪不会重填提示框）。
---- 从 0.05s（每帧级别）降到 250ms：即时性已经由回调负责，轮询只是保险。
+--- 内容兜底扫描间隔（ms）：即时那一路是暴雪的 post-call，轮询只兜「表拿不到」与
+--- 「没有重填事件的状态漂移」两种。
 local CONTENT_INTERVAL_MS = 250
 
 local mode, enrich, idsByAlt, neutralText   -- 设置缓存（每帧要读，别去翻 DB）：mode = cursor / minimap / off
@@ -164,10 +135,8 @@ local function AnchorIntact(tip)
     return true
 end
 
---- 小地图面板的几何。**不看 IsShown**：隐藏的框几何照样有效，锚上去位置照算；
---- 以前拿 `IsShown` 当门槛，面板临时一隐藏就退回跟随光标，光标多半正停在小地图
---- 图标上 —— 提示框于是"跑到小地图上"（2026-11-10 玩家报的偶发）。
---- 真正该判的是几何本身：读得出、不是机密、落在屏幕内。
+--- 小地图面板的几何。**不看 IsShown**：隐藏的框几何照样有效；判的是几何本身
+--- （读得出、不是机密、落在屏幕内）。拿 IsShown 当门槛会让提示框退回光标、盖住小地图。
 local function MinimapPanelGeometry(panel)
     if not panel or type(panel.GetRight) ~= "function" or type(panel.GetTop) ~= "function" then
         return nil
@@ -222,11 +191,8 @@ local function PlaceCursor(tip)
     if x0 < 0 then x0 = 0 end
     if y0 < 0 then y0 = 0 end
 
-    -- 去重：光标没动、尺寸没变就不写布局（静止悬停零开销）。
-    -- 判据存**数值**，不存拼出来的串：以前这里每帧 `string.format("%.1f:...", x, y, w, h, scale)`
-    -- 新建一个串再比 —— "零开销"那句话被这一行自己推翻了（悬停读一次物品 = 几百次串分配）。
-    -- 量化档位与原来逐位一致（x/y/w/h 取 0.1、scale 取 0.01），行为不变。
-    -- cursorKey 复用同一张表：四处 `cursorKey = nil` 的重置点照旧生效（下一拍重建一张）。
+    -- 去重：光标没动、尺寸没变就不写布局（静止悬停零开销）。判据存**数值**而不是每帧拼串
+    -- （x/y/w/h 取 0.1、scale 取 0.01）；cursorKey 复用同一张表，四处置 nil 的重置点照旧。
     local kx, ky = math.floor(x * 10), math.floor(y * 10)
     local kw, kh = math.floor(w * 10), math.floor(h * 10)
     local ks = math.floor(scale * 100)
@@ -241,9 +207,8 @@ local function PlaceCursor(tip)
     SetAnchor(tip, "BOTTOMLEFT", ui, "BOTTOMLEFT", x0, y0)
 end
 
---- 提示框的**右下角对齐小地图面板的右上角**：贴在地图上沿、右边缘齐平。
---- 小地图模块真的关掉才退回跟随光标；面板只是临时隐藏 / 几何这一拍读不出时，
---- 把提示框钉在最后一次有效的位置上（UIParent 绝对坐标），**绝不跟回光标**。
+--- 右下角对齐小地图面板右上角：贴地图上沿、右边缘齐平。模块真关掉才退回跟随光标；
+--- 面板临时隐藏 / 几何读不出时把提示框钉在最后一次有效位置，**绝不跟回光标**。
 local function PlaceMinimap(tip)
     local minimap = ns:GetModule("Minimap")
     local panel = minimap and minimap.panel
@@ -262,13 +227,8 @@ local function PlaceMinimap(tip)
     local right, top, uiH = MinimapPanelGeometry(panel)
     if right then fallbackCounted = false end   -- 回到正常摆位：下次再退回算新的一次
     if not right then
-        -- 几何读不出（换主题 / 编辑模式 / 受限）：钉住，不改写锚点、不跟光标。
-        -- 连缓存都没有就这一拍什么都不做，下一拍几何回来立即重贴。
+        -- 几何读不出：钉住，不改写锚点、不跟光标；没有缓存就这一拍什么都不做。
         if lastGood and _G.UIParent then
-            -- 同 PlaceCursor：判据存**量化后的数值**，不存每帧新拼的串。量化档位与原来的
-            -- `%.2f` 逐位一致 —— 几何读回来的浮点末位抖动不算"变了"，否则去重形同没有。
-            -- mode 字段把"钉住"这一支和下面正常摆位那一支分开（两支共用 mmKey，
-            -- 串时代靠前缀 "hold:" 区分）。
             local h1 = math.floor(lastGood.right * 100)
             local h2 = math.floor(lastGood.top * 100)
             local h3 = math.floor(lastGood.gap * 100)
@@ -291,8 +251,7 @@ local function PlaceMinimap(tip)
     if Secrets.IsSecret(w) then w = 0 end
     if Secrets.IsSecret(h) then h = 0 end
 
-    -- 复用同一张表：以前每帧 `lastGood = { ... }` 新建一张（提示框可见期间 60 张/秒）。
-    -- lastGood 全仓只有这一处赋值、从不置 nil，所以复用不改变"有没有缓存"的判据。
+    -- 复用同一张表：lastGood 全仓只此一处赋值、从不置 nil。
     if not lastGood then lastGood = {} end
     lastGood.right, lastGood.top, lastGood.gap = right, top, gap
 
@@ -305,8 +264,7 @@ local function PlaceMinimap(tip)
 
     -- 上面放不下的判据也进 key：屏幕高度抖动时不能留着上一次那一支的锚点。
     local above = not (uiH and uiH > 0 and h > 0 and (top + gap + h > uiH))
-    -- 同上：判据存**量化后的数值**（right/top/w/h/uiH 都经 Secrets.Number 落成明文，
-    -- 可以 `==`；量化档位与原 `%.2f` 一致），不再每帧 format 一个六段串。
+    -- 判据存量化后的数值（right/top/w/h/uiH 已经 Secrets.Number 落成明文，可以 ==）。
     local q1 = math.floor(right * 100)
     local q2 = math.floor(top * 100)
     local q3 = math.floor(w * 100)
@@ -324,16 +282,14 @@ local function PlaceMinimap(tip)
     if above or not ui then
         SetAnchor(tip, "BOTTOMRIGHT", panel, "TOPRIGHT", 0, gap)
     else
-        -- 长到顶出屏幕顶边：把顶边钉在屏幕顶沿、右边缘仍与面板齐平。
-        -- 旧写法 TOPRIGHT → panel:BOTTOMRIGHT 是让提示框从面板底边往下排，
-        -- 本客户端面板底边距屏幕底只有 31 UI 单位，整块必然跑出屏幕。
+        -- 长到顶出屏幕顶边：顶边钉在屏幕顶沿、右边缘与面板齐平（面板底边距屏幕底只有 31，
+        -- 从底边往下排必然跑出屏幕）。
         SetAnchor(tip, "TOPRIGHT", ui, "TOPLEFT", right, (uiH or 0) - gap)
     end
 end
 
---- 按当前模式摆位。off 什么都不做（让暴雪的锚点留着）。
---- **不设 `SetClampedToScreen`**：引擎的夹取会和我们每帧写的锚点是两套写手，
---- 贴边时位置会互相拉扯（玩家 2026-10-26 报"乱跑"的另一个来源）。夹取在 PlaceCursor 里自己算，结果确定。
+--- 按当前模式摆位。off 什么都不做。
+--- **不设 SetClampedToScreen**：引擎夹取会和每帧写的锚点是两套写手，贴边时互相拉扯。
 local function ApplyPlacement(tip)
     if mode == "off" then
         -- 让暴雪自己摆：记账全清，免得下次切回来时拿旧锚点当"还是我们的"去覆盖它。
@@ -373,10 +329,8 @@ local function Plain(value)
     return value
 end
 
---- 提示框当前是哪个单位（本客户端的 GameTooltip:GetUnit() 返回 name, unit）。
---- **机密单位令牌一律当"读不到"**：受限时 GetUnit 会把 unit 也标成机密，
---- `type(x) == "string"` 对它照样成立（所以不能只判类型），而机密串一旦进
---- `table.concat` / `..` 就会抛 `invalid value (secret)`（2026-10-26 实机报的就是这条）。
+--- 提示框当前是哪个单位。**机密单位令牌一律当"读不到"**：受限时 GetUnit 把 unit 也
+--- 标成机密，`type(x) == "string"` 照样成立，而机密串进 concat / .. 就会抛。
 local function TooltipUnit(tip)
     if type(tip.GetUnit) ~= "function" then return nil end
     local ok, _, unit = pcall(tip.GetUnit, tip)
@@ -397,19 +351,15 @@ local function SafeSig(parts)
     return table.concat(out, "\1")
 end
 
---- 附加信息画在**我们自己的小框**里，不用 tooltip:AddLine。
--- 原因（2026-10-26 实机）：本客户端的 GameTooltip 是**数据行驱动**的，动作条冷却 / 信息栏 /
--- 单位框都会不停地重填整个框，我们追加的行下一拍就被抹掉 —— 表现就是"按下 Alt 只闪一次 ID，
--- 然后再也看不到"。画在自己的框里，内容、颜色、1px 边框全归我们管，谁也抹不掉。
+--- 附加信息画在**我们自己的小框**里，不用 tooltip:AddLine：本客户端 GameTooltip 是数据行
+--- 驱动的，追加的行下一拍就被重填抹掉（表现为"Alt 只闪一次 ID"）。
 local BOX_PAD    = 5      -- 内边距（物理像素）
 local BOX_GAP    = 2      -- 与提示框之间的缝（物理像素）
 local BOX_FONT   = 12     -- 字号（UI 单位）
 local BOX_SLACK  = 3      -- 行间补白（UI 单位）
 
 local box, boxLines = nil, {}
-local boxW, boxH    -- 小框尺寸由我们自己 SetSize 写入，这里记账；**不问客户端** ——
-                    -- 小框锚在 GameTooltip 上，锚定链受限时 box:GetWidth/GetHeight 会变机密，
-                    -- 而 tip:GetWidth 同一时刻可以是明文（机密按"锚"判，不按上游宽度判，2026-10-27 实机）。
+local boxW, boxH    -- 小框尺寸由我们自己 SetSize 记账：锚在 GameTooltip 上时 GetWidth 会变机密。
 
 local function EnsureBox()
     if box then return box end
@@ -462,9 +412,8 @@ local function UpdateBox(tip, lines, sig)
                 fs:Show()
                 local w = fs:GetStringWidth() or 0
                 local h = fs:GetStringHeight() or BOX_FONT
-                -- 战斗受限时提示框几何是机密值，而小框锚在它上面 —— GetStringWidth/Height
-                -- 标着 SecretWhenAnchoringSecret，会跟着变机密。机密就放弃这一行的测量：
-                -- 宽度不参与 widest（框宽保留上一次的），行高退回字号（布局不塌）。
+                -- 战斗受限时小框锚在机密几何上，GetStringWidth/Height 会跟着变机密：
+                -- 机密就放弃这一行测量（宽不参与 widest、行高退回字号）。
                 if Secrets.IsSecret(w) then w = 0 else measured = true end
                 if Secrets.IsSecret(h) then h = BOX_FONT end
                 if w > widest then widest = w end
@@ -511,10 +460,9 @@ local function UpdateBox(tip, lines, sig)
     box:Show()
 end
 
---- Creature / Vehicle / Pet 的 GUID 里，NPC ID 在第 6 段：
----   Creature-0-3922-1-12685-167032-00005FF815  →  167032
---- 旧的 `^Creature%-(%d+)` 抓的是第 2 段的固定 "0"，所以所有 NPC 都显示 NPC ID: 0
---- （玩家 2026-10-27 实机报的就是这个）。段数对不上就返回 nil，宁可少显示一行。
+--- Creature / Vehicle / Pet 的 GUID 里 NPC ID 在第 6 段：
+---   Creature-0-3922-1-12685-167032-00005FF815 → 167032
+--- 注意第 2 段恒为 0，抓它会让所有 NPC 显示 0；段数对不上返回 nil。
 local function NPCIdFromGUID(guid)
     if type(guid) ~= "string" then return nil end
     local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)")
@@ -556,9 +504,7 @@ local function CollectLines(tip, payload)
             local ok, name = pcall(UnitName, target)
             name = ok and Plain(name) or nil
             if name and name ~= "" then
-                -- 静态文字一律 neutral（DESIGN-LANGUAGE §3/§7-a）：目标的目标本来只想要"能读"，
-                -- 职业色是**身份**信息、只在该单位是玩家时用；NPC 的兜底色从 highlight（职业色）
-                -- 改成 neutral，免得战士看谁都是红的。
+                -- 静态文字一律 neutral：职业色只在单位是玩家时用；NPC 兜底 neutral，免得战士看谁都是红的。
                 local r, g, b = Color:GetNeutral()
                 if Secrets.Bool(UnitIsPlayer(target), false) then
                     local okc, classFile = pcall(UnitClassBase, target)
@@ -613,17 +559,9 @@ local function CollectLines(tip, payload)
     return lines
 end
 
---- 法术 / 光环提示的标题**提亮**成主题 highlight 档，正文才归一成 neutral（灰）。
----
---- 2026-11-03 前这里写的是 `Color:GetNeutral()` —— 和正文同一个灰，12.1.5 实机读成（c58fae9，待 1.60 复验）
---- "正文比标题还亮、标题反而发灰"（玩家报"颜色写反了"）。层级本来就该反过来：
---- **标题亮、正文灰**，highlight 是设计语言里的强调色、neutral 是通用静态文字。
----
---- 暴雪按"法术品质"把标题染成金色（实机 2026-11-01：`飞行模式：驭空术` = 1.00,0.82,0.00），
---- 而单位提示的标题是白色 —— 两种提示框的标题色不一致，统一成主题色。
----
---- **只动法术类**：物品提示的品质色（橙装 / 紫装）是有信息量的，保留。
---- 判据：`GameTooltip:GetSpell()` 拿得到 spellID，且没有物品链接。
+--- 法术 / 光环提示的标题提亮成主题 highlight，正文归一成 neutral —— 层级是"标题亮、正文灰"。
+--- 暴雪按法术品质把标题染成金色，而单位提示标题是白色，统一成主题色。
+--- **只动法术类**：物品提示的品质色有信息量，保留。判据：GetSpell() 拿得到 spellID 且无物品链接。
 --- 受限状态下 spellID 是**机密数字** → 判不出来就不动（宁可留金色，不要瞎猜）。
 local function RecolorSpellTitle(tip)
     if type(tip.GetSpell) ~= "function" then return end
@@ -672,12 +610,10 @@ local YELLOW_MIN   = 0.75    -- 纯黄的两条腿：r、g 都够亮
 local YELLOW_SPAN  = 0.08    -- 且 r 与 g 基本相等
 local YELLOW_MAX_B = 0.45    -- 而 b 明显掉下去
 
--- 上面那条"窄黄带"只认 (1,1,0) 这种纯黄，正好漏掉暴雪真正用来写**普通说明文字**的两档
--- （12.1.5 实测的全局常量 = 历史证据；1.60 上这两个数值要重测，黄带容差是否命中取决于它）：`NORMAL_FONT_COLOR` (1, 0.82, 0) —— r-g = 0.18，掉出窄带；
--- `LIGHTYELLOW_FONT_COLOR` (1, 1, 0.6) —— b = 0.6，掉出 b 上限。结果就是"使用："这类正文
--- 保持暴雪的亮黄，读起来比我们染灰的标题还亮（2026-11-03 玩家报"颜色写反了"）。
--- 补的是**已知常量的容差比对**，不是把窄带放宽：放宽会把神器金 (1, 0.9, 0.41)、
--- 橙装 (1, 0.5, 0) 这些**带信息量**的颜色一起拉平。
+-- 窄黄带只认 (1,1,0) 纯黄，会漏掉暴雪写普通说明文字的两档常量：
+-- NORMAL_FONT_COLOR (1,0.82,0) 与 LIGHTYELLOW_FONT_COLOR (1,1,0.6)，结果是"使用："这类正文
+-- 比我们染灰的标题还亮。补的是**已知常量的容差比对**，不是放宽窄带 —— 放宽会把神器金 /
+-- 橙装这些带信息量的颜色一起拉平。1.60 上这两个数值需重测。
 local STATIC_TEXT_COLORS = {
     { 1.00, 0.82, 0.00 },   -- NORMAL_FONT_COLOR
     { 1.00, 1.00, 0.60 },   -- LIGHTYELLOW_FONT_COLOR
@@ -727,8 +663,8 @@ local recolorSeen, recolorChanged = 0, 0
 
 --- 真正动手的地方。**alpha 必须原样传回去**：暴雪用 alpha 表示"这一行被调暗了多少"
 --- （不可用/置灰的属性行就是靠它），而 `SetTextColor` 少传第四个参数会把 alpha 顶成 1。
---- 四个分量有一个读不出来（机密）就跳过这一行 —— 手册给 `FontString:GetTextColor` 与
---- `GetText` 都标着 `SecretReturnsForAspect`（按规则集会返回机密值），所以这不是假想的防护。
+--- 四个分量有一个读不出来（机密）就跳过这一行：GetTextColor / GetText 都标着
+--- SecretReturnsForAspect，这不是假想防护。
 local function RecolorStaticText(tip)
     if not neutralText then return 0, 0 end
     local r, g, b = Color:GetNeutral()
@@ -991,10 +927,8 @@ local function SyncJobs()
     SetModifierWatch(needContent)
 end
 
---- 收掉提示框底部的绿色生命条（GameTooltipStatusBar）。
--- 玩家 2026-10-27：它贴在提示框最下沿，正好和我们补的「目标 / ID」小框抢位置。
--- 手法走全仓唯一的一份 Widget:Mute / Unmute（alpha 0 + 关鼠标，不 Hide；Hide 会被暴雪的
--- Show 顶回来，屏幕上一闪一闪）。
+--- 收掉提示框底部的绿色生命条（GameTooltipStatusBar）：它贴着最下沿，和我们补的
+--- 「目标 / ID」小框抢位置。走 Widget:Mute / Unmute（alpha 0 + 关鼠标，不 Hide）。
 local function SuppressHealthBar(on)
     local bar = _G.GameTooltipStatusBar
     if not bar then return end
@@ -1015,9 +949,8 @@ end
 -- ============================================================================
 -- 自检：`/mui tooltip diagnose`
 -- ============================================================================
---- 这一趟要回答的是三件事：①那个 FrameXML 表在不在、注册成没成（我们**曾经误判它不存在**，
---- 依据是 `docs/api` 零命中，而快照只收 `C_*`）；②`Enum.TooltipDataType` 里那些键名在本客户端
---- 对不对得上（写错就是"ID 行安静地不出现"，没有报错）；③运行期真见过哪些 type。
+--- 这一趟回答三件事：① FrameXML 表在不在、注册成没成（快照只收 C_*，零命中不代表不存在）；
+--- ② Enum.TooltipDataType 的键名对不对得上（写错就是 ID 行安静地不出现）；③ 运行期见过哪些 type。
 function M:Diagnose(verbose)
     -- 每一行既打到聊天框也记进 rows：type 账本最多 40 行，加上表头一定超出聊天框能留住的
     -- 十几行（AGENTS「结果只认账本」同一条），所以末尾整本存进 SavedVariables。
@@ -1065,8 +998,8 @@ function M:Diagnose(verbose)
     Say(("订阅：每帧摆位=%s｜兜底扫描=%s（%dms）｜Alt 事件帧=%s"):format(
         placeJob and "在" or "无", contentJob and "在" or "无", CONTENT_INTERVAL_MS,
         modFrame and "在" or "无"))
-    -- 位置账本（2026-11-10）：外部改写次数 > 0 是**正常**的 —— 暴雪每次 SetOwner 都会
-    -- 重贴锚点，我们靠回读把它拉回来；要看的是"当前锚点"是不是我们写的那一份。
+    -- 位置账本：外部改写次数 > 0 是正常的（暴雪每次 SetOwner 都重贴锚点），
+    -- 要看的是"当前锚点"是不是我们写的那一份。
     local curPoint, curRel, curOffset = "读不出", "-", "-"
     if tip and type(tip.GetPoint) == "function" then
         local ok, p, r, rp, x, y = pcall(tip.GetPoint, tip, 1)
@@ -1143,9 +1076,8 @@ end
 function M:Apply()
     ReadSettings(self)
     InvalidatePlacement()   -- 模式 / 开关变了：去重账与锚点账一起作废，别留着旧模式的锚点
-    -- 开关变了：记账清零，下一拍按新设置重来。
-    -- 注意**不 Hide 提示框**（以前的毛病：取消勾选会把正在看的提示框直接收掉）；
-    -- SyncJobs 只会收掉**我们自己的**那块小框。
+    -- 开关变了：记账清零，下一拍按新设置重来。**不 Hide 提示框**（取消勾选不该收掉正在看的框）；
+    -- SyncJobs 只收我们自己的小框。
     SuppressHealthBar(true)
     SyncJobs()
     RedrawNow()
