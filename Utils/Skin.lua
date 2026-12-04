@@ -3409,6 +3409,7 @@ local cropIdle = setmetatable({}, { __mode = "k" })
 local cropTick = 0
 local CROP_STABLE_TICKS = 4   -- 连续 4 拍（2s）无漂移才退避
 local CROP_IDLE_TICKS = 4     -- 退避后每 4 拍（2s）复查
+local CROP_HIDDEN_TICKS = 2   -- 隐藏的图标每 2 拍（1s）复检可见性（原先每拍都问 IsShown）
 local cropId
 
 --- 摘掉一张贴图上的**全部**遮罩，返回被摘掉的清单（供回滚重新挂回）。
@@ -3479,20 +3480,25 @@ local function EnsureCropDriver()
     cropId = Scheduler:Every(500, function()
         cropTick = cropTick + 1
         for icon, c in pairs(cropped) do
-            if type(icon.SetTexCoord) == "function" then
-                local st = cropIdle[icon]
-                -- 隐藏的图标不做任何读写：LoD 窗口没开时账上有几十个图标，全在空转。
-                -- 读不出来（forbidden）照旧处理，不能因为一次读失败就永久停摆。
-                local hidden = false
+            -- `cropped` 只收过 `SetTexCoord` 存在的图标（CropIcon 门口就挡了），这里不再逐拍 type 检查。
+            local st = cropIdle[icon]
+            -- 退避期不等 = 这一拍一个调用都不发。原先"每拍每图标问一次 IsShown"是这条驱动最贵的一项
+            -- （一次 pcall 约 20–30µs × 账上几十个图标 × 2Hz），而它换来的信息只在"到期该不该写"那一刻有用。
+            if not st or cropTick >= st.next then
+                if not st then st = { stable = 0, next = 0 }; cropIdle[icon] = st end
+                -- 可见性：读不出来（forbidden）按"可见"处理，不能因为一次读失败就永久停摆。
+                local shown = true
                 if type(icon.IsShown) == "function" then
-                    local okS, shown = pcall(icon.IsShown, icon)
+                    local okS, raw = pcall(icon.IsShown, icon)
                     -- 受限时 IsShown 会返回机密布尔：直接 `shown == false` 就是一次被拦的比较
                     -- （实机 12-04「Scheduler 订阅 #10」）。交给 Secrets.Bool，机密按可见处理。
-                    if okS and type(shown) == "boolean" then hidden = not Secrets.Bool(shown, true) end
+                    if okS and type(raw) == "boolean" then shown = Secrets.Bool(raw, true) end
                 end
-                if hidden and st then st.stable, st.next = 0, 0 end
-                if not hidden and (not st or cropTick >= st.next) then
-                    if not st then st = { stable = 0, next = 0 }; cropIdle[icon] = st end
+                if not shown then
+                    -- 隐藏：这一拍不碰，1 秒后再问。LoD 窗口没开时账上几十个图标全在空转，
+                    -- 而"隐藏→可见"的切换在 1 秒内没人看得见（开窗那一刻 ShowWatch 会把那一档重扫一遍）。
+                    st.stable, st.next = 0, cropTick + CROP_HIDDEN_TICKS
+                else
                     -- **每拍都要看遮罩有没有被挂回来**：有些模板在贴图更新时重新 AddMaskTexture，而带遮罩的贴图 SetTexCoord 会被客户端直接拒（"Cannot set tex coords
                     -- when texture has mask"）。以前这里用 `stripped[icon]` 只摘第一次，之后遮罩一回来裁剪就永久失效 —— 这正是"LoD 图标裁切失效"的第二条根因。
                     local masked = false

@@ -610,8 +610,8 @@ if (cropDriver) {
         /local n = Secrets\.Number\(rawN\)/.test(b) && /if n and n > 0 then/.test(b));
   // 12-04：隐藏图标跳过 + 稳定退避（实机「皮肤:裁切」4067 次 / 7.45s）。
   check('隐藏图标早退（IsShown 机密布尔走 Secrets.Bool）',
-        /pcall\(icon\.IsShown, icon\)/.test(b) && /hidden = not Secrets\.Bool\(shown, true\)/.test(b)
-        && /if not hidden and \(/.test(b));
+        /pcall\(icon\.IsShown, icon\)/.test(b) && /shown = Secrets\.Bool\(raw, true\)/.test(b)
+        && /if not shown then/.test(b) && /CROP_HIDDEN_TICKS/.test(b));
   check('退避计数放弱键旁表（绝不写暴雪贴图字段）',
         /local cropIdle = setmetatable\(\{\}, \{ __mode = "k" \}\)/.test(skin));
   check('遮罩回流 / 坐标漂移立即回 0.5s 复查',
