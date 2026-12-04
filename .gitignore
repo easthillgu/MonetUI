@@ -79,6 +79,7 @@ Assets-src/Fonts/roadway.ttf
 
 # ---- 编辑器 / 系统 ----
 .codegraph/
+.workbuddy/
 .vscode/
 .idea/
 *.swp
