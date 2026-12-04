@@ -932,17 +932,33 @@ function ApiStub.New(config)
             end
         end
     end
+    -- 口径（2026-12-04 用户批准）：脚本槽从"一律判红"改为"按形状判红" ——
+    -- 受保护帧 / 引擎生产件（动作条、单位框、姓名板、光环、团队框）仍红；
+    -- 装饰框（页签、下拉、物品格、滚动条外壳、窗口本体）放行（EUI 同款做法，27 个 lua 里 301 处 HookScript）。
+    local HOOK_DENY = {
+        "^ActionButton", "^MultiBar", "^MainActionBar", "^MainMenuBar", "^PetActionButton",
+        "^NamePlate", "^CompactUnitFrame", "^TargetFrame", "^FocusFrame",
+        "^PartyMemberFrame", "^Raid", "^BuffButton", "^DebuffButton", "^AuraButton",
+    }
+    local function HookDenied(stHook)
+        if stHook.protected then return true end
+        local nm = labelOf(stHook) or ""
+        for i = 1, #HOOK_DENY do
+            if nm:find(HOOK_DENY[i]) then return true end
+        end
+        return false
+    end
     function BASE.HookScript(o, name, fn)
         -- 先记账再拒绝：这条红是"挂脚本"这个动作本身的违规，与"能不能写"无关。
         -- 顺序反过来时 need() 先抛，样例只会留下一条"加载期抛错"，断言三自己变成假绿。
         local stHook = STATE[o]
-        if stHook and stHook.blizzard then
+        if stHook and stHook.blizzard and HookDenied(stHook) then
             local file, line, guarded, swallowedAt = CallSite(3)
             add("A3h", "red", string.format("A3h:%s:%s:%s", labelOf(stHook), name, tostring(line)), {
                 file = file, line = line, frame = labelOf(stHook), op = "HookScript", script = name,
                 guarded = guarded, swallowedAt = swallowedAt,
-                msg = string.format("HookScript 挂到暴雪%s「%s」的 %s 上（AGENTS：改用轮询）",
-                    stHook.kind, labelOf(stHook), name),
+                msg = string.format("HookScript 挂到受保护/引擎生产框「%s」的 %s 上（AGENTS：改用轮询）",
+                    labelOf(stHook), name),
             })
         end
         local st = need(o, "HookScript")

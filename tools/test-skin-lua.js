@@ -679,16 +679,21 @@ check('发布版不进 debugstack / Profile 路径', /if not ns\.dev or type\(_G
 check('poll 可见性读有自己的（更长）TTL 缓存，受限换边不清它（避免全量真读尖峰）',
       /local pollVis = setmetatable\(\{\}, \{ __mode = "k" \}\)/.test(widget)
       && !/for frame in pairs\(pollVis\) do pollVis\[frame\] = nil end/.test(widget)
-      && /local ttl = shown and POLL_VIS_TTL or POLL_VIS_TTL_HIDDEN/.test(widget)
+      && /local hooked = visHooked\[f\]/.test(widget)
+      && /ttl = hooked and POLL_VIS_TTL_HOOKED or POLL_VIS_TTL/.test(widget)
       && /vis\.shown, vis\.readable, vis\.untilTime = shown, readable, now \+ ttl/.test(widget)
       && /local POLL_VIS_TTL = 2\.0/.test(widget)
       && /local HOVER_VIS_TTL = 0\.5/.test(widget));
-check('显隐事件通道：只给自建框挂 OnShow/OnHide，回调只失效缓存', (function () {
+check('显隐事件通道：按形状放行（受保护/引擎生产件不挂），回调只失效缓存', (function () {
   return /local function InvalidateVis\(frame\)/.test(widget)
     && /st\.visUntil = 0/.test(widget)
     && /sw\.visUntil = 0/.test(widget)
     && /v\.untilTime = 0/.test(widget)
-    && /if not Widget:IsOwnFrame\(frame\) then return false end/.test(widget)
+    && /local function HookAllowed\(frame\)/.test(widget)
+    && /if Widget:IsOwnFrame\(frame\) then return true end/.test(widget)
+    && /local okP, prot = pcall\(frame\.IsProtected, frame\)/.test(widget)
+    && /local HOOK_DENY = \{/.test(widget)
+    && /if not HookAllowed\(frame\) then return false end/.test(widget)
     && /pcall\(frame\.HookScript, frame, "OnShow", InvalidateVis\)/.test(widget)
     && /pcall\(frame\.HookScript, frame, "OnHide", InvalidateVis\)/.test(widget)
     && /function Widget:IsOwnFrame\(frame\)/.test(widget);

@@ -84,6 +84,10 @@ local POLL_VIS_TTL = 2.0
 --- （要变显示一定有 Show，能收到 OnShow 的自建框已被置过期；暴雪框由模块自己的 ShowWatch/补扫管）。
 --- 所以"藏着"这一档可以懒：8 秒查一次，预期把每拍真读数压到 3 个以内。
 local POLL_VIS_TTL_HIDDEN = 8.0
+--- 挂上显隐事件的框（见 InstallVisHook）：变化会立刻把缓存置过期，所以常态复核可以放得很松。
+--- 15 秒 / 30 秒意味着 poll 段每拍基本不用真读（100 个框 ÷ 30 拍 = 每拍 0.3 个）。
+local POLL_VIS_TTL_HOOKED = 15.0
+local POLL_VIS_TTL_HIDDEN_HOOKED = 30.0
 
 --- 驱动循环遇到暂停中的框时用它替下监听表：状态照常推进，但一个回调都不跑。
 local idleList = {}
@@ -499,13 +503,15 @@ local showDue = 0
 local pollDue = 0
 local EnsureWatchDriver   -- 前置声明：三路登记函数都在它前面定义（引用未声明的 local 会静默变全局 nil）
 
---- 显隐事件通道（2026-12-04）：登记时给**我们自己建的**框挂 `OnShow` / `OnHide`，回调只把该框的
---- 可见性缓存**置过期**（三张表的赋值，纯 Lua；不读暴雪状态、不写任何全局表）。
---- 参考 EllesmereUIBlizzardSkin 的 `frame:HookScript("OnShow", Recheck)`，但这里**只给自建框挂**：
---- 受保护的脚本槽写入会让该框之后跑的暴雪代码全部以 MonetUI 的名义执行（AGENTS 的**禁令**），
---- harness 的 `HookScript` 守卫就是照这条判红（挂到 `PlayerCastingBarFrame` 这类暴雪具名框一律 red）；
---- EUI 敢全挂是因为它不承担"只读换皮"这条边界。暴雪框仍走 TTL（最坏晚 1~2 秒纠正，与改造前同量级体验）。
---- 另：`IsVisible` 含父链，父框隐藏时子框收不到 OnHide ⇒ 事件只能当加速器，不能当唯一来源。
+--- 显隐事件通道（2026-12-04）：登记时给框挂 `OnShow` / `OnHide`，回调只把该框的可见性缓存**置过期**
+--- （三张表的赋值，纯 Lua；不读暴雪状态、不写任何全局表）。
+--- 参考 EllesmereUIBlizzardSkin 的 `frame:HookScript("OnShow", Recheck)`（EUI 27 个 lua 里 301 处 HookScript），
+--- 这里按**形状**放行，只挂装饰框：
+---   ✗ `IsProtected()` 的框（动作条按钮 / 单位框体 / 战斗中受限框）
+---   ✗ 引擎生产件（动作条 / 姓名板 / 光环 / 团队框：它们的产物会带着我们的执行环境跑）
+---   ✗ forbidden / 读不出的框
+--- 其余（页签、下拉、物品格、滚动条外壳、窗口本体）一律挂。
+--- 仍保留 TTL 兜底：`IsVisible` 含父链，父框隐藏时子框**收不到** OnHide ⇒ 事件只能当加速器。
 local visHooked = setmetatable({}, { __mode = "k" })
 
 local function InvalidateVis(frame)
@@ -518,12 +524,37 @@ local function InvalidateVis(frame)
     hoverDirty = true
 end
 
---- 挂一次（每框）。非自建框 / 挂不上（forbidden / 没有 HookScript）就静默退回纯 TTL —— 行为不变。
+--- 引擎生产件 / 受保护件：脚本槽绝不碰（AGENTS 污染模型的三条实机判例都栽在这类框上）。
+local HOOK_DENY = {
+    "^ActionButton", "^MultiBar", "^MainActionBar", "^MainMenuBar", "^PetActionButton",
+    "^NamePlate", "^CompactUnitFrame", "^TargetFrame", "^FocusFrame",
+    "^PartyMemberFrame", "^Raid", "^BuffButton", "^DebuffButton", "^AuraButton",
+}
+
+--- 这个框的脚本槽能不能写我们的函数。整个判断包在 pcall 里：`GetName` 可能返回机密串，
+--- 拿它做 `string.find` 属于"运算"，受限期会抛（AGENTS：机密串类型检查判不出来）。
+local function HookAllowed(frame)
+    if Widget:IsOwnFrame(frame) then return true end
+    if not Widget:Readable(frame) then return false end
+    local okAll, allowed = pcall(function()
+        local okP, prot = pcall(frame.IsProtected, frame)
+        if okP and prot then return false end
+        local okN, nm = pcall(frame.GetName, frame)
+        if okN and type(nm) == "string" then
+            for i = 1, #HOOK_DENY do
+                if nm:find(HOOK_DENY[i]) then return false end
+            end
+        end
+        return true
+    end)
+    return okAll and allowed or false
+end
+
+--- 挂一次（每框）。不满足 HookAllowed / 没有 HookScript 就静默退回纯 TTL —— 行为不变。
 local function InstallVisHook(frame)
     if visHooked[frame] then return true end
     if type(frame) ~= "table" or type(frame.HookScript) ~= "function" then return false end
-    if not Widget:IsOwnFrame(frame) then return false end
-    if not Widget:Readable(frame) then return false end
+    if not HookAllowed(frame) then return false end
     local ok1 = pcall(frame.HookScript, frame, "OnShow", InvalidateVis)
     local ok2 = pcall(frame.HookScript, frame, "OnHide", InvalidateVis)
     if ok1 and ok2 then
@@ -779,8 +810,14 @@ local function PollPass(now)
                 else
                     if type(f) == "table" and f.IsVisible then shown, readable = VisibilityOf(f, "poll") end
                     if not vis then vis = {}; pollVis[f] = vis end
-                    -- 藏着的框懒查（见 POLL_VIS_TTL_HIDDEN 的注释）：这一档只影响"藏着的框多久复核一次"。
-                    local ttl = shown and POLL_VIS_TTL or POLL_VIS_TTL_HIDDEN
+                    -- 挂上显隐事件的框走长 TTL（变化会由 OnShow/OnHide 置过期）；其余维持 2 秒 / 8 秒的懒查。
+                    local hooked = visHooked[f]
+                    local ttl
+                    if shown then
+                        ttl = hooked and POLL_VIS_TTL_HOOKED or POLL_VIS_TTL
+                    else
+                        ttl = hooked and POLL_VIS_TTL_HIDDEN_HOOKED or POLL_VIS_TTL_HIDDEN
+                    end
                     vis.shown, vis.readable, vis.untilTime = shown, readable, now + ttl
                 end
                 -- **快照**：回调里可能自己 `Widget:Unwatch`，`table.remove` 掉正在遍历的 `cbs` ⇒ `cbs[i]` 直接是 nil。
