@@ -165,7 +165,7 @@ function M:IsActive()
     return self.active and true or false
 end
 
-function M:Apply(entry)
+function M:Apply(entry, fromShow)
     if not entry or type(entry.apply) ~= "function" then return end
     if not self:IsApplicable(entry) then return end
     if not self:IsEnabled(entry.key) then return end
@@ -181,32 +181,43 @@ function M:Apply(entry)
             end
         end)
         if #objects == 0 then return end
-        -- 框在、但整档都还藏着：挂一次稳定回调，等它第一次显示再跑，别在登录期白扫。
-        local anyVisible = false
-        for i = 1, #objects do
-            local ok, shown = pcall(objects[i].IsShown, objects[i])
-            if ok and ns.Secrets and ns.Secrets.Bool(shown, false) then anyVisible = true break end
-        end
-        if not anyVisible then
-            if not entry.__showApply then
-                entry.__showApply = function()
-                    if entry.__appliedOnce then return end
-                    entry.__appliedOnce = true
-                    M:Apply(entry)
-                end
-            end
+        -- `fromShow` = 这趟是被 HookShow 叫来的，我们**就是**因为"它显示了"才跑到这里的，
+        -- 不该再拿轮询式的 IsShown 复核一遍：那一读可能比暴雪的 Show 晚一拍（框又关了），
+        -- 也可能读的是整档里另一扇还藏着的窗 —— 用它当门会让这一档永久裸。
+        -- 2026-12-04 实机判例：拾取窗登录时藏着 ⇒ 挂 ShowWatch；第一次开窗触发的那趟
+        -- 又被 IsShown 挡回去，`__appliedOnce` 已经置位，之后手动 Dress 立刻正常但自动路径再也不来。
+        if not fromShow then
+            -- 框在、但整档都还藏着：挂一次稳定回调，等它第一次显示再跑，别在登录期白扫。
+            local anyVisible = false
             for i = 1, #objects do
-                -- forbidden 对象（被接管的受保护框）读 IsVisible 会抛，挂进 ShowWatch 等于永久空转。
-                if type(ns.Widget.Readable) ~= "function" or ns.Widget:Readable(objects[i]) then
-                    M:HookShow(objects[i], entry.__showApply)
-                end
+                local ok, shown = pcall(objects[i].IsShown, objects[i])
+                if ok and ns.Secrets and ns.Secrets.Bool(shown, false) then anyVisible = true break end
             end
-            return
+            if not anyVisible then
+                if not entry.__showApply then
+                    entry.__showApply = function()
+                        if entry.__appliedOnce then return end
+                        -- 不在这里置位：`__appliedOnce` 的含义是"这档真的美化过了"，由下面
+                        -- apply 跑成功之后写。以前先置位再 Apply，中途任何一次提前返回都会让
+                        -- 这档永久裸，而且再没有任何重试入口。
+                        M:Apply(entry, true)
+                    end
+                end
+                for i = 1, #objects do
+                    -- forbidden 对象（被接管的受保护框）读 IsVisible 会抛，挂进 ShowWatch 等于永久空转。
+                    if type(ns.Widget.Readable) ~= "function" or ns.Widget:Readable(objects[i]) then
+                        M:HookShow(objects[i], entry.__showApply)
+                    end
+                end
+                return
+            end
         end
     end
 
     local ok, err = pcall(Skin.With, entry.key, entry.apply, entry)
-    if not ok then
+    if ok then
+        entry.__appliedOnce = true -- TAINT-OK: entry 是自建注册表记录（纯 Lua table），非暴雪对象
+    else
         -- 每档只报一次：坏档会被每次 ApplyAll / ADDON_LOADED / 世界事件反复重跑，
         -- 不设守卫会把一个坏名字刷成几十行。
         if not entry.__applyFailed then

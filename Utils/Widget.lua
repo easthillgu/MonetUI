@@ -1,4 +1,4 @@
-﻿-- Utils/Widget.lua — widget factory: shared UI construction (the addon's private API).
+-- Utils/Widget.lua — widget factory: shared UI construction (the addon's private API).
 -- Everything created here can be themed: Widget:Theme() registers the widget in a weak table, and every
 -- registered widget is re-tinted when Core fires "MONETUI_THEME_CHANGED" -- the loose coupling modules rely on.
 

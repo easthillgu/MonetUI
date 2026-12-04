@@ -919,5 +919,16 @@ check('HookShow 回调是模块级稳定引用（不现造闭包）',
       && /M:HookShow\(frame, SpellShowRepaint\)/.test(collections)
       && /M:HookShow\(frame, DropdownShowRepaint\)/.test(collections));
 
+// [30] 2026-12-04 实机判例：拾取窗（LootFrame）登录时藏着 ⇒ 档只挂 ShowWatch；第一次开窗触发的那趟
+// 又被 IsShown 挡回去，而 `__appliedOnce` 已经先置位 ⇒ 该档永久裸（手动 Dress 立刻正常）。
+const skinsEngine = srcOf('Modules/Skins/Skins.lua');
+console.log('\n[30] ShowWatch 首应用不可被"不可见"门二次挡回');
+check('Apply 接受 fromShow（被 Show 叫来的这一趟）', /function M:Apply\(entry, fromShow\)/.test(skinsEngine));
+check('可见性门只在非 fromShow 分支里', /if not fromShow then[\s\S]{0,700}?local anyVisible = false/.test(skinsEngine));
+check('showApply 调 Apply(entry, true) 且不自行置 __appliedOnce',
+      /M:Apply\(entry, true\)/.test(skinsEngine)
+      && !/entry\.__appliedOnce = true\s*\n\s*M:Apply\(entry\)/.test(skinsEngine));
+check('__appliedOnce 只在 apply 成功后写', /if ok then\s*\n\s*entry\.__appliedOnce = true/.test(skinsEngine));
+
 console.log('\n' + (bad === 0 ? '全部通过' : bad + ' 项未通过'));
 process.exit(bad === 0 ? 0 : 1);
