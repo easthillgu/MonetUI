@@ -464,10 +464,9 @@ local function UpdatePowerColor(frame)
         return
     end
 
-    -- 对方是玩家：能量条直接上它的**职业色**（血条已经是统一色，职业就靠这一条认）。
-    -- 自己的条不这么干 —— 自己的职业自己知道，保持按能量类型更直观。
-    -- UnitClassBase 标着 SecretWhenUnitIdentityRestricted，机密时退回能量类型色。
-    if unit ~= "player" and UnitIsPlayer(unit) then
+    -- 职业色：默认玩家与友方玩家都按职业认；机密 class token 退回能量类型色。
+    -- "type" 仍可由玩家在设置里选，但默认跟随职业（作者 2026-12-04 口径）。
+    if Setting(unit, "powerColor") == "class" or (unit ~= "player" and UnitIsPlayer(unit)) then
         local classFile = UnitClassBase(unit)
         if type(classFile) == "string" and not Secrets.IsSecret(classFile) then
             local cr, cg, cb = Color:ClassColor(classFile)

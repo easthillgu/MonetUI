@@ -47,6 +47,8 @@ SimpleConfig:AddPage({ key = "nameplates", title = "姓名板", build = function
         Bind("nameplates.showLevel", { apply = RefreshNameplates }))
     MakeCheckbox(content, "显示血量百分比", row(T.rowH),
         Bind("nameplates.showPercent", { apply = RefreshNameplates }))
+    MakeCheckbox(content, "显示吸收盾", row(T.rowH),
+        Bind("nameplates.showAbsorbs", { apply = RefreshNameplates }))
     MakeCheckbox(content, "显示暴雪团队标记", row(T.rowH),
         Bind("nameplates.showRaidIcon", { apply = RefreshNameplates }))
     MakeCheckbox(content, "显示施法条", row(T.rowH),

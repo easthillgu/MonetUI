@@ -54,6 +54,7 @@ SimpleConfig:AddPage({ key = "unitFrames", title = "单位框架", build = funct
         { value = "theme25", text = "主题色 25%" },
     }
     local POWER_ITEMS = {
+        { value = "class", text = "按职业" },
         { value = "type",  text = "按能量类型" },
         { value = "theme", text = "统一主题色" },
     }
@@ -83,6 +84,13 @@ SimpleConfig:AddPage({ key = "unitFrames", title = "单位框架", build = funct
         Bind("unitFrames.powerColor", { apply = RefreshUnitFrames }),
         function(value)
             if value == "theme" then return Color:GetResource() end
+            if value == "class" then
+                local classFile = UnitClassBase("player")
+                if type(classFile) == "string" and not ns.Secrets.IsSecret(classFile) then
+                    local cr, cg, cb = Color:ClassColor(classFile)
+                    if cr then return cr, cg, cb end
+                end
+            end
             -- 按能量类型预览当前角色的资源色。
             local _, token = UnitPowerType("player")
             local map = { MANA = { 0.20, 0.50, 0.90 }, RAGE = { 0.85, 0.20, 0.20 },

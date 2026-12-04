@@ -135,7 +135,7 @@ local DEFAULTS = {
         hoverGlow  = true,
         textColorByPercent = true,
         smoothBars = true,
-        powerColor = "type",
+        powerColor = "class",
         classPower       = true,
         classPowerHeight = 3,
         classPowerGap    = 3,
@@ -257,6 +257,8 @@ local DEFAULTS = {
         -- 不占独立版面键：没进 Config 面板时走 Setting() 的 DEFAULTS 兜底即可开关。
         showAuras    = true,
 
+        -- 吸收盾覆盖层：与单位框同源机制，机密值只交给引擎写条。
+        showAbsorbs     = true,
         showThreat      = true,
         -- 坦克模式：仇恨色反转成"你稳拉住=绿 / 正在被抢=黄 / 没拉住=红"。
         -- 只在有真实仇恨数据时上色（脱战 nil 不当作"没拉住"），默认关。

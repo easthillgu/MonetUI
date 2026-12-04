@@ -85,6 +85,32 @@ local TARGET_SCALE = 1.1
 -- 坦克模式的"稳拉住"绿（沿用血量曲线的绿档；红/黄仍是 UpdateBorder 里那两档）。
 local THREAT_TANK_GREEN = { 0.30, 1.00, 0.45 }
 
+--- UTF-8 安全的前 N 字截取：本客户端没有 utf8 库，string.sub 按字节会切碎汉字。
+-- 只按首字节判字符宽度；非法字节按 1 字节走，不抛错。机密串由调用方先挡住。
+local function HeadChars(text, limit)
+    if type(text) ~= "string" or not limit or limit <= 0 then return text end
+    local out, count, i, n = {}, 0, 1, #text
+    while i <= n and count < limit do
+        local b = string.byte(text, i)
+        local step = 1
+        if b >= 0xF0 then step = 4
+        elseif b >= 0xE0 then step = 3
+        elseif b >= 0xC0 then step = 2 end
+        out[#out + 1] = string.sub(text, i, math.min(i + step - 1, n))
+        i = i + step
+        count = count + 1
+    end
+    return table.concat(out)
+end
+
+--- 把可能机密的数字交给客户端的 SetFormattedText（C 侧格式化），Lua 不做比较/算术。
+local function FormatSecretNumber(fs, fmt, value)
+    if not fs or type(fs.SetFormattedText) ~= "function" then return false end
+    if Secrets.IsSecret(value) then return pcall(fs.SetFormattedText, fs, fmt, value) end
+    if value == nil then return false end
+    return pcall(fs.SetFormattedText, fs, fmt, value)
+end
+
 local function DB()
     local db = ns:DB()
     if type(db.nameplates) ~= "table" then db.nameplates = {} end
@@ -458,6 +484,15 @@ local function Build(base)
     -- secret), so it gives the bar a dark "lost" body without reading a value.
     local lost = Widget:LostBarBG(health, 0, 0, 0)
 
+    -- 吸收盾覆盖层：按需建在血条之上，数值由引擎写（见 UpdateAbsorb）。
+    local absorb = CreateFrame("StatusBar", nil, health)
+    absorb:SetAllPoints(health)
+    absorb:SetStatusBarTexture(Media:Texture("monet_barfill"))
+    absorb:SetMinMaxValues(0, 1)
+    absorb:SetValue(0)
+    absorb:SetStatusBarColor(0.55, 0.82, 1.00, 0.45)
+    plate.absorb = absorb
+
     plate.health = health
     plate.healthLost = lost
 
@@ -481,6 +516,11 @@ local function Build(base)
 
     plate.percent = Widget:Font(health, nameSize, "pixel", "white", "RIGHT")
     plate.percent:SetPoint("RIGHT", health, "RIGHT", -3, 0)
+
+    -- 仇恨百分比：只在 showThreat 开且有真实仇恨数据时显示；机密数字交给 SetFormattedText。
+    plate.threatText = Widget:Font(health, ns.Media:SnapSize(9), "pixel", "danger", "LEFT")
+    plate.threatText:SetPoint("LEFT", health, "LEFT", BORDER + 3, 0)
+    plate.threatText:Hide()
 
     local castHeight = Setting("castHeight") or 13
     local cast = Widget:CreateFrame(nil, plate, width, castHeight)
@@ -1131,6 +1171,22 @@ local function UpdateHealth(plate)
     end
 end
 
+--- 吸收盾：机密数值原样交给 SetMinMaxValues/SetValue，Lua 不比较、不算术。
+local function UpdateAbsorb(plate)
+    local bar = plate.absorb
+    if not bar then return end
+    local unit = plate.unit
+    if type(UnitGetTotalAbsorbs) ~= "function" or not unit
+       or not UnitExists(unit) or Setting("showAbsorbs") == false then
+        pcall(bar.SetValue, bar, 0)
+        return
+    end
+    local value = UnitGetTotalAbsorbs(unit)
+    if not Secrets.IsSecret(value) and not value then value = 0 end
+    pcall(bar.SetMinMaxValues, bar, 0, UnitHealthMax(unit))
+    pcall(bar.SetValue, bar, value)
+end
+
 local function UpdateText(plate)
     local unit = plate.unit
 
@@ -1158,14 +1214,15 @@ local function UpdateText(plate)
         plate.level:SetText(levelText)
     end
 
-    -- 规则（2026-10-27 玩家定）：名字最多占牌子总宽 70%，超了**缩字号**、绝不截断 ——
-    -- 统一走 Widget:FitText（机密名走它内部的"不测不缩"分支，原样显示）。
-    -- Setting("truncate"/"nameLength") 保留在设置里但不再读（原截断规则暂不使用）。
-    -- level 段比剩余 30% 还宽时再收一档，免得两段挤在一起。
+    -- 规则（2026-12-04）：设置里的「名称截断长度」现在真的生效 —— 明文名字超过 N 个字
+    -- 按 UTF-8 边界截前 N 字；机密名不能比较/截取，原样交给 FitText 的"不测不缩"分支。
+    -- 名字仍最多占牌子总宽 70%，截断后依旧缩字号，避免长名挤压等级段。
     local name = Query(UnitName, unit)
+    local nameLimit = tonumber(Setting("nameLength"))
+    if type(name) == "string" and not Secrets.IsSecret(name) and nameLimit then
+        name = HeadChars(name, nameLimit)
+    end
     local nameSize = ns.Media:SnapSize(Setting("nameSize"))
-    -- 名字可能是机密串：**机密值不能进 `==`**（secret-compare 会被拦），所以只有明文名字
-    -- 才参与下面的排版判据；机密名一律照原样重跑 FitText。
     local namePlain = (type(name) == "string" and not Secrets.IsSecret(name)) and name or nil
 
     local W = PlateWidth()
@@ -1260,6 +1317,19 @@ function UpdateBorder(plate)
     end
     plate.threatStatus = status
     plate.threatKnown = threatKnown
+
+    -- 仇恨百分比：明文/机密都交给 SetFormattedText，Lua 只做值级守卫与显隐。
+    if plate.threatText then
+        local show = Setting("showThreat") ~= false and threatKnown
+            and type(UnitThreatPercentageOfLead) == "function"
+        if show then
+            local okPct, pct = pcall(UnitThreatPercentageOfLead, "player", unit)
+            if not okPct or not FormatSecretNumber(plate.threatText, "威胁 %.0f%%", pct) then
+                show = false
+            end
+        end
+        plate.threatText:SetShown(show and true or false)
+    end
 
     if threatKnown and Setting("tankMode") == true then
         -- 坦克视角：你稳拉住 = 绿，正在被抢 = 黄，没拉住 = 红（与普通模式相反）。
@@ -1571,6 +1641,49 @@ local function BindPlateAuras(plate)
     pcall(container.Show, container)
 end
 
+--- 焦点 / 悬停高亮：覆盖层只在第一次需要时创建，之后只切颜色和显隐。
+-- 不写暴雪框体、不挂 OnEnter/OnShow 脚本，走 Widget 的轮询 Watch。
+local function EnsurePlateOverlay(plate)
+    local tex = plate.stateOverlay
+    if not tex then
+        tex = plate:CreateTexture(nil, "OVERLAY", nil, 1)
+        tex:SetTexture(ns.Media:Texture("blank"))
+        tex:SetPoint("TOPLEFT", plate, "TOPLEFT", -2, 2)
+        tex:SetPoint("BOTTOMRIGHT", plate, "BOTTOMRIGHT", 2, -2)
+        plate.stateOverlay = tex
+    end
+    return tex
+end
+
+local function SyncPlateOverlay(plate)
+    if not plate or not plate.unit then return end
+    local focused = Secrets.Bool(Query(UnitIsUnit, plate.unit, "focus"), false)
+    local hovered = plate.hovering == true
+    if not focused and not hovered then
+        if plate.stateOverlay then plate.stateOverlay:Hide() end
+        return
+    end
+    local tex = EnsurePlateOverlay(plate)
+    if focused then
+        tex:SetVertexColor(0.55, 0.75, 1.00, 0.28)
+    else
+        tex:SetVertexColor(1.00, 1.00, 1.00, 0.16)
+    end
+    tex:Show()
+end
+
+local function OnPlateHoverEnter(frame)
+    if type(frame) ~= "table" then return end
+    frame.hovering = true
+    SyncPlateOverlay(frame)
+end
+
+local function OnPlateHoverLeave(frame)
+    if type(frame) ~= "table" then return end
+    frame.hovering = false
+    SyncPlateOverlay(frame)
+end
+
 local function UpdatePlate(plate)
     local unit = plate.unit
     if not unit or not Secrets.Bool(Query(UnitExists, unit), false) then
@@ -1615,9 +1728,11 @@ local function UpdatePlate(plate)
 
     plate:Show()
     UpdateHealth(plate)
+    UpdateAbsorb(plate)
     UpdateText(plate)
     UpdateRaidIcon(plate)
     UpdateBorder(plate)
+    SyncPlateOverlay(plate)
     UpdateCast(plate)
     return true
 end
@@ -1652,8 +1767,8 @@ local CAST_EVENTS = {
 
 local UNIT_EVENTS = {
     "UNIT_AURA",
-    "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_NAME_UPDATE", "UNIT_LEVEL",
-    "UNIT_FACTION", "UNIT_CONNECTION",
+    "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_ABSORB_AMOUNT_CHANGED",
+    "UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_FACTION", "UNIT_CONNECTION",
     "UNIT_THREAT_SITUATION_UPDATE", "UNIT_THREAT_LIST_UPDATE",
     "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_FAILED",
     "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_DELAYED",
@@ -1704,6 +1819,11 @@ local function OnPlateEvent(plate, event, ...)
         return
     end
 
+    if event == "UNIT_ABSORB_AMOUNT_CHANGED" then
+        UpdateAbsorb(plate)
+        return
+    end
+
     if PLATE_EVENTS[event] then
         UpdatePlate(plate)
     end
@@ -1725,6 +1845,7 @@ local function Added(unit)
         plate = Build(base)
         Mark(base, "plate", plate)
         plate:SetScript("OnEvent", OnPlateEvent)
+        Widget:HoverWatch(plate, OnPlateHoverEnter, OnPlateHoverLeave)
     end
 
     -- base 复用后 UnitFrame 可能已被池子换成新对象；先清旧归属，不能把旧 alpha 快照套给新框。
@@ -1741,6 +1862,8 @@ local function Added(unit)
     plate.isTarget = nil
     plate.targetScale = nil
     plate.threatStatus = nil
+    plate.hovering = false
+    if plate.stateOverlay then plate.stateOverlay:Hide() end
     plate.threatKnown = nil
 
     for _, event in ipairs(UNIT_EVENTS) do
@@ -1802,6 +1925,7 @@ function M:RegisterEvents()
         if not M.active then return end
         for _, plate in pairs(plates) do
             if plate.blizzardHidden and plate.base then KeepBlizzardHidden(plate, true) end
+            SyncPlateOverlay(plate)
         end
     end)
 
