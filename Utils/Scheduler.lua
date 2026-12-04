@@ -98,10 +98,16 @@ local function RecordCost(id, dt)
 end
 
 --- pcall 在这里、不在调用点：一个订阅的失败不能影响同拍其余订阅。每帧订阅收 elapsed，定频订阅**不收参数**（有的回调看 `...`）。
---- 计时只在 dev 版做：`Now()` 内部是 `pcall(debugprofilestop)`，每帧订阅每拍两次调用，发布版纯开销，
---- 且 `/mui perf` 本来也只在 dev 版可用。
+--- 计时与 pcall **都只在 dev 版做**（与 EventBus.Dispatch 同口径）：`Now()` 内部是 `pcall(debugprofilestop)`，
+--- 每帧订阅每拍两次调用；`pcall(sub.fn)` 在 13 路每帧订阅上就是每帧 13 次受保护调用 —— 发布版纯开销，
+--- 而 `/mui perf` 本来也只在 dev 版可用。发布版直调后，单个回调抛错会中断本拍后续订阅（这是已接受的取舍：
+--- 客户端仍会报出那条错，比"每帧为所有订阅买一次 pcall"便宜得多）。
 local function Invoke(id, sub, elapsed)
-    local before = ns.dev and Now() or nil
+    if not ns.dev then
+        if sub.intervalSec <= 0 then return sub.fn(elapsed) end
+        return sub.fn()
+    end
+    local before = Now()
     local ok, err
     if sub.intervalSec <= 0 then
         ok, err = pcall(sub.fn, elapsed)
@@ -320,6 +326,9 @@ end
 --- 壳**不 pcall、不吞错、不改参数**：原回调抛错照旧冒到客户端，那是既有行为。
 function Scheduler:Profile(key, label, fn)
     if not key or type(fn) ~= "function" then return fn end
+    -- 计时壳只在 dev 版生成。发布版返回原函数：以前每拍仍付两次 `Now()`（各一次 `pcall(debugprofilestop)`），
+    -- 聊天输入框渐隐那一路 47 分钟累计 170,860 次、记账本身 1.97s —— 比被记账的回调还贵。
+    if not ns.dev then return fn end
     return function(...)
         local before = Now()
         fn(...)

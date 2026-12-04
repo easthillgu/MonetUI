@@ -30,11 +30,21 @@ local frameStub = {
   Hide = function() end,
   Show = function() end,
   IsShown = function() return false end,
+  -- 无每帧订阅时 Scheduler 用 AnimationGroup 的 OnLoop 读秒（见 GetMaster）；桩缺它会在 Every 处抛
+  CreateAnimationGroup = function()
+    return {
+      SetLooping = function() end,
+      SetScript = function() end,
+      CreateAnimation = function() return { SetDuration = function() end } end,
+      Play = function() end,
+      Stop = function() end,
+    }
+  end,
 }
 env.CreateFrame = function() return frameStub end
 
 local chunk = assert(loadfile("Utils/Scheduler.lua", "t", env))
-local ns = {}
+local ns = { dev = true }   -- 外部驱动账是诊断面：发布版 Profile 返回原函数、不记账，所以探针跑 dev 口径
 chunk("MonetUI", ns)
 local S = assert(ns.Scheduler, "ns.Scheduler 未导出")
 
