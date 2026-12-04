@@ -1,22 +1,7 @@
 -- Modules/Tools/DevTools.lua
--- 只读探针命令入口（任务 #10 缺口 G1/G2/G5/G6 的实现体）。
---
--- 硬约束（对齐 AGENTS.md「验证」与污染模型，逐条自检过）：
---   * **只读**：不写任何帧的属性/显隐/几何，不往暴雪对象挂字段（簿记全走 ns:Marked 旁表读），
---     不挂 HookScript / hooksecurefunc，不建 ticker / OnUpdate。
---   * 任何 `Get*` 都 pcall + 可读性判定；**游戏来的字符串进 concat/format 前必须过
---     `Secrets.CanRead`**（判例：机密串的 `type()` 照样是 "string"）。
---   * 长输出**必须同时落 SavedVariables 账本**（聊天框只留十几行）；账本写入比 /reload
---     晚 1–2 分钟，帮助文本里写明。
---   * 命令本体不做受保护写，因此战斗中调用同样安全；但读数会受受限窗口影响，
---     读不出的值记成 nil（"读不出"），不当 0、不当假。
---
--- 提供：
---   /mui perf                  → MonetUIDB.perfReport
---   /mui skins closes          → MonetUIDB.closeReport
---   /mui skins inset           → MonetUIDB.insetReport
---   /mui skins arrows          → MonetUIDB.arrowReport
--- 供 Modules/Skins/Skins.lua 的 HandleCommand 转调（OnSlash 也接顶层 `perf`，见 Core 分发）。
+-- 只读探针入口：/mui perf、/mui skins closes|inset|arrows（Modules/Skins/Skins.lua 的 HandleCommand 转调）。
+-- 红线：不写帧属性/显隐/几何、不挂 HookScript、不建 ticker/OnUpdate；Get* 一律 pcall + 可读性判定，
+-- 游戏字符串进 format 前过 Secrets.CanRead（机密串 type() 仍是 "string"）；长输出必须同时落 SV 账本。
 
 local ADDON_NAME, ns = ...
 
@@ -27,8 +12,7 @@ local MAX_NODES = 20000   -- 全量走的步数上限（与 Utils/Compat.lua:Fin
 local PRINT_CAP = 8       -- 聊天框预算：超出的部分只进账本
 local LEDGER_DELAY = "全量已存 MonetUIDB.%s —— 写入比 /reload 晚 1–2 分钟，别立刻读（登出后再读最稳）"
 
--- ---------------------------------------------------------------------------
--- 小工具：安全读值（全部 pcall + Secrets 漏斗，读不出返回 nil）
+-- ------------------------------- 小工具：安全读值（全部 pcall + Secrets 漏斗，读不出返回 nil）
 
 local function ReadAlpha(obj)
     if not obj or type(obj.GetAlpha) ~= "function" then return nil end
@@ -38,9 +22,8 @@ local function ReadAlpha(obj)
     return v
 end
 
---- 有效 alpha：沿父链把 GetAlpha 连乘（4323a1b 的判例就是"单点 α1 但父容器 α0"，
---- 单读一个框的 GetAlpha 会骗人）。链上任何一环读不出 → complete=false，
---- 乘出来的只是**下界口径的部分积**，调用方必须把"读不出"和"是 0"分开报。
+--- 有效 alpha：沿父链把 GetAlpha 连乘（单点 α1 但父容器 α0 的判例；只读一个框会骗人）。
+--- 链上任何一环读不出 → complete=false，乘出来只是部分积，调用方必须把"读不出"和"是 0"分开报。
 local function EffAlpha(obj)
     local product, complete, seen = 1, true, 0
     local node = obj
@@ -70,7 +53,7 @@ local function SafeName(obj)
     return name
 end
 
---- 对象一句话标识：有名报名，无名报最近的有名祖先（"（匿名·寄于 X）"）。
+--- 对象一句话标识：有名报名，无名报最近的有名祖先。
 local function LabelOf(obj)
     local name = SafeName(obj)
     if name then return name end
@@ -93,10 +76,8 @@ local function ReadObjectType(obj)
     return nil
 end
 
---- 类型判断必须走 `IsObjectType`：`GetObjectType()` 返回**最派生**类型名，
---- 新式步进钮是 `EventButton`（MinimalScrollBar.xml:101/120）、匿名关闭钮也可能是 ——
---- 11-05 实测：`ReadObjectType(frame) ~= "Button"` 精确比较让 arrows / closes 两条探针
---- 对 236 只步进钮一条都不访问（报「我们的箭头 0」，而现场数是 226 只已经补好图）。
+--- 类型判断必须走 `IsObjectType`：`GetObjectType()` 返回**最派生**类型名 —— 新式步进钮是 `EventButton`
+--- （MinimalScrollBar.xml:101/120）。用 `~= "Button"` 精确比较会让 arrows / closes 两条探针一条都访问不到。
 local function IsButtonObj(obj)
     if not obj then return false end
     if type(obj.IsObjectType) == "function" then
@@ -128,9 +109,8 @@ local function ReadRotation(tex)
 end
 
 --- UV 是否翻转（`Widget:Arrow` 的 down 档走**双轴镜像**而不是 SetRotation，得读回来）。
---- 本客户端 `GetTexCoord()` 返回 8 个角点（ulX ulY llX llY urX urY lrX lrY，docs/api 为准，
---- 不是老的四元 left/right/top/bottom）：横向翻 = urX<ulX，纵向翻 = llY<ulY，
---- 两个同时为真 = 精确 180°（就是 down 档那一发）。返回 (任一翻转, 8 元组, {u=,v=})。
+--- 本客户端 `GetTexCoord()` 返回 8 个角点（ulX ulY llX llY urX urY lrX lrY，docs/api 为准）：
+--- 横向翻 = urX<ulX，纵向翻 = llY<ulY，两个同时为真 = 精确 180°。返回 (任一翻转, 8 元组, {u=,v=})。
 local function ReadFlipped(tex)
     if not tex or type(tex.GetTexCoord) ~= "function" then return nil, nil, nil end
     local ok, ulX, ulY, llX, llY, urX, urY, lrX, lrY = pcall(tex.GetTexCoord, tex)
@@ -144,10 +124,8 @@ local function ReadFlipped(tex)
     return (flipU or flipV), nums, { u = flipU and true or nil, v = flipV and true or nil }
 end
 
---- `frame:GetChildren()` 与 `GetRegions()` 一样返回**多返回值**，必须包成 table
---- （本文件后面 `RegionsOf` 那条注释、`c2b6b2b`、Utils/Compat.lua:445 是同一条坑）。
---- 直接 `pcall(frame.GetChildren, frame)` 只接到第一个子框，`type(kids) ~= "table"` 恒成立 →
---- 子树遍历**只走根那一层**就 return，探针报出来的数全是"只数了顶层"的数。
+--- `frame:GetChildren()` 与 `GetRegions()` 一样返回**多返回值**，必须包成 table。
+--- 直接 `pcall(frame.GetChildren, frame)` 只接到第一个子框，子树遍历就只走根那一层（走 Widget:ChildrenOf 包表）。
 local function KidsOf(frame)
     if type(frame) ~= "table" or type(frame.GetChildren) ~= "function" then return nil end
     local ok, list = ns.Widget:ChildrenOf(frame)
@@ -155,8 +133,7 @@ local function KidsOf(frame)
     return nil
 end
 
---- EnumerateFrames + 子树遍历（Compat:Find 同一条路）。visit 自己负责 pcall 之外的分类，
---- 计数上限统一在这里管。
+--- EnumerateFrames + 子树遍历（Compat:Find 同一条路）；计数上限统一在这里管。
 local function Scan(visit)
     local bag = { n = 0, done = setmetatable({}, { __mode = "k" }) }
     if type(_G.EnumerateFrames) ~= "function" then return bag, "EnumerateFrames 不存在，扫不了全量" end
@@ -213,15 +190,11 @@ local function SaySaved(key)
     ns:Print((LEDGER_DELAY):format(key))
 end
 
--- ---------------------------------------------------------------------------
-
 local DevTools = { name = "DevTools" }
 
--- ---------------------------------------------------------------------------
--- /mui perf —— 调度器总账（计划文档阶段 3 第 5 条欠的项）
--- 读 Utils/Scheduler.lua 的现成数据面（Count / Snapshot，a9cbc512 落地）；
--- pollDriver 门命中数读 `Widget:PrintStalled()` 的**返回值**（此刻暂停中的框数），
--- 它会顺带把自己那本清单打到聊天框——照旧，不劫持它的输出。
+-- ------------------------------- /mui perf —— 调度器总账
+-- 读 Utils/Scheduler.lua 的现成数据面（Count / Snapshot）；"暂停中的框数"读 Widget:PrintStalled() 的
+-- **返回值**（它顺带把清单打到聊天框——照旧，不劫持它的输出）。
 
 function DevTools:Perf(arg)
     local S = ns.Scheduler
@@ -230,8 +203,7 @@ function DevTools:Perf(arg)
         return
     end
 
-    -- `/mui perf reset` 先清零再打账：峰值是历史最高，不清零就永远读的是旧尖峰
-    -- （2026-11-07：改完一处想看"现在多少钱"，这个是唯一手段）。
+    -- `/mui perf reset` 先清零再打账：峰值是历史最高，不清零就永远读的是旧尖峰。
     if type(arg) == "string" and string.find(string.lower(arg), "reset", 1, true) then
         if type(S.ResetCosts) == "function" then
             local okR, errR = pcall(S.ResetCosts, S)
@@ -245,8 +217,7 @@ function DevTools:Perf(arg)
         end
     end
 
-    -- `/mui perf diag`：诊断能力自检。本客户端上一版按栈层取注册点返回空，事后只能猜，
-    -- 以后「诊断字段是空的」先跑这一条，看客户端到底给了什么。
+    -- `/mui perf diag`：诊断能力自检；「诊断字段是空的」先跑这一条，看客户端到底给了什么。
     if type(arg) == "string" and string.find(string.lower(arg), "diag", 1, true) then
         if type(S.ProbeDebug) == "function" then
             local okD, d = pcall(S.ProbeDebug, S)
@@ -259,8 +230,7 @@ function DevTools:Perf(arg)
         else
             ns:Print("这个版本的 Scheduler 没有 ProbeDebug。")
         end
-        -- 标签覆盖：本客户端没有 debug 表，标签是唯一能说清编号的东西。
-        -- 覆盖不满说明有注册点没写标签（闸门 R4 也会在提交前拦下）。
+        -- 标签覆盖：本客户端没有 debug 表，标签是唯一能说清编号的东西；不满 = 有注册点没写标签。
         if type(S.Snapshot) == "function" then
             local okR, r = pcall(S.Snapshot, S)
             if okR and type(r) == "table" then
@@ -285,8 +255,7 @@ function DevTools:Perf(arg)
     end
     if type(rows) ~= "table" then rows = {} end
 
-    -- 外部驱动账（按需挂摘的 OnUpdate：施法条 / 名板投射 / 属性面板 / 滚动条拖动）。
-    -- 它们不在订阅表里（常驻订阅会空闲空转），但同样是每帧路径，必须能看到。
+    -- 外部驱动账：按需挂摘的 OnUpdate 不在订阅表里，但同样是每帧路径，必须能看到。
     local ext
     if type(S.ExternalSnapshot) == "function" then
         local okE, e = pcall(S.ExternalSnapshot, S)
@@ -333,8 +302,7 @@ function DevTools:Perf(arg)
         (okKb and type(kb) == "number") and kb or -1, tostring(stalled)))
     for i = 1, math.min(#rows, PRINT_CAP) do
         local row = rows[i]
-        -- 峰值用六位：单次调用常在几十微秒级，三位小数会全打成 0.000s（11-05 实测），
-        -- 而"找最贵的一路"恰恰要看这个数。
+        -- 峰值用六位：单次调用常在几十微秒级，三位小数会全打成 0.000s（11-05 实测），"找最贵的一路"要看它。
         ns:Print(("  #%s %s · 调用 %s · 累计 %.4fs · 峰值 %.6fs · 失败 %s   %s"):format(
             tostring(row.id), row.everyFrame and "每帧" or (("%.3fs"):format((row.intervalSec or 0))),
             tostring(row.calls), (row.cost or 0), (row.max or 0), tostring(row.failures),
@@ -357,17 +325,11 @@ function DevTools:Perf(arg)
     if saved then SaySaved("perfReport") else ns:Print("|cffff6b6b账本落盘失败|r") end
 end
 
--- ---------------------------------------------------------------------------
--- /mui skins closes 的实现放在箭头探针那一节之后（要用 `RegionsOf` / `FindIn`，
--- 文件内局部函数只能往下看得到；两个探针读的本来就是同一批 region）。
+-- /mui skins closes 的实现放在箭头探针之后（要用 RegionsOf / FindIn，文件内局部函数只能往下看）。
 
--- ---------------------------------------------------------------------------
--- /mui skins inset —— 批量列凹槽容器的**有效 alpha**（G5）
--- 名单来源：Skins 面板 registry 的 entry.frames（点路径），逐个解析后取
--- `Skin:FindInset`（字段 .Inset 或同名全局 <窗口名>Inset，与换肤走同一条判定）。
--- 有效 alpha = 容器父链连乘（单点 GetAlpha 会被父 α0 骗，MerchantFrame 判例）；
--- 我们的背板（旁表 skinPlate）挂在窗口直下，一并数进这一行。
--- 懒建窗口没显示过时解析不到——那行照实记 unresolved，不算通过也不算失败。
+-- ------------------------------- /mui skins inset —— 批量列凹槽容器的**有效 alpha**
+-- 名单 = Skins registry 的 entry.frames，逐个解析后取 Skin:FindInset（字段 .Inset 或 <窗口名>Inset）。
+-- 有效 alpha = 容器父链连乘（单点 GetAlpha 会被父 α0 骗）；懒建未显示过的记 unresolved，不算通过也不算失败。
 
 function DevTools:SkinsInset()
     local Skin = ns.Skin
@@ -410,16 +372,14 @@ function DevTools:SkinsInset()
                                 local eff, complete = EffAlpha(inset)
                                 local plates, plateLow, plateUnread = 0, 0, 0
                                 if type(obj.GetChildren) == "function" then
-                                    -- 多返回值：`pcall(obj.GetChildren, obj)` 只接到第一个子框，
-                                    -- 这块 skinPlate 计数于是恒为 0（走 KidsOf 包表）。
+                                    -- 多返回值：直接用 pcall 只接到第一个子框，skinPlate 计数会恒为 0（走 KidsOf）。
                                     local kids = KidsOf(obj)
                                     if kids then
                                         for i = 1, #kids do
                                             local c = kids[i]
                                             if c and ns:Marked(c, "skinPlate") then
                                                 plates = plates + 1
-                                                -- EffAlpha 的第一个返回值恒为数字（读不出的环节按 1 计），
-                                                -- 所以"读不出"只能看第二个返回值 complete。
+                                                -- EffAlpha 第一个返回值恒为数字（读不出的环节按 1 计），"读不出"只看第二个 complete。
                                                 local ca, cOk = EffAlpha(c)
                                                 if not cOk then
                                                     plateUnread = plateUnread + 1
@@ -481,13 +441,10 @@ function DevTools:SkinsInset()
     if saved then SaySaved("insetReport") else ns:Print("|cffff6b6b账本落盘失败|r") end
 end
 
--- ---------------------------------------------------------------------------
--- /mui skins arrows —— stepper / 滚条 / 翻页箭头逐对象表（G2 + G3 的一半）
--- 认脸三条腿：名字片段（老式 Scroll*Button / *PageButton / Arrow）**或**任一 region 的 atlas
--- 带 scrollbar/arrow/chevron 味（12.x 步进钮的图**不在** GetNormalTexture 上，只读 normal 会整批判错）
--- **或**步进钮 mixin 的 `upTexture` / `normalTexture`（属性 + 字段两条都读，存在性即名单第 2 项的答案）。
--- 方向读回来：我们那张 monet_chevron/monet_arrow 的 rotation + UV 翻转 + alpha，
--- 旁边照抄暴雪原层（button.Texture / Overlay）的 alpha —— 一张表同时回答"朝哪边"和"原图压住没有"。
+-- ------------------------------- /mui skins arrows —— stepper / 滚条 / 翻页箭头逐对象表
+-- 认脸三条腿：名字片段（Scroll*Button / *PageButton / Arrow）、任一 region 的 atlas 带 scrollbar 味
+-- （12.x 步进钮的图**不在** GetNormalTexture 上）、步进钮 mixin 的 upTexture / normalTexture 字段。
+-- 方向读回来：我们的 rotation + UV 翻转 + alpha，旁边照抄暴雪原层（button.Texture / Overlay）的 alpha。
 
 local ARROW_NEEDLES = {
     "scrollup", "scrolldown", "scrollleft", "scrollright",
@@ -500,8 +457,7 @@ local ARROW_ROWS_CAP = 400
 local ARROW_PER_SIDE = 4   -- 每个按钮每类最多记 4 个 region，够判"有没有 / 方向对不对"
 
 --- 读暴雪按钮上 mixin 存进来的**字段**（`button.upTexture` = 图集键、`button.Texture` = 原图层）。
---- 先 rawget，取不到再走一次普通索引（元表提供的值 rawget 看不见）；两条都 pcall 包着，
---- forbidden 对象直接算"读不出"。字符串出栈前过 `Secrets.CanRead`。
+--- 先 rawget 再普通索引（元表提供的值 rawget 看不见）；两条都 pcall 包着，forbidden 直接算"读不出"。
 local function FieldString(obj, key)
     if type(obj) ~= "table" then return nil end
     local okRaw, raw = pcall(rawget, obj, key)
@@ -527,8 +483,7 @@ local function FieldObject(obj, key)
     return nil
 end
 
---- 图集键 / 路径里能读出的方向意图——只为把"±π/2 到底朝哪边"变成一行可核对的对照，
---- 不是判据本身（判据要肉眼在同一个箭头上看）。
+--- 图集键 / 路径里能读出的方向意图——只为把"±π/2 到底朝哪边"变成一行可核对的对照，不是判据本身。
 local function DirHint(text)
     if not text then return nil end
     local t = string.lower(text)
@@ -547,12 +502,9 @@ local function RegionsOf(frame)
     return nil
 end
 
---- 一只按钮上"可能是图"的全部候选：GetRegions 那一层 **加上** 四个具名贴图口
---- （normal / pushed / highlight / disabled）。
---- 两条腿缺一不可：真实客户端的 `GetRegions()` 不返回模板的具名贴图，而换肤恰好把我们的
---- 图挂在具名口上（`Skin:CloseButton` 换四张、`Skin:ScrollBar` 走 `TexOf(button,"GetNormalTexture")`）；
---- 反过来 12.x 步进钮的图只在 region 里（`Skin:ScrollArrowButton` 用 CreateTexture 补一张）。
---- 只读一条腿的结果就是"已换皮/仍是暴雪"两档互相漏报。
+--- 一只按钮上"可能是图"的全部候选：GetRegions 那一层 **加上** 四个具名贴图口。
+--- 两条腿缺一不可：真实 `GetRegions()` 不返回模板的具名贴图，而换肤恰好把图挂在具名口上；
+--- 反过来 12.x 步进钮的图只在 region 里。只读一条腿，两档会互相漏报。
 local ART_GETTERS = { "GetNormalTexture", "GetPushedTexture", "GetHighlightTexture", "GetDisabledTexture" }
 local function ArtOf(frame, Skin)
     local list = {}
@@ -590,8 +542,7 @@ end
 local OUR_ARROW_KEYS = { "monet_chevron", "monet_arrow" }
 
 local function IsOurArrowPath(path, reg)
-    -- 我们的箭头是 BLP：GetTexture() 回的是**数字纹理 ID**（11-05 实测 -1627），
-    -- ReadPath 只认字符串 ⇒ 旧版这里永远 false，探针把已经补好图的 226 只数成「我们的箭头 0」。
+    -- 我们的箭头是 BLP：GetTexture() 回的是**数字纹理 ID**（11-05 实测 -1627），ReadPath 只认字符串。
     -- 认脸改成两条腿：路径命中我们的材质名，**或** 这张 region 带我们的美术标记（与换肤同一条判据）。
     if reg and ns.Marked and ns:Marked(reg, "art") then return true end
     if not path then return false end
@@ -602,15 +553,9 @@ local function IsOurArrowPath(path, reg)
     return false
 end
 
--- ---------------------------------------------------------------------------
--- /mui skins closes —— 按图集认脸的全量 ✕ 扫（G1）
---
--- 判据和换肤必须同一条：`Skin:CloseButtonByArt` 认的是 normal 贴图的 atlas 里有 `redbutton%-exit`，
--- `Skin:CloseButton` 一次换**四张**（normal/pushed/highlight/disabled），`Skin:FindAnonClose`
--- 认的是**任一 region** 带这个图集。所以这里逐 region 读——只看 normal 的那版会把"四张里漏一张"
--- 判成已换皮（`5f84a93` 那块实心方板就是这么漏的）。
--- 四档：我们的 monet_close_* 图 / 暴雪层仍可见（atlas 还在且 α>0）/ 暴雪层已压 0 / 减号
--- （`RedButton-MiniCondense`，**不该**换，数出来是防回归）。
+-- ------------------------------- /mui skins closes —— 按图集认脸的全量 ✕ 扫
+-- 判据与换肤必须同一条：CloseButton 一次换四张（normal/pushed/highlight/disabled），FindAnonClose 认任一
+-- region 的 atlas；只看 normal 会把"四张里漏一张"判成已换皮。四档：我们的图 / 暴雪层可见 / 已压 0 / 减号。
 
 local CLOSE_ROWS_CAP = 400
 local CLOSE_PER_SIDE = 6
@@ -777,7 +722,7 @@ function DevTools:SkinsArrows()
         return false
     end
 
-    --- 一个 region 的一句话读数（三态里"我们的那一张"到底被转成了什么方向，全在这几项上）。
+    --- 一个 region 的一句话读数。
     local function RegionRow(reg)
         local anyFlip, uv, axes = ReadFlipped(reg)
         return {
@@ -793,7 +738,7 @@ function DevTools:SkinsArrows()
         }
     end
 
-    --- "朝哪边"的两半读数：rotation（SetRotation 的角度）+ UV 镜像轴向。
+    --- "朝哪边"：rotation（SetRotation 的角度）+ UV 镜像轴向。
     local function UvText(one)
         if not one.uvFlipped then return "uv正" end
         local ax = one.uvAxes or {}
@@ -815,8 +760,7 @@ function DevTools:SkinsArrows()
         local lowerName = rawName and string.lower(rawName) or nil
 
         -- 新式步进钮的两条腿：state driver 属性 `upTexture`，和 mixin 存在按钮**字段**上的图集键
-        -- （`button.upTexture` / `button.normalTexture`，名单第 2 项问的就是它）。
-        -- 值是 `...-top/-bottom/-left/-right`，正好当方向对照的那一半。
+        -- （`button.upTexture` / `button.normalTexture`）；值是 `...-top/-bottom/-left/-right`，正好当方向对照。
         local okAttr, attr = pcall(function()
             if type(frame.GetAttribute) ~= "function" then return nil end
             return frame:GetAttribute("upTexture")
@@ -825,10 +769,8 @@ function DevTools:SkinsArrows()
         local fieldKey = FieldString(frame, "upTexture") or FieldString(frame, "normalTexture")
         local stepperKey = attrKey or fieldKey
 
-        -- 图两条腿都要读：新式步进钮的图只在 region（`Skin:ScrollArrowButton` 用 CreateTexture
-        -- 补一张、暴雪原图压 alpha 0），老式滚条 / 翻页的图在**具名贴图口**上（`Skin:ScrollBar`
-        -- 走 `TexOf(button, "GetNormalTexture")` + SwapArt，而具名贴图不进 GetRegions）。
-        -- 只读一条腿就会把另一条腿已经换好皮的判成"读不出"。
+        -- 图两条腿都要读：新式步进钮的图只在 region（`Skin:ScrollArrowButton` 用 CreateTexture 补一张、
+        -- 暴雪原图压 alpha 0），老式滚条 / 翻页的图在**具名贴图口**上（`Skin:ScrollBar` 走 SwapArt）。
         local ourList, blizzList
         local arts, regionsReadable = ArtOf(frame, ns.Skin)
         for i = 1, #arts do
@@ -927,11 +869,8 @@ function DevTools:SkinsArrows()
     if saved then SaySaved("arrowReport") else ns:Print("|cffff6b6b账本落盘失败|r") end
 end
 
--- ---------------------------------------------------------------------------
--- 顶层 `/mui perf` 的接入口（Core 的分发在认不出命令时先来这问一次，见 Core.lua）。
-
---- Skins 三探针的统一转接口（`Modules/Skins/Skins.lua` 的 HandleCommand 调这里，
---- 免得到处 `if sub == ...` 分叉；探针本体都在上面）。
+-- ------------------------------- 顶层 `/mui perf` 的接入口（Core 分发认不出命令时先来这问一次）
+--- Skins 三探针的统一转接口（Skins.lua 的 HandleCommand 调这里，免得到处 `if sub == ...` 分叉）。
 function DevTools:SkinsProbe(which)
     if which == "closes" then
         self:SkinsCloses()
@@ -942,8 +881,7 @@ function DevTools:SkinsProbe(which)
     end
 end
 
---- `/mui perf mem`：按顶层表估一遍 MonetUI 自己占的 Lua 堆，找内存大头。
---- 只读、不建帧、不注册事件；估计值含表/字符串开销，不等于客户端的 AddOnMemoryUsage。
+--- `/mui perf mem`：按顶层表估一遍 MonetUI 占的 Lua 堆（只读、不建帧；不等于 AddOnMemoryUsage）。
 local function EstimateSize(value, seen, depth)
     local t = type(value)
     if t == "string" then return #value + 24 end
@@ -1011,8 +949,7 @@ function DevTools:Mem()
     end
 end
 
---- Core 的模块名兜底走这里：`/mui devtools perf|closes|inset|arrows`，
---- 和顶层 `/mui perf`、`/mui skins <探针>` 互为别名（本体只有一份）。
+--- Core 的模块名兜底走这里：`/mui devtools perf|closes|inset|arrows` 与顶层 `/mui perf`、`/mui skins <探针>` 互为别名。
 function DevTools:HandleCommand(rest)
     local arg = string.lower(rest or "")
     if arg == "perf reset" then

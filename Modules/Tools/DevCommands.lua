@@ -1,12 +1,7 @@
 -- Modules/Tools/DevCommands.lua
--- 开发版专属斜杠命令层（`/mui scale|blocks|restrict|colors|lost|perf|compat|dev|dig`
--- 以及它们的实现 / 帮助文案）。只在仓库与本地部署里加载：
---   * Tools.xml 里本文件的 Script 行带 <!-- DEV-ONLY -->，发版由 tools/strip-dev.js 摘掉；
---   * 本文件列在 .pkgmeta 的 ignore 里，不进发布 zip；
---   * Core.lua 只留 ns.DevCommands 两处钩子（发布版为 nil，整层代码根本不在包里）。
--- fail-closed：TOC 的 X-Dev-Build 不是 dev 时直接 return，不注册任何命令。
--- 玩家向命令（配置 / status / theme / init / 模块开关 / 背包 / 货币 / tweaks /
--- whatsnew / reset）一律留在 Core.lua，不受本文件影响。
+-- 开发版专属斜杠命令层（`/mui scale|blocks|restrict|colors|lost|perf|compat|dev|dig` 及帮助文案）。
+-- 只在仓库与本地部署里加载：Tools.xml 的 Script 行带 <!-- DEV-ONLY -->（发版由 tools/strip-dev.js 摘掉）、
+-- .pkgmeta ignore、Core.lua 只留两处钩子；fail-closed：TOC 的 X-Dev-Build 不是 dev 就直接 return。
 
 local ADDON_NAME, ns = ...
 if type(ns) ~= "table" or not ns.dev then return end
@@ -14,8 +9,7 @@ if type(ns) ~= "table" or not ns.dev then return end
 local M = {}
 ns.DevCommands = M
 
--- PrintRestrictions 要用 Core 的这两份 local。为诊断在 Core 里多开一个公开接口不值得，
--- 这里各留一份只读副本；Core 的定义仍是运行期唯一权威。
+-- 为诊断在 Core 里多开一个公开接口不值得：这里各留一份只读副本，Core 的定义仍是运行期唯一权威。
 local RESTRICTION_ORDER = { "Combat", "Encounter", "ChallengeMode", "PvPMatch", "Map", "Chat" }
 local function RestrictedFn(name)
     local api = _G.C_RestrictedActions
@@ -66,7 +60,6 @@ local function PrintRestrictions()
         ns:Print(("  canaccessvalue：%s（没有时 CanRead 退回 not issecretvalue）"):format(
             type(_G.canaccessvalue) == "function" and "有" or "没有"))
     end
-    -- 被暂停的轮询框：告警每框只印一条，聊天很快被顶掉，这本账随时能重看。
     local Widget = ns.Widget
     if type(Widget) == "table" and type(Widget.PrintStalled) == "function" then
         ns:Print("轮询被暂停的框（forbidden 对象，读不出可见性）：")
@@ -74,8 +67,7 @@ local function PrintRestrictions()
     end
 end
 
---- 拦截归因账本（`/mui blocks`）：本客户端对 ADDON_ACTION_BLOCKED 不写 taint.log，
---- 只能认 Secrets.Bool() 失败路径里自己记的 debugstack。
+--- 拦截归因账本（`/mui blocks`）：本客户端对 ADDON_ACTION_BLOCKED 不写 taint.log，只能读 Secrets.Bool() 失败路径记的 debugstack。
 local function PrintBlockLedger(rest)
     local function PrintBusErrors()
         local bus = ns.EventBus
@@ -134,8 +126,7 @@ local function PrintBlockLedger(rest)
     PrintBusErrors()
 end
 
---- 亮度阶梯自查（`/mui colors`）：判定行与各自的线全部来自 Color:Surface().rows，
---- 这里只组数据、打印、落盘（§8.123）。账本在 WTF 的 MonetUI.lua 里，落盘比 /reload 晚 1–2 分钟。
+--- 亮度阶梯自查（`/mui colors`）：只组数据、打印、落盘，判定行来自 Color:Surface().rows（落盘比 /reload 晚 1–2 分钟）。
 local function BuildColorReport(su)
     local source, profile = ns.Color:GetSource()
     local mapID, zoneName, envSource = ns.Color:GetZoneInfo()
@@ -274,8 +265,7 @@ local function PrintScale()
     local theme = ns:DB().theme or {}
     ns:Print(string.format("缩放模式            : %s", theme.uiScaleMode == "auto" and "自动（按分辨率固定）" or "跟随游戏设置"))
 
-    -- 实测有效缩放 = 物理高 / UIParent 高。1.60 上它不等于 uiScale CVar（CVar 写 0.5333 得到 1.2），
-    -- 而 Mult() 现在就是按它算的 —— 两个数一起打印，才看得出 CVar 那行什么时候是假线索。
+    -- 实测有效缩放 = 物理高 / UIParent 高。1.60 上它不等于 uiScale CVar（CVar 写 0.5333 得到 1.2），Mult() 就按它算。
     if _G.GetPhysicalScreenSize and UIParent and UIParent.GetHeight then
         local okH, ph = pcall(_G.GetPhysicalScreenSize)
         local okG, uh = pcall(UIParent.GetHeight, UIParent)
@@ -325,13 +315,8 @@ local function PrintScale()
     ns:Print("改动游戏里的 UI 缩放后再跑一次，Mult() 应随之变化。")
 end
 
--- 本层真正接管的顶层命令。report / devtools 仍走 Core 的模块 HandleCommand 路径
--- （在 Core 里以模块名消费），这里不重复实现。
---- `/mui watch start|stop`：拍两张"此刻可见框"的名单，差集就是**这几秒新冒出来的框**。
----
---- 用途：报障"做了某个动作后屏幕上多出一个框，但不知道它是谁" —— 不用先猜位置/名字，
---- 先 start → 做那个动作 → stop，差的那些框带着真名、父级、尺寸、alpha、坐标。
---- 全量走 EnumerateFrames（本机 6 万多个框，拍一张约 0.5–1 秒）；forbidden 的框读不出就整条跳过。
+--- `/mui watch start|stop`：拍两张"此刻可见框"名单，差集 = 这几秒新冒出来的框（带真名/父级/尺寸/alpha/坐标）。
+--- 全量走 EnumerateFrames（本机 6 万多个框，一张约 0.5–1 秒）；forbidden 的框读不出就整条跳过。
 local watchSnapshot
 local function WatchSnapshot()
     local set = {}
@@ -339,9 +324,8 @@ local function WatchSnapshot()
     local frame = EnumerateFrames()
     while frame do
         local ok, shown = pcall(frame.IsShown, frame)
-        -- 受限窗口里 IsShown 会返回机密布尔，`if shown then` 会被客户端拦成 BLOCKED（2026-11-27 实测）；
-        -- 读不出真值就当"没看见"，反正是诊断用的名单。
-        -- 注意：本文件没有文件级 `local Secrets`（只有某个函数体内有一份），这里必须走 `ns.Secrets`。
+        -- 受限窗口里 IsShown 会返回机密布尔，`if shown then` 会被拦成 BLOCKED（2026-11-27 实测）；读不出就当没看见。
+        -- 注意：本文件没有文件级 `local Secrets`，这里必须走 `ns.Secrets`。
         local secrets = ns.Secrets
         local visible = false
         if ok then
@@ -434,7 +418,6 @@ local DISPATCH = {
     compat = true, perf = true, dev = true, dig = true, chat = true, watch = true,
 }
 
--- 只列开发版诊断命令的文案；发布版连这些字符串都不在包里。
 local HELP_LINES = {
     "  —— 开发版诊断（发布版不提供）——",
     "  |cffffd100/mui scale|r      像素网格 / 缩放自检（改完 UI 缩放后再跑一次对比）",

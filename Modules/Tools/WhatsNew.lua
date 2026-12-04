@@ -1,16 +1,7 @@
 -- Modules/Tools/WhatsNew.lua
--- 版本更新后一次性提示（借鉴 TweaksForever / RurutiaSuite 的 WhatsNew 思路：**只借机制**，
--- 条目全部我们自己写 —— 那两家都是不可复制的许可（GPL / All Rights Reserved），文案更不可能拿）。
---
--- 为什么要有：公开发行的插件每次更新后，玩家不知道"变了什么、去哪儿找设置"。
--- 做法克制到只有一屏：
---   * 版本号取 `.toc` 的 `## Version`（与启动横幅同一来源，不另立常数，避免两处不同步）；
---   * 与 SavedVariables 里记的 `whatsNewSeen` 比对，**只在版本变化时打一次**；
---   * 同一版本内任何时刻可用 `/mui whatsnew` 重看（打了就不再打扰，但玩家想再看能得到东西）。
---
--- 只读、不挂任何钩子、不建常驻帧：纯登录一次性的文本输出。
--- ⚠ 文案纪律：每条都必须真做到过（可在 git log / docs/HANDOFF.md 对上提交），
---   不写"优化了性能"这种无法核验的话；宁少不多。
+-- 版本更新后一次性提示：版本号取 .toc 的 `## Version`（与启动横幅同源），与 SavedVariables 的 whatsNewSeen
+-- 比对，**只在版本变化时打一次**；同一版本内 `/mui whatsnew` 可重看。只读、不挂钩子、不建常驻帧。
+-- 文案纪律：每条都必须真做到过；不写"优化了性能"这种无法核验的话，宁少不多。
 
 local ADDON_NAME, ns = ...
 

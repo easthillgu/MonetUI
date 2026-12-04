@@ -1,16 +1,7 @@
 -- Modules/Tools/Cursor.lua
--- 光标拖尾 + 速度光 (cursor trail / speed spark): 纯装饰, 与游戏功能无关.
---
--- 拖尾是一串 Line 段: 每次采样把光标位置压进队列, 相邻两点连一段, 段宽和 alpha 沿链递减,
--- 鼠标停下后按时间自己淡没. 速度光是十字星芒 (横竖两条 ADD 混合的 Line), 只在快速移动时
--- 出现, 长度随平滑后的速度增长.
---
--- 与参考插件的关系: 思路来自 Andromeda 的 modules/misc/cursor.lua (CursorTrail), 那份是
--- GPL-3.0, 代码不可复用; 这里的实现是自写的, 且把它的 Interface\Cooldown\star4 换成了自绘的
--- 两条线, 不引入任何暴雪 / 第三方贴图.
---
--- 只用文档化的 GetCursorPosition() (本客户端没有 GetScaledCursorPosition), 不碰受保护对象,
--- 也不改任何暴雪帧, 因此战斗 / 载具 / PvP 下都安全. 关掉模块时 OnUpdate 整个摘掉, 零开销.
+-- 光标拖尾 + 速度光（纯装饰）：拖尾是一串 Line 段，速度光是横竖两条 ADD 线。
+-- 只用文档化的 GetCursorPosition()（本客户端没有 GetScaledCursorPosition），不碰受保护对象 / 暴雪帧，
+-- 战斗 / 载具 / PvP 下均安全；关模块即摘 OnUpdate。自写实现，不引入任何暴雪 / 第三方贴图。
 
 local ADDON_NAME, ns = ...
 local Scheduler = ns.Scheduler
@@ -51,8 +42,7 @@ local clock = 0                  -- 自己的秒表（累加 OnUpdate 的 elapse
 local speed                      -- 平滑后的光标速度（UI 单位/秒）
 local lastX, lastY               -- 上一帧的光标位置（算速度用）
 
---- 光标位置 → UI 坐标（相对 UIParent）。GetCursorPosition 给的是物理像素，
---- 除以 effective scale 才能直接当 SetPoint 的偏移用（和 ActionBars / Tooltip 同一套换算）。
+--- 光标位置 → UI 坐标：GetCursorPosition 给物理像素，须除以 effective scale 才能当 SetPoint 偏移用。
 local function CursorUI()
     local x, y = _G.GetCursorPosition()
     if not x then return nil end
@@ -62,7 +52,7 @@ local function CursorUI()
     return x / scale, y / scale
 end
 
---- 一条线的两端（都在 UIParent 坐标里）。端点重合时返回 false，调用方把线藏起来。
+--- 一条线的两端（都在 UIParent 坐标里）；端点重合时返回 false。
 local function Span(line, x1, y1, x2, y2)
     local dx, dy = x2 - x1, y2 - y1
     if (dx * dx + dy * dy) < (MIN_LEN * MIN_LEN) then return false end
@@ -135,7 +125,6 @@ local function UpdateSpark(x, y, elapsed)
     local dx, dy = x - lastX, y - lastY
     local instant = math.sqrt(dx * dx + dy * dy) / elapsed
 
-    -- 指数平滑：时间越短权重越小，快速抖一下不会让星芒整帧闪。
     local k = math.exp(-elapsed / SPARK_TAU)
     speed = k * speed + (1 - k) * instant
 
@@ -164,7 +153,6 @@ local function UpdateTrail(now)
         local a, b = samples[i], samples[i + 1]
         local line = lines[i]
         if a and b and Span(line, b.x, b.y, a.x, a.y) then
-            -- 按"较新那条"的年龄淡出，尾端再乘一个线性衰减，形成拖尾。
             local age = now - a.t
             local fade = 1 - (age / LIFETIME)
             if fade < 0 then fade = 0 end
@@ -204,7 +192,6 @@ local function OnUpdate(elapsed)   -- 由 Scheduler:EveryFrame 驱动，只收�
                 while #samples > SEGMENTS do FreeSample(table.remove(samples)) end
             end
         end
-        -- 按年龄淘汰：停下后整条尾巴会自己淡没，最后清空（回收样本表）。
         while #samples > 1 and (clock - samples[#samples].t) > LIFETIME do FreeSample(table.remove(samples)) end
         if samples[1] and (clock - samples[1].t) > LIFETIME then
             for i = #samples, 1, -1 do FreeSample(samples[i]); samples[i] = nil end

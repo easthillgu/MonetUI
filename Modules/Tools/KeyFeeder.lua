@@ -1,14 +1,7 @@
 -- Modules/Tools/KeyFeeder.lua
--- 施法成功反馈：屏幕中央显示刚成功释放的技能图标，0.3s 渐隐。
---
--- 只做一件事，不碰任何暴雪框体：监听 UNIT_SPELLCAST_SUCCEEDED(player)，从载荷取 spellID，
--- 用 C_Spell.GetSpellTexture 拿图标，画在我们自己的一张 64px 框上，然后线性淡出。
---
--- 为什么要值级守卫：本客户端在受限状态下把 spellID 标机密（快照写 SecretWhenUnitSpellCastRestricted），
--- 而机密数字不能当表键、不能比较、进 format 会抛。读不出来就这一拍不画，绝不猜。
---
--- 驱动：只在动画活着的那段时间挂一条每帧回调，用 Scheduler:Profile 包壳记进 /mui perf 的外部账；
--- 最后一帧自己 Unregister，空闲时零开销。连发（GCD 里多次成功）只重置计时 + 换图标，不排队。
+-- 施法成功反馈：屏幕中央显示刚成功释放的技能图标（64px），0.3s 线性渐隐，不碰任何暴雪框体。
+-- 监听 UNIT_SPELLCAST_SUCCEEDED(player) → C_Spell.GetSpellTexture；只在动画活着时挂一条每帧回调，空闲零开销。
+-- 值级守卫：本客户端在受限状态下把 spellID 标机密（不能当表键 / 比较 / 进 format），读不出就这一拍不画，绝不猜。
 
 local ADDON_NAME, ns = ...
 
@@ -37,10 +30,8 @@ local function Stop()
     if frame then frame:Hide() end
 end
 
---- 每帧只推 alpha。用绝对时钟（GetTime）而不是累加 OnUpdate 的 elapsed：
---- 订阅刚挂上时 master frame 从隐藏转显示，第一拍 elapsed 会异常大（实机抓到 0.295s），
---- 累加口径会把 0.3s 动画一拍跑完（画面上只闪一下）。绝对时钟不受首拍抖动影响。
---- 驱动壳不 pcall、不改实参（Scheduler:Profile 的约定）。
+--- 每帧只推 alpha。用绝对时钟（GetTime）而不是累加 elapsed：订阅刚挂上时 master frame 从隐藏转显示，
+--- 第一拍 elapsed 会异常大（实机抓到 0.295s），累加口径会把 0.3s 动画一拍跑完。驱动壳不 pcall、不改实参。
 local function Tick()
     if not frame or not startedAt then return end
     local now = GetTime and GetTime() or nil

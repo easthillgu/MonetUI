@@ -1,18 +1,7 @@
 -- Modules/Tools/DevProbe.lua
--- 游戏内元素探测面板（仅开发版）：
---   /mui dev  开关面板（256×256，主题色边框 + 斜纹画布）
---   /mui dig  枚举「指针下」的窗体：先把鼠标指到目标窗口上，再输这条命令
--- 结果逐行列在面板里；点行选中，名字进底部输入框，
--- Ctrl+C 复制出来接线美化。全量同时落 MonetUIDB.devProbeReport（聊天框装不下）。
---
--- 硬约束（对齐 AGENTS.md，逐条自检）：
---   * 面板全是自建 CreateFrame（MonetUI* 名字），不做暴雪框的子框；
---   * 枚举暴雪框**只读**：每个 Get* 都 pcall，入口过 Widget:Readable，
---     字符串/数字出栈前过 Secrets.CanRead（机密串的 type() 照样是 "string"）；
---   * 不往暴雪对象写字段、不挂 HookScript / hooksecurefunc；候选在命令当拍取
---     （本客户端没有 GetMouseFocus，优先 GetMouseFoci，缺席退回 EnumerateFrames+IsMouseOver），  -- api-audit:ok 这里说的是"用哪个名字"，不是断言 GetMouseFoci 缺席
---     不留任何常驻轮询；
---   * 脚本钩子只挂自建框（面板拖动 / 行点击 / 输入框），与 Config/SimpleConfig.lua 同例。
+-- 游戏内元素探测面板（仅开发版）：/mui dev 开关面板（256×256），/mui dig 枚举「指针下」的窗体。
+-- 硬约束：面板全是自建 CreateFrame（MonetUI* 名），不做暴雪框的子框；枚举暴雪框**只读**（每个 Get* 都
+-- pcall、入口过 Widget:Readable，字符串/数字出栈前过 Secrets.CanRead）；不写暴雪字段、只挂自建框脚本。
 
 local ADDON_NAME, ns = ...
 
@@ -28,9 +17,7 @@ local MAX_ROWS = 600          -- 大窗口（商人 ~600 件）截断上限，�
 local MAX_DEPTH = 10
 local MAX_REGIONS = 10        -- 每框最多列这么多 region，防 600 件窗刷屏
 
--- ---------------------------------------------------------------------------
--- 状态（全部模块级局部；框体懒建，登录时一个字节都不造）
-
+-- ------------------------------- 状态（模块级局部；框体懒建，登录时一个字节都不造）
 local panel, statusText, hintText, copyBox
 local scroll, content, indicator
 local rows = {}               -- 行按钮池（自建框，跨次探测复用）
@@ -38,13 +25,11 @@ local dataRows = {}           -- 当前探测结果 {label, copy, kind, objType,
 local truncated = false
 local currentRootName = nil
 
--- 前置声明：BuildPanel 的脚本闭包引用这些助手与模块表，而本体写在后面 ——
--- 不先声明就是全局 nil，静态闸门全绿、运行到那一刻才炸（AGENTS「引用了还没声明的 local」）。
+-- 前置声明：BuildPanel 的脚本闭包会引用这些助手，不先声明就是全局 nil（静态闸门全绿、跑起来才炸）。
 local DevProbe = { name = "DevProbe" }
 local Dig, FindCandidate
 
--- ---------------------------------------------------------------------------
--- 安全读值（与 Modules/Tools/DevTools.lua 同一套口径：pcall + CanRead，读不出 = nil）
+-- ------------------------------- 安全读值（与 DevTools.lua 同口径：pcall + CanRead，读不出 = nil）
 
 local function SafeName(obj)
     if not obj or type(obj.GetName) ~= "function" then return nil end
@@ -80,7 +65,7 @@ local function ReadArt(tex)
     return nil
 end
 
---- 沿父链找第一个有名的祖先（含自己）：匿名控件的接线把手就是它。
+--- 沿父链找第一个有名的祖先（含自己）。
 local function NearestNamed(obj)
     local node = obj
     for _ = 1, 16 do
@@ -113,8 +98,7 @@ local function DepthOf(f)
     return d
 end
 
--- ---------------------------------------------------------------------------
--- 面板（懒建一次）
+-- ------------------------------- 面板（懒建一次）
 
 local function UpdateIndicator()
     if not indicator then return end
@@ -206,8 +190,7 @@ local function BuildPanel()
     panel:SetFrameStrata("DIALOG")
     panel:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
     panel:SetClampedToScreen(true)
-    -- 主题色边框 + 深色底（主题刷新自动重涂）；斜纹画布走 ButtonMaterial 的织纹层，
-    -- 与配置面板下拉同一套画风（ADD 白织纹，不烧色）。
+    -- 主题色边框 + 深色底（主题刷新自动重涂）；斜纹画布走 ButtonMaterial 织纹层，ADD 白织纹不烧色。
     Widget:Theme(panel, { thickness = 2, bgAlpha = 0.96, borderAlpha = 1 })
     Widget:ButtonMaterial(panel, { alpha = 0, weaveAlpha = 0.18 })
     Widget:Shadow(panel, { size = 6, alpha = 0.5 })
@@ -273,8 +256,7 @@ local function BuildPanel()
     panel:Hide()
 end
 
--- ---------------------------------------------------------------------------
--- 枚举（只读走目标子树：GetChildren 递归 + 每框 GetRegions）
+-- ------------------------------- 枚举（只读走目标子树：GetChildren 递归 + 每框 GetRegions）
 
 function Dig(root)
     dataRows = {}
@@ -371,8 +353,9 @@ function Dig(root)
         rootName or "(匿名)", #dataRows))
 end
 
--- ---------------------------------------------------------------------------
--- 候选（命令当拍取：GetMouseFoci 优先；缺席退回 EnumerateFrames + IsMouseOver 全量扫）
+-- ------------------------------- 候选（命令当拍取，不留常驻轮询）
+-- api-audit:ok 这里只说"用哪个名字"，不是断言 GetMouseFoci 缺席
+-- 本客户端没有 GetMouseFocus，优先 GetMouseFoci；缺席退回 EnumerateFrames + IsMouseOver 全量扫。
 
 function FindCandidate()
     if type(_G.GetMouseFoci) == "function" then
@@ -411,8 +394,7 @@ function FindCandidate()
     return best
 end
 
--- ---------------------------------------------------------------------------
--- 模块入口（DevProbe 表已在文件头前置声明）
+-- ------------------------------- 模块入口（DevProbe 表已在文件头前置声明）
 
 function DevProbe:Open()
     BuildPanel()
@@ -459,7 +441,6 @@ function DevProbe:HandleCommand(rest)
 end
 
 function DevProbe:Initialize()
-    -- 懒建：登录不造框，第一次 /mui dev 才建。命令门闸在 Core 的 DEV_COMMANDS。
 end
 
 ns:Register("DevProbe", DevProbe)

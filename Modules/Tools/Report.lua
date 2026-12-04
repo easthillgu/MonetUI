@@ -1,24 +1,8 @@
 -- Modules/Tools/Report.lua
--- `/mui report` —— 一条命令产出一份可贴回来的诊断包。
---
--- 借鉴自同客户端的 TweaksForever（GPL-3.0-or-later，只读研究；分析见
--- docs/ANALYSIS-TWEAKSFOREVER.md）。它的报告通道比我们多四样，正好都是明天上线日要的：
---   ① 环境头（版本 / build / 语言 / 角色 / 地图坐标）
---   ② **与默认值的设置差异**（出事先知道这人改了什么）
---   ③ **本会话打过的一次性提示历史**（聊天框滚掉就没了；配套 Skin:WarnRing）
---   ④ **同机其它插件清单**（共存基线 = B，不清场，"是不是我们干的"必须能判定）
--- 只借字段构成与思路，代码全部自写 —— 许可不兼容（它 GPL、我们 MIT），不许抄实现。
---
--- 硬约束（与 Modules/Tools/DevTools.lua 同一套，逐条自检过）：
---   * 只读：不动任何帧的属性/显隐/几何，不挂 HookScript / hooksecurefunc，不建 ticker/OnUpdate。
---   * 从游戏读来的**字符串**进 format/concat 前一律过 `Secrets.CanRead`（判例：机密串的 `type()`
---     照样是 "string"，未守卫就抛 invalid value）；**数字**一律过 `Secrets.Number`。
---   * 读不出写 "读不出"，绝不当 0、不当假（"密值"与"缺失"不许混，本仓反复踩过的那条）。
---   * 长输出落 SavedVariables（`MonetUIDB.reportBundle`）；落盘比 /reload 晚 1–2 分钟，帮助里写明。
---
--- API 名字逐个对过 1.60 快照（1.60.1.70634）：`C_AddOns.GetNumAddOns` / `GetAddOnName(index)` /
--- `GetAddOnInfo(name)` / `GetAddOnMetadata(name, var)`、`C_Map.GetBestMapForUnit` /
--- `GetMapInfo(uiMapID) → UiMapDetails` / `GetPlayerMapPosition(mapID, unit) → vector2`（读 .x/.y）。
+-- `/mui report` —— 一条命令产出一份可贴回来的诊断包：环境头 / 与默认值的设置差异 / 本会话一次性提示
+-- 历史 / 同机插件清单（共存基线，用来判"是不是我们干的"）。
+-- 红线（同 DevTools.lua）：只读、不挂钩子、不建常驻帧；游戏字符串进 format 前过 Secrets.CanRead、
+-- 数字过 Secrets.Number（机密串 type() 照样是 "string"）；读不出写"读不出"，绝不当 0、不当假。
 
 local ADDON_NAME, ns = ...
 
@@ -33,7 +17,6 @@ local UNKNOWN     = "读不出"
 
 -- ---------------------------------------------------------------- 安全读取
 -- 顺序固定：类型判断 → pcall → Secrets 漏斗 → 失败给 nil。
-
 local function Num(v)
     if type(v) ~= "number" then return nil end
     if Secrets and Secrets.Number then return Secrets.Number(v) end
@@ -47,9 +30,8 @@ local function Text(v)
     return v
 end
 
---- pcall 包装：**完整透传所有返回值**。只截两三个是个真陷阱 —— `C_AddOns.GetAddOnInfo`
---- 返回 6 个值，被截断后调用方的位置绑定全体错位（把 `notes` 当成了 `loadable`，
---- 于是 1.60 实测 64 个插件全被报成"不载"）。5.1 用 `unpack`，5.2+ 用 `table.unpack`。
+--- pcall 包装：**完整透传所有返回值** —— `C_AddOns.GetAddOnInfo` 返回 6 个值，截断后调用方位置绑定
+--- 全体错位（把 notes 当 loadable，1.60 实测 64 个插件全报成"不载"）。5.1 用 unpack，5.2+ 用 table.unpack。
 local unpackf = rawget(_G, "unpack") or (table and table.unpack)
 local function Safe(fn, ...)
     if type(fn) ~= "function" or not unpackf then return nil end
@@ -67,8 +49,7 @@ end
 local function SectionEnvironment()
     local version = Text(Safe(C_AddOns.GetAddOnMetadata, ADDON_NAME, "Version"))
     -- 客户端身份**必须复用 `ns:ClientIdentity()`**：它按"值"认 Interface 号（12.1.5 实测第 4 个返回值
-    -- 才是 120105、第 5 个是空串），而 `GetBuildInfo()` 的返回值**位置按版本不一样** ——
-    -- 我上一版自己数索引，1.60 上就打成「客户端 1.60.1 70790 构建 读不出 / Interface 读不出」。
+    -- 才是 120105、第 5 个是空串），而 `GetBuildInfo()` 的返回值**位置按版本不一样**。
     local identity = (type(ns.ClientIdentity) == "function") and Text(ns:ClientIdentity()) or nil
     return {
         ("MonetUI %s · %s · 语言 %s"):format(
@@ -99,7 +80,6 @@ local function SectionLocation()
         (x and y) and string.format("%.2f, %.2f", x, y) or UNKNOWN) }
 end
 
---- 与默认值的差异（模块 → 标量键两层）。目的很具体：出问题时先知道"这人改了什么"。
 local function SectionSettings()
     local ok, db = pcall(function() return ns:DB() end)
     if not ok or type(db) ~= "table" then return { "设置：账本没打开" } end
@@ -136,7 +116,6 @@ local function SectionSettings()
     return out
 end
 
---- 本会话的一次性提示历史（`Skin:WarnRing` 是这次一并加的：以前只有"打没打过"的布尔）。
 local function SectionWarnings()
     local ring = (Skin and Skin.WarnRing) and Skin:WarnRing() or {}
     if #ring == 0 then return { "提示：本会话没有一次性警告" } end
@@ -147,8 +126,7 @@ local function SectionWarnings()
     return out
 end
 
---- Need 台账：按档汇总命中/缺失。缺失的两种原因写进行里（没这名字 / LoD 或窗未出生），
---- 否则读数的人一定会把总数当缺陷数（11-04 实机就是这么误判过一次）。
+--- Need 台账：按档汇总命中/缺失，缺失的两种原因写进行里（没这名字 / LoD 或窗未出生），否则读者会把总数当缺陷数。
 local function SectionNeedLedger()
     local out, total, missing = {}, { hits = 0, miss = 0 }, 0
     local perScope = {}
@@ -182,7 +160,7 @@ local function SectionNeedLedger()
     return out, perScope
 end
 
---- 同机插件清单：明天判"是不是我们干的"的根据（共存基线 B 不换环境，只能靠账本判归属）。
+--- 同机插件清单：判"是不是我们干的"的根据（共存基线不清场，只能靠账本判归属）。
 local function SectionAddons()
     if type(C_AddOns) ~= "table" or type(C_AddOns.GetNumAddOns) ~= "function" then
         return { "同机插件：C_AddOns 不可用" }, {}
@@ -193,8 +171,6 @@ local function SectionAddons()
         local name = Text(Safe(C_AddOns.GetAddOnName, i))
         if name and name ~= ADDON_NAME then
             -- ⚠ 按下标取，不数位置：`Safe` 已经把 pcall 的 `ok` 剥掉了（失败返回单个 nil）。
-            -- 上一版把它当"含 ok 的 pcall 返回"来绑，于是 title 拿到 notes、loadable 拿到
-            -- reason ⇒ 1.60 实测把已载入/可载入的插件一律报成"不可载 · 读不出"。
             -- `C_AddOns.GetAddOnInfo(name)` → name, title, notes, loadable, reason, security
             local info = { Safe(C_AddOns.GetAddOnInfo, name) }
             local title, loadable, reason = info[2], info[4], info[5]
@@ -216,8 +192,7 @@ local function SectionAddons()
     return { ("同机插件 %d 个（除本插件）："):format(#list) }, list, lines
 end
 
---- 共存归因（#28）：扫 Coexist 注册表，报"我们的哪个表面被别的插件接管了 + 接管者是谁"。
---- 只读检测（Coexist 不改任何模块状态）；没被接管的表面不占行，全干净就出一行"无"。
+--- 共存归因：扫 Coexist 注册表，报"我们的哪个表面被别的插件接管 + 接管者是谁"；只读，全干净就出一行"无"。
 local function SectionCoexist()
     if type(ns.Coexist) ~= "table" or type(ns.Coexist.Scan) ~= "function" then
         return { "共存归因：Coexist 不可用" }, {}
