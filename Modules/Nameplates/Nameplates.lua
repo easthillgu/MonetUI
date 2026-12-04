@@ -716,6 +716,18 @@ local function FadeNativeNode(obj, base, plate, deep)
     if NeedsFade(obj) then pcall(obj.SetAlpha, obj, 0) end
 end
 
+-- 取子框统一走 Widget:ChildrenOf（多返回值包表）；本地别名保留给 `pcall(ChildrenOf, frame)` 那些调用点。
+local function ChildrenOf(frame)
+    local ok, kids = ns.Widget:ChildrenOf(frame)
+    if not ok then return nil end
+    return kids
+end
+local function RegionsOf(frame)
+    local ok, regions = ns.Widget:RegionsOf(frame)
+    if not ok then return nil end
+    return regions
+end
+
 -- UnitFrame 的 selectionHighlight 等子件声明了 ignoreParentAlpha，根 alpha=0 挡不住它们。
 -- 首次接管与低频补扫递归覆盖帧和 region；逐帧只复查已知快节点。
 local function FadeNativeTree(frame, base, plate, depth)

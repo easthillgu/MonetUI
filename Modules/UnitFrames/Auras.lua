@@ -10,6 +10,18 @@ local Secrets = ns.Secrets
 local Widget  = ns.Widget
 local Media   = ns.Media
 
+-- GetRegions()/GetChildren() 返回**变长返回值**（不是表），收表统一走 Widget 的捕获函数。
+local function ChildrenOf(frame)
+    local ok, kids = ns.Widget:ChildrenOf(frame)
+    if not ok then return nil end
+    return kids
+end
+local function RegionsOf(frame)
+    local ok, regions = ns.Widget:RegionsOf(frame)
+    if not ok then return nil end
+    return regions
+end
+
 --- 战斗中为真。**优先问 Core 的 ns:InCombat()**：本客户端先派发 PLAYER_REGEN_*、之后才翻
 --- InCombatLockdown()，而 ns:AfterCombat 的排空就跑在那次派发里 —— 用原始标志会把重建排回队列。
 local function InCombat()
