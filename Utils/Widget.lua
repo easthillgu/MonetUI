@@ -78,6 +78,12 @@ local hoverDirty = true
 --- （变色回调每拍照跑，不受它影响），但悬停要跟手 ⇒ 只温和放大到 0.5；poll 是补染，放到 2 秒。
 local HOVER_VIS_TTL = 0.5
 local POLL_VIS_TTL = 2.0
+--- 读出来是"藏着"的框，下一次复核间隔放大到 8 秒（2026-12-04 实机账本归因）：
+--- poll 段每拍 0.87ms 仍是"每拍约 10 个框真读"的必然结果（2 秒 TTL × 5 拍/秒 = 10 拍轮完 100 框）。
+--- 而登记进 poll 的框里**大多数长期是藏着的**（背包关着、各窗口没开），藏着的框不会自己变显示
+--- （要变显示一定有 Show，能收到 OnShow 的自建框已被置过期；暴雪框由模块自己的 ShowWatch/补扫管）。
+--- 所以"藏着"这一档可以懒：8 秒查一次，预期把每拍真读数压到 3 个以内。
+local POLL_VIS_TTL_HIDDEN = 8.0
 
 --- 驱动循环遇到暂停中的框时用它替下监听表：状态照常推进，但一个回调都不跑。
 local idleList = {}
@@ -773,7 +779,9 @@ local function PollPass(now)
                 else
                     if type(f) == "table" and f.IsVisible then shown, readable = VisibilityOf(f, "poll") end
                     if not vis then vis = {}; pollVis[f] = vis end
-                    vis.shown, vis.readable, vis.untilTime = shown, readable, now + POLL_VIS_TTL
+                    -- 藏着的框懒查（见 POLL_VIS_TTL_HIDDEN 的注释）：这一档只影响"藏着的框多久复核一次"。
+                    local ttl = shown and POLL_VIS_TTL or POLL_VIS_TTL_HIDDEN
+                    vis.shown, vis.readable, vis.untilTime = shown, readable, now + ttl
                 end
                 -- **快照**：回调里可能自己 `Widget:Unwatch`，`table.remove` 掉正在遍历的 `cbs` ⇒ `cbs[i]` 直接是 nil。
                 -- 复用同一张表（驱动单线程不重入），先清旧尾再拷当前批，避免每拍分配。
