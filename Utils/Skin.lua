@@ -3258,12 +3258,15 @@ end
 --- 按 atlas 认脸扫一棵子树里的下拉按钮并逐个换肤（匿名 + 懒建控件通用入口）。
 --- 只认 `common%-dropdown` 且是 Button；`WalkFrames` 自带 Readable 守卫，不碰 forbidden 框。
 --- 调用点把返回数写进账本；0.5 秒轮询补扫切页/下拉重建时新生的按钮。
+--- `opts.collect`（可选表）：命中件顺手记进去，调用方之后可以只重刷这几颗，不必再走深度 8 的整树扫。
 function Skin:DropdownsIn(root, opts)
     if not root then return 0 end
     opts = opts or {}
+    local collect = opts.collect
     return self:WalkFrames(root, { depth = opts.depth or 8 }, function(frame, atlases)
         local ok, kind = pcall(frame.GetObjectType, frame)
         if ok and kind == "Button" and self:AtlasMatch(atlases, { "common%-dropdown" }) then
+            if collect then collect[#collect + 1] = frame end
             pcall(self.DropdownButtonArt, self, frame, opts)
         end
     end)

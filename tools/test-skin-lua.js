@@ -898,5 +898,26 @@ check('失效挂在专业窗事件 + 窗口对象变化 + 30 秒兜底',
       && /PROF_ART\.frame ~= f/.test(trade)
       && /now >= profArtNextScan/.test(trade));
 
+// [29] 2026-12-04 法术书三路轮询（全量账本：Darken 32.5ms/次、Tabs 12.6ms/次、Dropdowns 7.4ms/次）。
+// 慢档改成事件立即 + 2 秒兜底；下拉保持 0.2 秒节拍但只重刷缓存下来的那几颗（深度 8 的扫描不再每拍跑）。
+const collections = srcOf('Modules/Skins/Collections.lua');
+console.log('\n[29] 法术书轮询：事件驱动 + 下拉缓存化');
+check('DropdownsIn 接受 collect 表', /local collect = opts\.collect/.test(skin)
+      && /if collect then collect\[#collect \+ 1\] = frame end/.test(skin));
+check('下拉命中集合被缓存，重放只碰这几颗（不再每拍走深度 8）',
+      /local SPELL_DROPDOWNS = nil/.test(collections)
+      && /for i = 1, #list do\s*\n\s*pcall\(Skin\.DropdownButtonArt, Skin, list\[i\]/.test(collections)
+      && /Skin:DropdownsIn\(psf, \{ depth = 8, collect = hits \}\)/.test(collections));
+check('慢档走事件置脏 + 2 秒兜底（不再是两路 0.5 秒独立全树扫）',
+      /local function SpellArtSlow\(\)/.test(collections)
+      && /SPELL_ART_FALLBACK = 2/.test(collections)
+      && ['SPELLS_CHANGED', 'PLAYER_TALENT_UPDATE', 'TRAIT_CONFIG_UPDATED', 'PLAYER_SPECIALIZATION_CHANGED']
+          .every(e => new RegExp('M:OnEvent\\("' + e + '", InvalidateSpellArt\\)').test(collections)));
+check('HookShow 回调是模块级稳定引用（不现造闭包）',
+      /local function SpellShowRepaint\(\)/.test(collections)
+      && /local function DropdownShowRepaint\(\)/.test(collections)
+      && /M:HookShow\(frame, SpellShowRepaint\)/.test(collections)
+      && /M:HookShow\(frame, DropdownShowRepaint\)/.test(collections));
+
 console.log('\n' + (bad === 0 ? '全部通过' : bad + ' 项未通过'));
 process.exit(bad === 0 ? 0 : 1);

@@ -137,10 +137,64 @@ local function StyleSpellFrameTabs()
 end
 
 -- 下拉（筛选等）：实机 3 颗匿名现代 DropdownButton，LoD + 切页新生，按 atlas 认脸补底板 + V 形。
+--- 2026-12-04 缓存化：`DropdownsIn` 走**深度 8** 的整树扫（实机单次 7.4ms、0.2 秒一拍 = 3.7ms/s，
+--- 比它换皮的那 3 颗按钮本身贵两个数量级）。首扫把命中按钮记下来，之后只重刷这几颗。
+--- 暴雪在**点击展开那拍**会新建 ARTWORK 态箭头（alpha=1），所以节拍必须保持 0.2 秒 —— 缓存化只是
+--- 把"扫全树"换成"刷 3 颗"，不降频。重建（切页 / LoD）由 HookShow 置脏 + 30 秒兜底重扫接住。
+local SPELL_DROPDOWNS = nil
+local SPELL_DROPDOWNS_DIRTY = true
+local spellDropdownNextScan = 0
+local SPELL_DD_RESCAN = 30
+local SPELL_DD_OPTS = {}   -- 重放用的空 opts：不要每拍新建表
+
 local function StyleSpellDropdowns()
     local psf = Skin:Need("PlayerSpellsFrame")
     if not psf then return end
-    Skin:DropdownsIn(psf, { depth = 8 })
+    local now = GetTime() or 0
+    if SPELL_DROPDOWNS_DIRTY or not SPELL_DROPDOWNS or now >= spellDropdownNextScan then
+        local hits = {}
+        Skin:DropdownsIn(psf, { depth = 8, collect = hits })
+        SPELL_DROPDOWNS = hits
+        SPELL_DROPDOWNS_DIRTY = false
+        spellDropdownNextScan = now + SPELL_DD_RESCAN
+        return
+    end
+    local list = SPELL_DROPDOWNS
+    for i = 1, #list do
+        pcall(Skin.DropdownButtonArt, Skin, list[i], SPELL_DD_OPTS)
+    end
+end
+
+--- 慢档（暗化 + 顶部两族）：原来两路各 0.5 秒独立全树扫（合计 2.43s / 24 分钟）。
+--- 切分类 / 学新法术 / 换天赋都会发下面这几个事件，改成**事件立即重涂 + 2 秒兜底**：
+--- 响应比原来的 0.5 秒更快（事件那拍就做），常态成本降到 1/4。
+local spellArtDirty = true
+local spellArtNextFull = 0
+local SPELL_ART_FALLBACK = 2
+
+local function SpellArtSlow()
+    local now = GetTime() or 0
+    if not spellArtDirty and now < spellArtNextFull then return end
+    spellArtDirty = false
+    spellArtNextFull = now + SPELL_ART_FALLBACK
+    DarkenSpellbookPage()
+    StyleSpellFrameTabs()
+end
+
+local function InvalidateSpellArt() spellArtDirty = true end
+M:OnEvent("SPELLS_CHANGED", InvalidateSpellArt)
+M:OnEvent("PLAYER_TALENT_UPDATE", InvalidateSpellArt)
+M:OnEvent("TRAIT_CONFIG_UPDATED", InvalidateSpellArt)
+M:OnEvent("PLAYER_SPECIALIZATION_CHANGED", InvalidateSpellArt)
+
+-- HookShow 的回调必须是**稳定引用**（引擎按函数身份去重）：现造闭包会在每次 Show 多挂一条。
+local function SpellShowRepaint()
+    spellArtDirty = true
+    SpellArtSlow()
+end
+local function DropdownShowRepaint()
+    SPELL_DROPDOWNS_DIRTY = true
+    StyleSpellDropdowns()
 end
 
 local function SkinPlayerSpells()
@@ -153,24 +207,19 @@ local function SkinPlayerSpells()
     M:Dress("HeroTalentsSelectionDialog", {
         window = true, inset = true, panel = { bgAlpha = 0.96 }, deep = true,
     })
-    -- 羊皮纸 / 行底衬 / 天赋背景：Apply 一趟 + Show 重涂 + 轮询兜住"切页才出生的行"（切分类、学新法术都不发 Show）。
+    -- 羊皮纸 / 行底衬 / 天赋背景：Apply 一趟 + Show 重涂 + 事件/兜底重涂兜住"切页才出生的行"（切分类、学新法术都不发 Show）。
     DarkenSpellbookPage()
-    M:HookShow(Skin:Need("PlayerSpellsFrame"), DarkenSpellbookPage)
     local frame = Skin:Need("PlayerSpellsFrame")
-    -- 0.5s（Aurora 在法术书上是 OnShow 延时补 + 0.5s OnUpdate 常驻）：不挂 OnUpdate、不 hook，只对齐周期；
-    -- FadeAtlasBackdrop 递归 GetChildren，新行下一拍就被扫到。
-    if frame then Widget:PollWatch(frame, DarkenSpellbookPage, 0.5) end
-    -- 顶部两族：Apply + 每次显示补扫（LoD 重建）+ 0.5s 复涂（换分类会把金框 alpha 抬回来）。
+    M:HookShow(frame, SpellShowRepaint)
+    -- 0.2 秒拍子上只判一个 bool（成本 ~1µs）；真正干活由事件置脏或 2 秒兜底触发。
+    if frame then Widget:PollWatch(frame, SpellArtSlow, 0.2) end
+    -- 顶部两族：Apply + 每次显示补扫（LoD 重建）—— 之后并进慢档，不再单独挂一路。
     StyleSpellFrameTabs()
-    if frame then
-        M:HookShow(frame, StyleSpellFrameTabs)
-        Widget:PollWatch(frame, StyleSpellFrameTabs, 0.5)
-    end
     -- 下拉按钮：周期 0.2s —— 暴雪在**点击展开那拍**新建一张 ARTWORK 态箭头 alpha=1，0.5s 会漏出可见一段；
     -- 菜单打开期间另有 System.lua 的 0.1s 复压兜底。
     StyleSpellDropdowns()
     if frame then
-        M:HookShow(frame, StyleSpellDropdowns)
+        M:HookShow(frame, DropdownShowRepaint)
         Widget:PollWatch(frame, StyleSpellDropdowns, 0.2)
     end
 end
