@@ -11,9 +11,7 @@ ns.name = ADDON_NAME
 -- PLAYER_LOGIN 只派发一次，而 StartModules 被 Init:Run 切片到后续帧。模块不要直接
 -- Register("PLAYER_LOGIN")（一定错过），统一走 ns:OnLogin（见 Core.lua 定义）。
 ns.loginDispatched = false
--- 版本一律从 TOC 读，别再硬编码：0.13.0 / 0.13.1 发版时只改了 TOC / CHANGELOG / tag，
--- 这里却留在 0.12.0，启动横幅和 /mui status 都在报旧版本（11-10 实机读数发现）。
--- 与 WhatsNew 同一个来源，发版时不再需要第四处手工对齐。
+-- 版本一律从 TOC 读：与 WhatsNew 同源，发版时只改 TOC / CHANGELOG / tag。
 do
     local CAddOns = _G.C_AddOns
     local ok, tocVersion = false, nil
@@ -23,11 +21,9 @@ do
     ns.version = (ok and type(tocVersion) == "string" and tocVersion ~= "") and tocVersion or "?"
 end
 
--- 开发版门闸：TOC 的 `## X-Dev-Build: dev` 只在仓库与本地部署里是这个值。
--- release.yml 在 packager 之前跑 tools/strip-dev.js，把标记改成 release 并从加载清单里
--- 摘掉 DevTools.lua / Report.lua；两份文件也列在 .pkgmeta 的 ignore 里，不进 zip。
--- 于是发布版不注册诊断命令、不打印开发期自检提示，dev 代码仍完整留在本地/仓库。
--- 默认关闭（取不到元数据或字段被改坏都按发布版处理），别让漏改的打包变成刷屏。
+-- 开发版门闸：TOC 的 `## X-Dev-Build: dev` 只在仓库/本地部署为真；release.yml 在 packager
+-- 之前跑 tools/strip-dev.js 改成 release 并摘掉 DevTools.lua / Report.lua（.pkgmeta 同步 ignore）。
+-- 取不到元数据或字段被改坏一律按发布版处理，避免漏改的打包刷屏。
 do
     local CAddOns = _G.C_AddOns
     local ok, flag = false, nil
@@ -54,13 +50,10 @@ local DEFAULTS = {
     -- 列表里就留下一条撤不掉的重复项。（必须在这个 DEFAULTS 里，否则下次登录被
     -- MergeDefaults 当成未知键丢掉。）
     minimapCollectAdded = {},
-    -- 位置服务（Utils/Mover.lua）：全 addon 的框共用一套拖拽 / 吸附 / 锁。locked 是全局锁，locks 按组覆盖；
-    -- grid 是网格步长（物理像素，0 = 关），snap / snapRange 是框与框互相吸附的开关与范围（物理像素）。
-    -- 2026-11-15（§8.124）：**默认锁定**。原来 locked=false，player 框常驻可见，左键一点一拖就把
-    -- 单位框架挪走（战斗外 SetPoint 一定成功），玩家没打算摆位置却把布局弄乱。要摆位置时用
-    -- `/mui unlock` 或配置面板的「锁定所有可移动框」临时解锁，摆完 `/mui lock`。
-    -- 老存档兼容靠稀疏落盘（StripDefaults）：旧默认 false 的键在登出时已被剥掉，MergeDefaults
-    -- 会补上新默认 true；只有玩家显式改过锁的存档才保留他自己的选择。
+    -- 位置服务（Utils/Mover.lua）：全 addon 共用拖拽 / 吸附 / 锁；locked 全局锁、locks 按组覆盖，
+    -- grid 是网格步长（物理像素，0 = 关），snap / snapRange 是框间吸附开关与范围。
+    -- 默认锁定：否则左键拖常驻 player 框会误改布局。解锁用 `/mui unlock`，摆完 `/mui lock`。
+    -- 老存档靠稀疏落盘补新默认；玩家显式改过的锁保留。
     mover = {
         locked    = true,
         locks     = {},
@@ -70,13 +63,8 @@ local DEFAULTS = {
     },
     theme = {
         useMonetColor  = true,
-        -- 最小对比控制值（§8.123）：血条「填充↔背景（世界 / 空槽）」的最小 CR，
-        -- 既是撞色区域纠偏的目标、也是那些区域在 /mui colors 账本里的判定线。
-        -- 达标的区域（含河林默认）保持引擎原色。文字(4.5) / 边框(3.0) 另有固定可读线，
-        -- 不跟这一条滑，避免把可读线调低成假达标。
-        -- 2026-11-16 按作者实机存档对齐：默认取最宽松的 1.4（原来是 1.8）。控制值越低，
-        -- 撞色区域越少触发补色回避 / 亮度兜底，观感更接近引擎原色；代价是 /mui colors
-        -- 的判定线一起放宽，账本里"达标"的含义比原来的 1.8 松。
+        -- 最小对比控制值：血条「填充↔背景（世界 / 空槽）」的 CR 目标，也是 /mui colors 的判定线。
+        -- 默认 1.4，越低越接近引擎原色；文字(4.5) / 边框(3.0) 另有固定可读线，不跟这条滑。
         minContrast    = 1.4,
         -- Which engine slot borders are drawn from (see Color:GetBorderKey); one dropdown re-tints every border in the addon.
         borderKey      = "edge",
@@ -84,9 +72,8 @@ local DEFAULTS = {
         -- 1 UI unit is a whole number of physical pixels), "game" leaves it to the client's own setting.
         uiScaleMode    = "auto",
     },
-    -- Big-number formatting for health text: "cn" = 万/亿, "auto" = K/M/B.
-    -- 2026-11-16 按作者实机存档对齐：统一默认 "auto"（zhCN 也用 K/M/B，不再是万/亿）；
-    -- 中文习惯仍可在 单位框架 → 大数字格式 里切回 "cn"。
+    -- Big-number formatting for health text: "cn" = 万/亿, "auto" = K/M/B（默认，zhCN 也是）;
+    -- 可在 单位框架 → 大数字格式 切回 "cn"。
     numberFormat = "auto",
     -- Categorized bags & bank (Modules/Bags/Bags.lua): every slot is scanned once and claimed by the first matching category (垃圾 / 装备 / 消耗品 / 材料 / 任务 / 收藏 / 其他); each category gets its own framed, movable window tiled from `anchor`.  Reads only this client's C_Container / C_Bank APIs.
     bags = {
@@ -99,14 +86,11 @@ local DEFAULTS = {
         -- 「剩余空间」标题行右侧显示货币（复用 InfoBar 的自定义监控清单）。
         -- `/mui bags currency on|off` 可关；关掉只收文字，不动布局。
         currencyTitle  = true,
-        -- §8.84：标题行用「图标 + 短数量」代替「名称 + 完整数量」，追踪项多时才放得下；
-        -- 名称与完整数量移到悬停提示。icons off 可切回原来的纯文字排版。
+        -- 标题行用「图标 + 短数量」；icons off 切回纯文字排版，名称与完整数量在悬停提示里。
         currencyIcons  = true,
-        -- 银行：**接管暴雪银行框**（alpha 0 + 关鼠标），只留我们的窗。2026-11-06 作者拍板默认 on ——
-        -- 依据 HANDOFF §8.57：银行空格已是真 ItemButton（绑 bag/slot），三条拖放（背→银 / 银→背 /
-        -- 背→背）逐格实测通过。代价写清：买栏位 / 换银行包要走 `/mui bags bank off`（或面板里的
-        -- 「放开暴雪」钮），因为 `C_Bank.PurchaseBankTab` 是受限 API，我们不做。
-        -- ⚠ 关掉时必须写**显式 false**（见 `/mui bags hidebliz off` 分支），写 nil 会被默认值顶回来。
+        -- 银行：接管暴雪银行框（alpha 0 + 关鼠标），只留我们的窗。买栏位 / 换银行包需
+        -- `/mui bags bank off`（`C_Bank.PurchaseBankTab` 是受限 API，我们不做）。
+        -- ⚠ 关掉时必须写显式 false，写 nil 会被默认值顶回来。
         hideBlizzardBank = true,
         anchor         = { frame = "MonetUIQuestTracker", side = "right", x = -18, y = -28 },
         positions      = {},   -- per-category window spots the user dragged to
@@ -120,12 +104,10 @@ local DEFAULTS = {
         mmssTH       = 60,   -- at/above 60s show mm:ss       (Andromeda's MmssTH)
     },
     -- Unit frames in a slim-bar layout (see docs/mockup), sized per unit so target / focus / pet can follow the player frame.
-    -- Health 4px / power 1px / widths 160-160-60-60-60: Andromeda's own configured numbers (Andromeda/gui/configs.lua:
-    -- PlayerHealthHeight = 4, PlayerPowerHeight = 1, PlayerWidth = 160, PetWidth = 60 ...).  They used to be half that
-    -- (health 2) because Andromeda rescales UIParent while MonetUI draws 1:1, so half its number was the same physical
-    -- thickness -- but the woven ground (Widget:BarWeave) needs the room, so the bars are Andromeda's numbers now.
-    -- fillColor/lostColor/powerColor pick the bar colours (inverse = edge 的 RGB 反相 + lost = 暗织纹底，两者都吃 Utils/Color.lua 的四级亮度阶梯；player/pet/targettarget 默认这一对，2026-11-16 起 target / focus 的 lostColor 也改成 weave；class = the colour the game itself draws the unit in; black = missing part reads as background; type = coloured by UnitPowerType); smoothBars eases every bar from the client side so it still works while values are hidden.
-    -- classPower draws the player's combo points as slim pips under the player frame (Blizzard keeps them inside the PlayerFrame this addon hides); threatGlow / hoverGlow are Andromeda-style edge glows re-tinted through Widget:SetBorderState so theme refreshes cannot stomp them.
+    -- 4px health / 1px power / widths 160-160-60-60-60（Andromeda 数值；织纹底需要这个厚度）。
+    -- fillColor/lostColor/powerColor 决定条色（inverse = edge 反相 + lost = 暗织纹；class = 职业色;
+    -- black = 缺失段当背景; type = 按 UnitPowerType）; smoothBars 客户端平滑，值被隐藏时仍生效。
+    -- classPower 在 player 框下画连击点；threatGlow / hoverGlow 经 Widget:SetBorderState 染色。
     unitFrames = {
         hideBlizzard = true,
         -- 1px Monet border, then the gap Andromeda keeps between its health and power bars (its C.MULT, ~1px at 1440p).
@@ -166,16 +148,10 @@ local DEFAULTS = {
         hideBlizzard = true,
         showIncomingHeals = true,
         showAbsorbs = true,
-        -- 位置口径（2026-11-28 修订，按 Andromeda 的方向）：**只有团队框**贴小地图可见面板
-        -- **左侧**，组自右向左铺、每人向下（DOWN_LEFT），和 Andromeda `RaidDirections[2]`
-        -- 同一套方向；小队框保持原来的屏幕位置（CENTER / UIParent / -330, 40），不跟小地图跑。
-        -- 团队锚的是 `MonetUIMinimapPanel` 而不是 `Minimap` 画布 —— 画布 256×256 上下各有
-        -- 33 的透明带，锚它会高出一截。Mover 的 `ParentOf` 支持具名全局框；面板还没建 /
-        -- 小地图模块关掉时按 fallback 落回屏幕（沿用团队原来的 300, 0，改成左侧的 -300）。
-        -- 面板左缘 ≈ UIParent 右边 -33-260，减去 14 间隔还有约 430 UI 可用：
-        -- 单位宽 48、组间距 6，8 组总宽 426，正好放得下（右侧那版在 0.5333 缩放下会顶出屏幕）。
-        -- 拖过的位置存在存档里、优先于这组默认值（项目惯例：不改玩家存过的位置），
-        -- 想把团队贴回去用 `/mui groupframes minimap`；两者都回默认用 `defaults`。
+        -- 位置：只有团队框贴小地图面板左侧，组自右向左、每人向下（DOWN_LEFT）；小队框保持
+        -- 屏幕原位。锚 `MonetUIMinimapPanel` 而不是 256×256 画布（后者上下各 33 透明带会顶高）。
+        -- 面板未建 / 小地图关掉时落回 fallback；面板左缘 ≈ 430 UI，8 组 × (48+6) = 426 正好放下
+        -- （右侧版在 0.5333 缩放下顶出屏幕）。玩家拖过的位置优先；`/mui groupframes minimap` 贴回。
         party = {
             enabled = true,
             width = 110, health = 18, power = 4, spacing = 2,
@@ -232,14 +208,12 @@ local DEFAULTS = {
         showTotems   = true,
         showSelf     = false,
         hideCritters = true,
-        -- 2026-11-16 按作者实机存档对齐：默认过滤死亡单位、可视距离 40 码（原来 60）。
-        hideDead     = true,
+        hideDead     = true,    -- 默认过滤死亡单位，可视距离 40 码（nameplateMaxDistance）
         viewDistance = 40,      -- nameplateMaxDistance
 
         width        = 120,
         height       = 12,
-        -- 10：暴雪自己的名牌名是 9.6 号，我们原来跟它用 12 反而更大（玩家 2026-10-27 要求缩小）。
-        -- SnapSize 的紧凑档就是 10 / 12，10 = 比暴雪原版略小、比 12 收一档。
+        -- 10：暴雪自己的名牌名是 9.6；10 是 SnapSize 的紧凑档，比 12 再收一档。
         nameSize     = 10,
         showName     = true,
         showLevel    = true,
@@ -252,9 +226,8 @@ local DEFAULTS = {
         showCast     = true,
         castHeight   = 13,
 
-        -- 姓名板减益光环行（§8.143）：引擎 AuraContainer 直接绑 nameplateN，
-        -- 我们只出容器 + 按钮样式（必需件先注册），图标/时长由引擎端到端绘制。
-        -- 不占独立版面键：没进 Config 面板时走 Setting() 的 DEFAULTS 兜底即可开关。
+        -- 姓名板减益光环行：引擎 AuraContainer 绑 nameplateN，我们只出容器 + 按钮样式，
+        -- 图标/时长由引擎端到端绘制。不占独立版面键，走 Setting() 的 DEFAULTS 兜底。
         showAuras    = true,
 
         -- 吸收盾覆盖层：与单位框同源机制，机密值只交给引擎写条。
@@ -272,30 +245,27 @@ local DEFAULTS = {
     skins = {
         font   = "pixel",
         panels = {},
-        -- 聊天页签悬停才显示（§8.89）：关掉就回到始终显示。输入框嵌入框内顶部不受此开关影响。
+        -- 聊天页签悬停才显示；关掉回到常显。输入框嵌入框内顶部不受此开关影响。
         hoverChatTabs = true,
-        -- 聊天输入框位置（§8.89.4 / C）：`top` 骑在聊天框顶沿，`bottom` 回到原生框底。
-        -- 仅对 `chatEditBoxMode` 为 `show` / `fade` 有意义（`hide` 档无论如何都折在顶部带里，聚焦才露出）。
+        -- 聊天输入框位置：`top` 骑聊天框顶沿，`bottom` 回原生框底。仅对 show / fade 有效。
         chatEditBoxPos = "top",
-        -- 输入框平时状态（§8.96，取代 §8.91 的二元 `chatEditBoxAutoHide`）：
+        -- 输入框平时状态：
         --   "hide" = 完全折叠，仅聚焦（Enter/点击）才出现；
         --   "fade" = 平时渐隐到 0.25（失焦 3 秒后开始、0.35 秒淡出），聚焦回 1.0；
         --   "show" = 常显，不淡不藏。
         -- 三档由「输入框平时状态」下拉切换，PollWatch 下一拍即生效，不必 /reload。
         chatEditBoxMode = "fade",
-        -- 已废弃（§8.96）：仅作老 DB 兼容占位，新代码一律读 `chatEditBoxMode`。
+        -- 已废弃：仅作老 DB 兼容占位，新代码一律读 `chatEditBoxMode`。
         chatEditBoxAutoHide = true,
-        -- §8.90 聊天页签三态色 + 独立淡入时长（hex，不含 #）：未选中 / 选中 / 未读闪烁。
-        -- 默认取中性灰 / 白 / 警示红，足以区分三态；玩家可在 SimpleConfig 改。
+        -- 聊天页签三态色 + 独立淡入时长（hex，不含 #）：未选中 / 选中 / 未读闪烁；SimpleConfig 可改。
         tabColorNormal   = "9a9a9a",
         tabColorSelected = "ffffff",
         tabColorFlash    = "ff6b6b",
         -- 页签悬停淡入淡出时长（秒）；0.18 贴近 Chattynator，支持 0.1/0.3/0.5。
         tabFade         = 0.18,
     },
-    -- 小地图 (Modules/Minimap)：方形地图 + 主题面板 + 顶部区域名条；暴雪的集群按钮逐项接管。
-    -- hide* 是「把暴雪那个按钮藏起来」，默认全藏（方形面板和暴雪原样按钮混在一起最难看）；
-    -- 改成 false 就把暴雪原样放回来，隐藏与还原都由模块自己做，配置面板即时生效。
+    -- 小地图：方形地图 + 主题面板 + 顶部区域名条；暴雪集群按钮逐项接管。
+    -- hide* 是「把暴雪那个按钮藏起来」，默认全藏；false 就把暴雪原样放回来，模块自己负责显示与还原。
     minimap = {
         zoneText     = true,   -- 自建区域名（悬停小地图时显示在地图内部中间靠上）
         zonePvPColor = true,   -- 战区 / 冲突区域时区域名染成危险色
@@ -303,20 +273,16 @@ local DEFAULTS = {
         border       = 1,      -- 面板边框粗细（固定 1 物理像素，旧存档里的值不再生效）
         gap          = 33,     -- 面板**右边缘**离屏幕右边的距离（底边由 Utils/Layout.lua 统一对齐第一动作条）
         zoom         = -1,     -- 记住的缩放级别（-1 = 没记过，第一次滚轮后才有值）
-        -- 地图形状只有一套：正方画布 256×256 + 遮罩裁掉上下各 33，露出 256×190 的可见带。
-        -- 画面不重绘，所以不会被拉伸。曾经还有一档 "resize"（画布直接 256×190），因为
-        -- 非正方形 SetSize 在 WoW 里是把正方渲染拉伸（纵向压扁 ~26%），已经删掉；
-        -- 老存档里的 shape 键由 schema 5 清掉（见 Migrate）。
+        -- 地图形状只有一套：256×256 画布 + 遮罩裁掉上下各 33，露出 256×190 可见带；画面不重绘，
+        -- 不拉伸。老存档的 shape 键由 schema 5 清掉（见 Migrate）。
         -- 地图内的四个独立按钮（前三颗是 3:4 徽章贴图，第四颗是动态字符徽章）
         mapTracking    = true, -- 追踪（左下）
         mapDifficulty  = true, -- 难度（左上）
         mapCompartment = true, -- 插件收纳（右上）
         mapQueueStatus = true, -- 排队/寻找组队状态（右下）；与 LFG 窗肖像位共用 Skin:GlyphBadge
         microMenu      = true, -- 右键小地图弹出微型游戏菜单
-        microMenuSecure = true, -- #43 全量安全载体（14 行：4 个自有动作 + 10 行代点原生微按钮）。
-                                 -- 2026-11-06 作者实机逐行验过转正：能开的全部开出对应面板，
-                                 -- 传承（IsEnabled=false）与游戏菜单（暴雪不吃脚本化点击）不建行，
-                                 -- 全程 logs ERR / BLOCKED 与 taint.log 零新增。关掉即回 4 行纯 C_* 菜单。
+        microMenuSecure = true, -- 全量安全载体（14 行：4 个自有动作 + 10 行代点原生微按钮）；
+                                 -- 传承（IsEnabled=false）与游戏菜单（不吃脚本化点击）不建行；关掉回 4 行纯 C_* 菜单。
         hideZoneText    = true,
         hideCoords      = true,
         hideClock       = true,
@@ -332,7 +298,9 @@ local DEFAULTS = {
         hideBorderTop   = true,
         hideMicroMenu   = true,
     },
-    -- Info bar (信息栏, Modules/InfoBar): one full-width strip along a screen edge carrying small data blocks.  anchorTop pins it to the top edge (so it clears the bottom action bars), height is the strip height (14 fits a 12px font), mouseover keeps the blocks invisible until hovered (except the system block: position="CENTER" + always=true, it stays lit -- 11-07 作者指示), combatPulse breathes red in combat / yellow with pending invites, xp draws the experience progress on the bottom hairline (hover the ▲ to read the numbers) and xpFaction hands that same line to the watched reputation at max level; blocks are one switch per data block.
+    -- Info bar (信息栏, Modules/InfoBar): 屏幕边缘一条全宽数据带。anchorTop 贴顶（避开底部动作条），
+    -- height 带高（14 容 12px 字），mouseover 悬停才显（系统块 position="CENTER" + always=true 常亮），
+    -- combatPulse 战斗呼吸红 / 有待处理邀请黄，xp 在底细线画经验条（悬停 ▲ 读数），满级交给关注声望。
     infobar = {
         anchorTop   = true,
         height      = 14,
@@ -340,15 +308,12 @@ local DEFAULTS = {
         combatPulse = true,
         xp          = true,
         xpFaction   = true,
-        -- 货币块（Modules/InfoBar/Currency.lua）：backpack=沿用背包显示标记 / custom=自己勾的
-        -- currencyID 清单 / all=货币页全部已发现项；currencyMax 是条上最多显示几项，
-        -- 多出来的折成 "+N"，提示框始终列全；currencyShowZero 管 0 值要不要占一格。
-        -- §8.82：金币是 Snapshot 的基线条目（GetMoney，伪 ID 0），不属于 currencyWatch；
-        -- 三种模式都带它。其它货币默认一条都不追踪，由玩家自己 add / 右键勾选。
+        -- 货币块：backpack=沿用背包显示标记 / custom=自勾 currencyID / all=货币页全部已发现；
+        -- currencyMax 最多显示几项（多出折 "+N"，提示框列全），currencyShowZero 管 0 值占不占格。
+        -- 金币是 Snapshot 基线条目（GetMoney，伪 ID 0），三种模式都带；其余默认不追踪。
         currencyMode     = "backpack",
         currencyWatch    = {},
         currencyMax      = 3,
-        -- 2026-11-16 按作者实机存档对齐：0 值不占格（原来显示）。
         currencyShowZero = false,
         blocks = {
             gold       = true,
@@ -357,7 +322,7 @@ local DEFAULTS = {
             system     = true,
             spec       = true,
             friends    = true,
-            guild      = true,   -- 2026-11-26 新增：在线/总数（没公会时自动整块留空）
+            guild      = true,   -- 在线/总数（没公会时自动整块留空）
             quest      = true,
             stats      = true,
         },
@@ -371,8 +336,7 @@ local DEFAULTS = {
         enrich   = true,      -- 单位提示追加「目标: 谁」一行
         idsByAlt = true,      -- 按住 Alt 显示 ID（NPC / 物品 / 法术）
         neutralText = true,   -- 正文归一：通用说明文字（白 / 灰 / 纯黄）染成主题 neutral，品质与职业色不碰
-        -- 战斗中禁用全部鼠标提示（默认开）。战斗里大量提示数据是机密值，插件碰不得；
-        -- 关掉它 = 战斗中照常显示所有提示（玩家自行承担可能的红字）。
+        -- 战斗中禁用全部提示（默认开）：战斗里提示数据多为机密值；关掉自行承担红字风险。
         hideInCombat = true,
     },
     -- 光标拖尾 / 速度星芒 (Modules/Cursor)：纯装饰，拖尾跟主题边框色，星芒用高光色。
@@ -385,9 +349,9 @@ local DEFAULTS = {
     toast = {
         mail    = true,
         bagFull = true,
-        duration = 8,         -- 2026-11-16 按作者实机存档对齐（原 5 秒）
-        combatAlert = true,   -- 进入 / 离开战斗提醒（原 CombatText 的 alert，2026-11-02 并入）
-        themeColor  = true,   -- 主色真的变了就弹一条（写明新色值 + 区域 / 原因，2026-11-16 加入）
+        duration = 8,         -- 每条停留秒数
+        combatAlert = true,   -- 进入 / 离开战斗提醒（原 CombatText 的 alert）
+        themeColor  = true,   -- 主色真的变了就弹一条（新色值 + 区域 / 原因）
     },
     -- 装备耐久警告 (Modules/Durability)：跌破 threshold 时弹一条通知，修好/换装后才再次提醒。
     durability = {
@@ -418,13 +382,9 @@ local function MergeDefaults(dst, src)
     return dst
 end
 
---- 稀疏落盘（#33，2026-11-05）：把 `dst` 里**等于 `src`（DEFAULTS）默认值**的键就地删掉，只留玩家真正改过的。
---- 只在 `PLAYER_LOGOUT` 落盘前跑一次 —— 运行期 `ns:DB()` 仍是 `MergeDefaults` 补满的全量，所有读取点不用改。
---- 收益：① 以后改 `DEFAULTS` 里某个值能传到老玩家（他们的库里没烘死旧默认）；② WTF 文件瘦下来。
---- 递归只对"默认值也是表"的下钻：默认是空表（`bags.positions` / `mover.locks`）时下钻剥不到任何键，
---- 玩家写进去的位置/锁自然保留；诊断账本（colorReport / layerReport / perfReport / compatReport）和
---- `schema` 都不在 DEFAULTS 顶层，本函数只遍历 DEFAULTS 的键，绝不误删它们。
---- 清空的子表顺手删掉，省得 SavedVariables 里留一堆 `{ }`。
+--- 稀疏落盘：落盘前把等于 DEFAULTS 默认值的键就地删掉，只留玩家改过的 + 位置/账本/schema。
+--- 只在 PLAYER_LOGOUT 跑一次；运行期 ns:DB() 仍是 MergeDefaults 补满的全量，读取点不用改。
+--- 空表默认（bags.positions / mover.locks）下钻剥不到键，玩家写进去的内容自然保留。
 local function StripDefaults(dst, src)
     if type(dst) ~= "table" then return end
     for key, defVal in pairs(src) do
@@ -461,8 +421,7 @@ MIGRATIONS[2] = function(db)
     end
 end
 
--- v3: the bars go back to Andromeda's configured size (health 4, power 1) -- the woven ground needs the room.
--- Only the sizes are pushed; the position the player dragged the frame to is left alone.
+-- v3: 血条改回 Andromeda 配置尺寸（health 4, power 1）—— 织纹底需要厚度；只推尺寸，不动玩家拖的位置。
 MIGRATIONS[3] = function(db)
     for unit, defaults in pairs(DEFAULTS.unitFrames) do
         if type(defaults) == "table" then
@@ -475,16 +434,15 @@ MIGRATIONS[3] = function(db)
     end
 end
 
--- v4: 小地图曾经把默认形状翻成 "mask"（非正方形 SetSize 会把正方渲染拉伸）。
--- v5: 现在形状只剩一套，"shape" 这个键作废 —— 顺手从老存档里删掉，免得以后有人问它是干什么的。
+-- v4/v5: 地图形状只剩一套（非正方形 SetSize 会被拉伸），"shape" 作废并从老存档删掉。
 MIGRATIONS[5] = function(db)
     if type(db.minimap) == "table" then
         db.minimap.shape = nil
     end
 end
 
--- v6: 战斗辅助换方向 —— 战斗数字默认回到暴雪自己的（机密值拿不到明文），我们自己的
--- 三类从"开"强制翻成"关"；"combat"（压暴雪进出战斗小字）这个键由 alert 接管，作废删除。
+-- v6: 战斗数字默认回暴雪（机密值拿不到明文），三类自有从"开"强制翻成"关"；
+--     "combat"（压暴雪进出战斗小字）键由 alert 接管，作废删除。
 MIGRATIONS[6] = function(db)
     if type(db.combatText) == "table" then
         db.combatText.damage = false
@@ -494,26 +452,23 @@ MIGRATIONS[6] = function(db)
     end
 end
 
--- v7: 撤销"战斗数字显示区域偏移" —— 该功能往 CombatText.textLocations 写值，会污染
--- 暴雪在机密比较里读的字段（CombatText.lua:364 比较机密的 lowestMessage 时读
--- textLocations.startY），按玩家规矩"涉及机密值则不改"作废，键删掉。
+-- v7: 撤销"战斗数字显示区域偏移"：该功能写 CombatText.textLocations，而暴雪在机密比较里
+--     读 textLocations.startY（CombatText.lua:364），会污染机密值 —— 键删掉。
 MIGRATIONS[7] = function(db)
     if type(db.combatText) == "table" then
         db.combatText.area = nil
     end
 end
 
--- v8: 姓名板名字 12 → 10。暴雪自己的名牌名是 9.6 号，我们原来跟它平级用 12 反而更大
--- （玩家 2026-10-27："名字字体缩小到 10 或 12"）。只降"还是旧默认 12"的库，玩家自己改过的不动。
+-- v8: 姓名板名字 12 → 10（暴雪自己的名牌名 9.6）；只降仍是旧默认 12 的库，玩家改过的不动。
 MIGRATIONS[8] = function(db)
     if type(db.nameplates) == "table" and db.nameplates.nameSize == 12 then
         db.nameplates.nameSize = 10
     end
 end
 
--- v9: 玩家 / 目标的目标的"反相血条 + 暗织纹空槽"从代码硬顶改成两种可选样式
--- （fillColor = "inverse"、lostColor = "weave"，见 HANDOFF 8.14.4③）。存档里还写着旧默认值的
--- 那两栏（那套观感当时无论如何都由代码决定）换成新样式；玩家真选过的一个不动。
+-- v9: player / targettarget 的「反相血条 + 暗织纹空槽」从代码硬顶改成可选样式
+-- （fillColor = "inverse"、lostColor = "weave"）；仍写着旧默认值的档改新样式，玩家真选过的不动。
 MIGRATIONS[9] = function(db)
     local legacy = {
         player       = { fillColor = "highlight", lostColor = "black" },
@@ -531,8 +486,7 @@ end
 
 --- 把老存档迁到 to（默认 SCHEMA）。每一步单独 pcall：任何一步失败就**不写 schema**，
 --- 下次登录从原版本重试，而不是带着半迁移的库继续跑。
---- 全新库（schema 为 nil）直接写 SCHEMA：MergeDefaults 已经把当前默认填满，v2..v9 那些
---- "把旧默认值推成新默认值"的步骤对它全是 no-op，跑一遍只是白担风险。
+--- 全新库（schema 为 nil）直接写 SCHEMA：MergeDefaults 已填满当前默认，逐版本步骤对它全是 no-op。
 function ns:Migrate(db, from, to)
     db = db or self:DB()
     from = from or db.schema
@@ -623,12 +577,10 @@ function ns:GetModule(name)
     return modules[name]
 end
 
---- 给任意对象（框体、贴图、字体串）挂"我们做过了"的标记，**不写进对象本身**。
---- 本客户端的污染判定是按键算的：插件往暴雪的框体上写一个字段，这个框体随后的暴雪代码
---- 就会以我们的名义跑（实机证据：`issecurevariable` 在 NamePlate1UnitFrame 上唯一为 false
---- 的键就是 `__monetAuraHook`，随后 `CompactUnitFrame_OnUpdate` 报
---- "compare 'maxHealth' (secret number) ... tainted by 'MonetUI'"；同一原因还让暴雪自己的
---- SetPoint 被判 "anchor family connection"）。所以所有簿记走这张以对象为弱键的旁表。
+--- 给任意对象挂"我们做过了"的标记，**不写进对象本身**。
+--- 本客户端污染判定按对象键算：往暴雪框体写字段，其后的暴雪代码就以我们的名义跑
+--- （实机：NamePlate1UnitFrame 上 `__monetAuraHook` 是唯一 issecurevariable=false 的键，
+--- 随后 CompactUnitFrame_OnUpdate 报 "maxHealth ... tainted by 'MonetUI'"）。簿记全走弱键旁表。
 local marks = setmetatable({}, { __mode = "k" })
 
 function ns:Mark(object, key, value)
@@ -647,12 +599,9 @@ function ns:Marked(object, key)
     return t and t[key]
 end
 
---- 每模块一对的弱键旁表（Ellesmere `NewFrameData` 结构，2026-11-06 提取自 9.7.6）。
---- 调用方 `local FFD, GetFFD = ns:NewFrameData()`：FFD 以对象为弱键，框体销毁/池回收自动除名；
---- GetFFD(frame) 首次访问建行表，之后 `d.x` 直接字段读写——字段按文件天然隔离，两个模块
---- 各自 `d.done` 互不可见，不用给键加全仓前缀。
---- **与 ns:Mark 并存**：跨文件共享的键（如 `art` 由 Widget 与 Skin 共写、`hidden` 由 Skin
---- 与 ActionBars 共用）仍走 ns:Mark 全局表；只有模块私有的幂等守卫键迁到 NewFrameData。
+--- 每模块一对的弱键旁表（Ellesmere `NewFrameData` 结构）。调用方 `local FFD, GetFFD = ns:NewFrameData()`：
+--- FFD 以对象为弱键自动除名；GetFFD(frame) 首次访问建行表，字段按文件天然隔离。
+--- **与 ns:Mark 并存**：跨文件共享的键（`art` / `hidden`）走 ns:Mark，模块私有幂等键走这里。
 function ns:NewFrameData()
     local FFD = setmetatable({}, { __mode = "k" })
     local EMPTY = {}   -- nil 对象的占位行：读恒为 nil、写不落地，复刻 ns:Mark(nil,…) 的 no-op 语义
@@ -666,36 +615,27 @@ end
 
 -- ------------------------------------------------------------------ 战斗延迟队列
 
--- 战斗里对受保护对象的操作（属性 / 换父 / 显隐 / 建容器）会被无声拒绝。各模块以前
--- 各自维护"战斗中置标记 → PLAYER_REGEN_ENABLED 排空"的小队列（review 2026-10-24
--- 数出 ~8 处重复），现在统一走 ns:AfterCombat：
+-- 战斗里对受保护对象（属性 / 换父 / 显隐 / 建容器）的操作会被无声拒绝，统一走 ns:AfterCombat：
 --
 --   ns:AfterCombat(key, fn)
---     key  字符串，模块内唯一。按 key 去重：同一个 key 只保留最新一次排入的动作。
---     fn   无参函数。不当场完成的动作在脱战（PLAYER_REGEN_ENABLED）后逐个执行；
---          单个动作失败就留在队列里，下一次脱战再试（失败每个 key 只提示一次）。
+--     key  模块内唯一，按 key 去重，只保留最新一次排入的动作。
+--     fn   无参；脱战后执行，单个失败留队下次再试（每 key 只提示一次）。
 --   ns:AfterCombat(key, fn, "regen")
---     无论如何都等下一次脱战再执行，不当场跑。给"排空函数在自己执行中又往队列
---     加东西"的场景用：当场跑会立刻重入，等下一轮才是正确的一次性重试
---     （Minimap 的套用队列就是这种：Skin 在执行中失败会自己再排一次）。
---     队里的 fn 返回 false 表示"这次还做不了"（条件未满足，如秘值仍存活）：
---     留队等下一次排空重试，不计失败、不提示。
+--     必等下一次脱战：给排空函数自己又往队列加东西的场景用，当场跑会重入。
+--     fn 返回 false 表示"这次还做不了"，留队重试、不计失败。
 --
--- **排空的 fn 里判战斗一律用 `ns:InCombat()`，不要用原始的 `InCombatLockdown()`**：
--- 本客户端先派发 PLAYER_REGEN_ENABLED、之后才翻那个标志（见下面 combatState 的注释），
--- 所以排空执行当拍 `InCombatLockdown()` 仍然返回 **true** —— 拿它当门会把"脱战补做"
--- 判成"还在战斗"，动作再排回队列，玩家得**脱两次战**才看到生效（Nameplates 的牌子尺寸、
--- Auras 的战斗光环容器、BuffFrame 的战斗容器、Mover 挪受保护框都是这个症状）。
+-- **排空里判战斗一律用 `ns:InCombat()`，不要用 `InCombatLockdown()`**：本客户端先派发
+-- PLAYER_REGEN_ENABLED、之后才翻标志，排空当拍裸标志仍是 true，会把"脱战补做"再排回队列
+-- （Nameplates 尺寸、Auras 战斗容器、BuffFrame 容器、Mover 受保护框都是这个症状）。
 
 local afterCombatPending = {}   -- key -> fn
 local afterCombatOrder   = {}   -- 排队顺序（pairs 无序，这里保插入序）
 local afterCombatWarned  = {}   -- key -> true（该 key 的失败提示打过了）
 
 -- ---- 战斗状态的唯一来源：PLAYER_REGEN_* 事件 ----------------------------------
--- **不要**在 PLAYER_REGEN_* 的回调里直接读 InCombatLockdown()：本客户端先把事件派给插件、
--- 之后才翻那个标志（2026-10-27 实机探针：disabled 事件里读到的还是 false，enabled 里还是 true）。
--- 所以这里用事件维护一份状态：Core 在文件加载时就注册，早于所有模块的回调，模块问
--- `ns:InCombat()` 拿到的永远是"派发当拍正确"的值。
+-- **不要**在 PLAYER_REGEN_* 回调里直接读 InCombatLockdown()：客户端先派事件、后翻标志
+-- （实机：disabled 里读到 false，enabled 里读到 true）。这里用事件维护状态，Core 在加载期
+-- 就注册、早于所有模块，`ns:InCombat()` 拿到的是"派发当拍正确"的值。
 local combatState = nil    -- nil = 还没收到过 regen 事件（登录/重载时可能就在战斗中）
 
 --- 现在是否在战斗中。事件派发当拍也正确（见 combatState 注释）；没收到过事件时退回实时标志。
@@ -743,10 +683,9 @@ end
 
 local flushTickQueued = false
 
---- 排空**必须挪一拍**：本客户端先派 PLAYER_REGEN_ENABLED、之后才翻 `InCombatLockdown()`
---- （2026-10-27 实机探针 + harness 断言二 A6 复现：安全头 `SetAttribute`、安全按钮 `SetSize`
---- 在排空当拍照被拒）。`ns:IsRestricted()` 那一拍已经答"自由"（它读事件记的 combatState），
---- 所以**判据拦不住这一刀** —— 只有把动作推到标志翻完之后才真写得进去。Bags 的停车同款做法。
+--- 排空**必须挪一拍**：派发 PLAYER_REGEN_ENABLED 当拍客户端仍锁着（实机 + harness A6 复现：
+--- 安全头 SetAttribute / 安全按钮 SetSize 在排空当拍被拒），而 `ns:IsRestricted()` 已答"自由"，
+--- 判据拦不住 —— 只有推到标志翻完之后才写得进去。Bags 停车同款做法。
 local function FlushAfterCombat()
     if type(C_Timer) ~= "table" or type(C_Timer.After) ~= "function" then
         FlushNow()      -- 没有 C_Timer 的客户端：退回原行为（派发当拍做，最多被拒一次）
@@ -763,11 +702,8 @@ local function FlushAfterCombat()
     end)
 end
 
--- **在 Core 加载期就注册，不要等第一次排队**：EventBus 按注册序派发，早点注册才能保证
--- 排空早于模块自己挂的 PLAYER_REGEN_ENABLED 处理（旧写法是惰性注册，谁先排一次队就决定了
--- 顺序，等于随机）。注：现在排空本身被推到**下一个 tick**，这条注册序保证的是"队列由 Core
--- 先摘走"，不再保证模块回调跑之前动作已落地 —— 依赖"更早的统一排空"的模块按新序各做各的，
--- 最坏多等一拍。
+-- **在 Core 加载期就注册**：EventBus 按注册序派发，早点注册才能保证队列由 Core 先摘走。
+-- 注：排空本身被推到下一个 tick，所以这条不再保证"模块回调前动作已落地"，最坏多等一拍。
 ns.EventBus:Register("PLAYER_REGEN_ENABLED", FlushAfterCombat)
 -- 那个新 tick 若发现仍处在会拦受保护写入的限制窗口里，会整队留着；Map-only 不在此列。
 -- 换边事件就是其它限制的"下一次"，避免副本内没有下一次脱战时任务永远不执行。
@@ -776,13 +712,10 @@ ns.EventBus:Register("MONETUI_RESTRICTION_CHANGED", FlushAfterCombat)
 function ns:AfterCombat(key, fn, mode)
     if type(key) ~= "string" or type(fn) ~= "function" then return end
 
-    -- 当场能做的条件从"不在战斗中"放宽成"不在会拦受保护写入的限制窗口里"。Map 仍走
-    -- IsRestricted 保护机密数据，但 1.60.1 / 71037 在厄运之槌实测 CheckAllowProtectedFunctions
-    -- 对 TargetFrame / MainActionBar / ContainerFrame1 / Minimap 与自建安全处理器全部放行。
-    -- 再加一道**原生标志**前置：脱战派发当拍 `IsRestricted()` 已答"自由"，但客户端此刻仍
-    -- 锁着（先派事件后翻标志）—— 那一刻当场跑等于替模块写被拒，所以让它排队，由上面
-    -- `FlushAfterCombat` 的新 tick 做掉。两处判据必须同源：谁收紧"能不能写"，这里就得跟着收紧，
-    -- 否则守卫排队、这边同步重跑 = 互顶成死循环（11-04 实测 962 层爆栈那条）。
+    -- 当场能做的判据从"不在战斗中"放宽成"不在会拦受保护写入的限制里"（Map-only 放行，
+    -- 1.60.1 / 71037 副本内实测 CheckAllowProtectedFunctions 全放行）。再加**原生标志**前置：
+    -- 脱战当拍 IsRestricted() 已答"自由"但客户端仍锁着，让它排队交给 FlushAfterCombat 的下一拍。
+    -- 两处判据必须同源，否则守卫排队、这边同步重跑 = 互顶死循环（实测 962 层爆栈）。
     if mode ~= "regen" and ns:CanRunProtectedWork()
         and not (InCombatLockdown and InCombatLockdown()) then
         RunAfterCombat(key, fn)
@@ -795,13 +728,11 @@ function ns:AfterCombat(key, fn, mode)
     afterCombatPending[key] = fn
 end
 
--- ---- 受限窗口（addon restriction）：本客户端把"什么时候不许插件碰东西"做成 6 类 ------
--- `C_RestrictedActions` 暴露 Combat / Encounter / ChallengeMode / PvPMatch / Map / Chat 六类，
--- 并派发 `ADDON_RESTRICTION_STATE_CHANGED`。文档两条要紧的：事件**在生效之前、解除之后**发
--- （所以 Activating 就该当"已经不自由"处理），且**派发期间 `IsAddOnRestrictionActive` 恒为 false**
--- （所以状态由我们按事件载荷自己记，不在回调里问 API）。
--- 以前本仓只盯 PLAYER_REGEN_*，等于只看 Combat 这一类；Map / Chat 是盲区 —— 实机"某个框突然
--- 读不了、写入被拒"就发生在那些窗口里。客户端没有这套 API 时全部退回战斗标志，行为逐位不变。
+-- ---- 受限窗口（addon restriction）：客户端把"什么时候不许插件碰东西"做成 6 类 ------
+-- `C_RestrictedActions` 暴露 Combat / Encounter / ChallengeMode / PvPMatch / Map / Chat，并派发
+-- `ADDON_RESTRICTION_STATE_CHANGED`。两条文档行为：事件**在生效之前、解除之后**发（Activating
+-- 就该当"不自由"），且**派发期间 `IsAddOnRestrictionActive` 恒为 false**（状态按事件载荷自己记）。
+-- 没有这套 API 的客户端全部退回战斗标志，行为逐位不变。
 local RESTRICTION_ORDER = { "Combat", "Encounter", "ChallengeMode", "PvPMatch", "Map", "Chat" }
 local restrictionActive = {}
 local restrictionKnown = false
@@ -848,15 +779,11 @@ function ns:CanRunProtectedWork()
     return true
 end
 
---- 任一禁限类型激活中（含 Activating 等待态，宁可多守一拍）。
---- 这面旗以前由文件末尾那段"事件 → activeTypes"自己记账，消费方是 `MONETUI_RESTRICTION_CHANGED`
---- 的四个订阅（ActionBars / BuffFrame / Nameplates / UnitFrames）；现在六类的账本只留这一本，
---- 旗和事件都由 `NotifyRestriction` 统一推 —— **Utils 比 Core 先加载，所以别人只能订阅这个事件，
---- 不能反过来调 Core 的注册接口**（Widget 的轮询恢复就是这么接的）。
---- 秘值存活窗口**探针测不全**（实机取证：player 的血量是明文、姓名板单位却已在返回机密；
---- 旗与全局级 ShouldAurasBeSecret 全关时 Blizzard 链内仍读到机密）。哪类单位被加密是客户端
---- 自己的事 —— 真正的守则仍是"秘值期不从我们的上下文跑暴雪的生产者"（Nameplates:RestoreBlizzardPlate
---- 不碰 ApplyFrameOptions 那条）。这面旗只做"什么时候该重读"的通用判据，别拿它当探针用。
+--- 任一禁限类型激活中（含 Activating 等待态，宁可多守一拍）。六类账本只留这一本，
+--- 旗和 `MONETUI_RESTRICTION_CHANGED` 都由 `NotifyRestriction` 统一推。Utils 比 Core 先加载，
+--- 所以别人只能订阅事件，不能反过来调 Core 的注册接口。
+--- 秘值存活窗口**探针测不全**（实机：player 血量明文、姓名板单位已机密）；真正的守则是
+--- "秘值期不从我们的上下文跑暴雪的生产者"，这面旗只做"什么时候该重读"的通用判据。
 ns.Restricted = false
 
 local function NotifyRestriction(name, active)
@@ -893,8 +820,7 @@ ns.EventBus:Register("ADDON_RESTRICTION_STATE_CHANGED", function(_, typeValue, s
     local inactiveValue = RestrictionValue("AddOnRestrictionState", "Inactive") or 0
     local active = (stateValue ~= nil) and (stateValue ~= inactiveValue)
     restrictionActive[name] = active and true or nil
-    -- 队列排空以前只挂在 PLAYER_REGEN_ENABLED 上：非战斗类限制（Map / Chat）结束时
-    -- 也得排一次，否则那些窗口里排入的动作要压到下次脱战。
+    -- 非战斗类限制（Map / Chat）结束时也要排一次，否则那些窗口里排入的动作要压到下次脱战。
     if not active and not AnyRestrictionActive() and not ns:InCombat() then
         pcall(FlushAfterCombat)
     end
@@ -988,10 +914,8 @@ function ns:SetModuleEnabled(name, value)
         end
     end
 
-    -- 模块开关会把别处依赖的**具名锚框**藏起来（QuestTracker 关掉只是 Hide，
-    -- 全局框还在；Minimap 关掉把 panel SetShown(false)）。只靠各模块自己轮询
-    -- 补扫，关掉方向永远等不到「帧出生」那一刻 —— 2026-11-10「关任务追踪后
-    -- 背包跑到屏幕边缘」判例。给依赖方一个统一重排时机（回调首参是事件名）。
+    -- 模块开关会藏起别处依赖的具名锚框（QuestTracker 只是 Hide，Minimap 是 panel SetShown(false)），
+    -- 关掉方向等不到"帧出生"——给依赖方一个统一重排时机（回调首参是事件名）。
     ns.EventBus:Fire("MONETUI_MODULE_STATE_CHANGED", name, value)
 end
 
@@ -1021,9 +945,8 @@ function ns:StartModules()
             off = off + 1
         end
     end
-    -- 分母只算"开着要加载"的模块。旧写法在玩家于设置里关掉一个模块时打成「已加载 19/20」，
-    -- 看着就像有模块坏了（11-05 开服实测过的判例）。真没初始化起来的模块仍然会让两个数不等，
-    -- 那种才是故障。
+    -- 分母只算"开着要加载"的模块，否则玩家关掉一个模块时显示「已加载 19/20」像出故障；
+    -- 真没初始化起来的模块仍会让两数不等，那才是故障。
     local tail = off > 0 and string.format("（另 %d 个已在设置中关闭）", off) or ""
     self:DevPrint(string.format("已加载 %d/%d 个模块%s。", count, #moduleOrder - off, tail))
 end
@@ -1034,28 +957,11 @@ local function RefreshTheme(reason)
 end
 ns.RefreshTheme = RefreshTheme
 
---- Opt into the engine's "a recompute happened" notification, so a profile switch or an
---- engine-side refresh re-tints every border / bar straight away instead of waiting for
---- the next zone change.
----
---- 2026-11-15（§8.125）：**订阅 OnThemeRefreshed，不是 OnThemeColorsChanged**。后者按 DeltaE
---- 去抖，而 LMC 的 `shouldFireEvent` 比的是 `colorCache[mapID]` 的旧值与**同一张地图**的重算值
---- —— 地图数据表不变时 DeltaE 恒为 0，只有首次进入某地图（oldEntry = nil）才会派发。
---- 玩家回到去过的地图时整条重涂链不跑，表现成「换地图配色不变」；Core 又因为这个回调注册
---- 成功而跳过了下面的 zone 兜底，于是连兜底都没有。OnThemeRefreshed 每趟重算都发，
---- 且与 zone 兜底互斥（hasMonetColorCallback），不会双重重涂。
----
---- LibMonetColor ships with or without CallbackHandler-1.0 and the two expose the registration differently, so the shape is detected rather than assumed and both are pcall'd.  Either way the handler is handed the event name first, which is why it ignores its arguments.  No engine, or no notification, leaves the zone handlers below as the baseline.
----
---- 2026-11-16（换图变色整条断死，实锤判例）：注册键**不能用 LMC 自己**。CallbackHandler-1.0
---- 按 `events[eventname][self]` 存回调（DF 那份 :129），我们传 LMC 当 self、而
---- LibMonetColor-Anim 的 `subscribeCore` 也传 `core=LMC` 当 self —— **同键，后到的覆盖先到的**，
---- 两个 handler 只活一个。实机账本：41 条换区域事件 0 条 THEME；桶里恒 1 个回调；
---- 手动 `LMC.events:Fire` 派发不到 Core 的 handler，而新注册的回调立即收到（派发机制无辜）。
---- 修法：用**独有字符串 id** 当 self（CH :113 允许 string "addonId" 形态；`self==target`
---- 的报错只在 method 为字符串时才触发，函数引用不受影响）。派发时 handler 收到的是
---- (self_id, eventname, entry)，本 handler 不读参数，两种形态一致。LMC 自家的 fallback
---- registry（:97）按位置收参 `(self, event, fn)`，同样的调用两边都成立。
+--- 订阅引擎的"重算完成"通知（OnThemeRefreshed，不是 DeltaE 去抖的 OnThemeColorsChanged），
+--- 换图 / 换专精后立即重涂。回调注册形态随库而定，两种都 pcall；失败时保留下面的 zone 兜底。
+--- ⚠ 注册键**不能用 LMC 自己**：CallbackHandler 按 events[event][self] 存回调，Anim 层也用
+--- `core=LMC` 当 self，同键后到覆盖先到，两个 handler 只活一个（实机：41 条换区域 0 条主题）。
+--- 用独有字符串 id 当 self；派发时 handler 收到 (self_id, eventname, entry)，本函数不读参数。
 local function ReserveMonetColorCallback()
     if not LMC then return false end
 
@@ -1118,8 +1024,7 @@ local function PrintStatus()
 end
 
 
--- 斜杠命令表：一个命令一条记录，帮助文本直接从记录生成（P3.6）。
--- 声明必须在 PrintHelp / HandleSlash 之前 —— Lua 5.1 的函数体在你写它时就把名字绑成全局了。
+-- 斜杠命令表：一条命令一条记录，帮助文本从记录生成。声明必须在 PrintHelp / HandleSlash 之前。
 local COMMANDS = {}
 local COMMAND_ORDER = {}
 
@@ -1149,11 +1054,10 @@ local function PrintHelp()
 end
 
 -- The UI scale.  Every size in this addon is authored in UI units, so the scale decides
--- whether those sizes land on whole physical pixels: 1 unit = N whole pixels (N an integer)
--- is the only way a 4-unit bar or a 12-unit font has crisp edges.  The resolution decides
--- N (Utils/Media.lua, scalePresets), and the uiScale CVar is the only lever MonetUI has --
--- UIParent's effective scale comes back secret on this client (see Utils/Media.lua Mult).
--- Andromeda reaches the same numbers by scaling UIParent itself (Andromeda/core/uiscale.lua).
+-- whether those sizes land on whole physical pixels: 1 unit = N whole pixels is the only
+-- way a 4-unit bar or a 12-unit font has crisp edges.  The resolution decides N
+-- (Utils/Media.lua, scalePresets); uiScale is the only lever MonetUI has —— UIParent 的
+-- 有效 scale 在本客户端读回机密（见 Utils/Media.lua Mult）。
 --
 -- The value we push is remembered: if the player then moves the game's own slider, the CVar
 -- no longer matches what we wrote, and MonetUI hands the scale back instead of fighting them.
@@ -1200,7 +1104,7 @@ local function ApplyAutoScale()
     end
 
     -- The CVar only counts when the client's "Use UI Scale" switch is on; with it off the
-    -- scale follows the render scale and nothing written here would take effect.
+    -- scale follows the render scale and nothing written here takes effect.
     if ReadCVar("useUIScale") == "0" then
         WriteCVar("useUIScale", "1")
     end
@@ -1225,12 +1129,9 @@ local function ApplyAutoScale()
 end
 
 
---- 发布版拦截表（不是命令实现）：开发版命令层在 Modules/Tools/DevCommands.lua，
---- 发布包不含那层代码，但仍要挡住玩家输入诊断词 —— 否则 `/mui skins diagnose`
---- 会顺着「模块名 + HandleCommand」落到玩家向模块里执行诊断。
---- 玩家向命令（配置 / 模块开关 / 状态 / 主题 / 背包 / 货币 / 团队框 / tweaks /
---- whatsnew / init / reset）一律保留。模块子命令按「模块名 + 首词」精确匹配，
---- 别误伤 `/mui tweaks status` 这类玩家命令。
+--- 发布版拦截表（不是命令实现）：开发版命令层在 Modules/Tools/DevCommands.lua，发布包不含，
+--- 但仍要挡住玩家输入诊断词，否则会顺着「模块名 + HandleCommand」落进玩家向模块。
+--- 玩家向命令（配置 / 开关 / 状态 / 主题 / 背包 / 货币 / 团队框 / tweaks / whatsnew / init / reset）保留。
 local DEV_COMMANDS = {
     scale = true, blocks = true, restrict = true, colors = true, lost = true,
     compat = true, perf = true, report = true, devtools = true,
@@ -1307,9 +1208,8 @@ RegisterCommand({ "status" }, "  |cffffd100/mui status|r     显示模块与主�
 end)
 
 local function SetLock(wantLocked)
-    -- 位置锁（§8.124）：默认锁着，防止左键点着常驻的 player 框把它拖走。两条命令与
-    -- 配置面板那枚复选框写的是同一个键（mover.locked）。单组覆盖 mover.locks.* 优先级
-    -- 更高，所以状态读 IsLocked("unitframes") 的**实际结果**，别报一个看着锁了其实能拖的值。
+    -- 位置锁默认锁着，防止左键误拖常驻 player 框。命令与配置面板写同一个键（mover.locked）；
+    -- 单组覆盖 locks.* 优先级更高，所以报状态要读 IsLocked 的**实际结果**。
     if type(ns.Mover) ~= "table" or type(ns.Mover.SetLocked) ~= "function" then
         ns:Print("位置服务没加载，改不了锁。")
     else
@@ -1369,9 +1269,8 @@ RegisterHelp("  |cffffd100/mui groupframes defaults|r 恢复默认位置：小�
 RegisterHelp("  |cffffd100/mui whatsnew|r  重看本版要点；/mui tweaks 看控制台优化")
 
 RegisterCommand({ "reset" }, "  |cffffd100/mui reset|r      恢复默认设置（需 /reload）", function(rest)
-    -- 重置必须**就地清空再补默认值**：以前直接 `_G.MonetUIDB = nil`，之后 ns:DB() 建出来的
-    -- 是一张空表、里面没有 modules，面板一开就 `IsModuleEnabled` 抛 index nil
-    -- （review 2026-10-29 H7）。而且这是不可撤销的破坏性操作，要二次确认。
+    -- 重置必须**就地清空再补默认值**：直接置 nil 会让 ns:DB() 建出空表、没有 modules，
+    -- 面板一开 IsModuleEnabled 就抛 index nil。破坏性操作要二次确认。
     if rest ~= "confirm" then
         ns:Print("这会清空所有 MonetUI 设置。确定请执行：/mui reset confirm")
         return
@@ -1416,9 +1315,7 @@ SLASH_MONETUI1 = "/monetui"
 SLASH_MONETUI2 = "/mui"
 SlashCmdList["MONETUI"] = HandleSlash
 
---- 客户端身份一行（加载横幅用）。两个客户端交替验证（零售 12.1.5 / 无限 1.60），帧名、
---- 报错文案和能力位都按版本不同 —— 日志里认不出是哪一版就没法定位。
---- GetBuildInfo 的返回值**位次**按版本不一样（12.1.5 实测第 4 个才是 interface 号），
+--- 客户端身份一行（加载横幅用）。GetBuildInfo 的返回值**位次**按版本不同，
 --- 所以认数不认位：用主/次版本去对 Interface 号的前四位。
 function ns:ClientIdentity()
     local rel, iface, build
@@ -1426,8 +1323,7 @@ function ns:ClientIdentity()
         local vals = { pcall(_G.GetBuildInfo) }
         if vals[1] then
             rel = vals[2]
-            -- Interface 号在返回值里的**位置**按版本不一样（12.1.5 实测第 4 个才是 120105，
-            -- 第 5 个是空串），所以不认位置，认**数**：Interface 号的前四位就是主/次版本。
+            -- Interface 号的位置按版本不同（12.1.5 第 4 个才是 120105，第 5 个空串），认数不认位。
             local m1, m2 = string.match(tostring(rel), "^(%d+)%.(%d+)")
             local want = m1 and (tonumber(m1) * 100 + tonumber(m2)) or nil
             for i = 3, #vals do
@@ -1455,9 +1351,8 @@ ns.EventBus:Register("ADDON_LOADED", function(_, addonName)
     LoadDatabase()
 end)
 
--- 稀疏落盘（#33）：客户端在 PLAYER_LOGOUT 之后才序列化 MonetUIDB（/reload 与退出都会走这里），
--- 所以在这里就地剥掉等于默认值的键 —— 存下来的就只有玩家改过的 + 位置/账本/schema。
--- 运行期 ns:DB() 已是 MergeDefaults 补满的全量，各模块读取点不受影响；下次登录再 MergeDefaults 补回。
+-- 稀疏落盘：客户端在 PLAYER_LOGOUT 之后才序列化 MonetUIDB（/reload 与退出都走这里），
+-- 所以在落盘前剥掉等于默认值的键，存下来的只有玩家改过的 + 位置/账本/schema。
 ns.EventBus:Register("PLAYER_LOGOUT", function()
     if type(_G.MonetUIDB) == "table" then
         StripDefaults(_G.MonetUIDB, DEFAULTS)
@@ -1468,20 +1363,16 @@ ns.EventBus:Register("PLAYER_LOGIN", function()
     ns.loginDispatched = true   -- 后续帧才初始化的模块靠 ns:OnLogin 补跑，不能自己订阅
     LoadDatabase()
     SeedRestrictions()
-    -- 主题刷新失败不能让模块永远不启动：以前这里裸调 RefreshTheme，
-    -- 抛一次错就停在 StartModules 之前（模块一个都没加载，玩家看到的是"插件没生效"）。
+    -- 主题刷新失败不能让模块永远不启动：抛一次错就会停在 StartModules 之前。
     local okTheme, themeErr = pcall(RefreshTheme, "login")
     if not okTheme and not loginThemeReported then
         loginThemeReported = true
         ns:Print("主题刷新失败（已继续启动模块）：" .. tostring(themeErr))
     end
 
-    -- §8.126：状态染色层（LibMonetColor-Anim-1.0）原本直接读引擎缓存里的 slot 色，
-    -- 绕过了 Utils/Color.lua 的亮度阶梯与 §8.123 对比度纠偏 —— 结果换地图时
-    -- Widget:Theme 画的边框会跟着变，单位框那几条动态边框却不动。库 1.3.0 起
-    -- 支持注入成品色板，这里把 Color:GetTheme() 交给它：provider 每次重绘都会
-    -- 被重新调用，所以主题刷新后不需要重新注册。读不到色 / 库是旧副本（没有
-    -- 这个 API）时静默跳过，行为与升级前完全一致。
+    -- 状态染色层（LibMonetColor-Anim）通过 provider 取成品色板，避免绕过 Utils/Color.lua
+    -- 的亮度阶梯与对比度纠偏（否则换地图时动态边框不跟着变）。provider 每次重绘都会重新调用，
+    -- 主题刷新后不必重注册；库是旧副本或读不到色则静默跳过。
     do
         local Anim = ns:GetAnim()
         if Anim and type(Anim.SetBaseColorProvider) == "function" then
@@ -1499,8 +1390,7 @@ ns.EventBus:Register("PLAYER_LOGIN", function()
     end
 
     -- 启动前置层（Init.lua）先恢复旧 CVar 账目，再把模块初始化放进 Async 协程；
-    -- StartModules 在每个模块之间让出帧预算，避免登录当拍连续跑完所有重模块。
-    -- 聊天框布局仍独立等到 EditMode 就绪，不阻塞动作条等模块。
+    -- StartModules 在模块之间让出帧预算，避免登录当拍连续跑完所有重模块。
     local function Boot()
         -- Before the modules: every size they build is computed from the scale.
         ApplyAutoScale()
@@ -1519,8 +1409,7 @@ ns.EventBus:Register("PLAYER_LOGIN", function()
     end
 end)
 
--- The player moved the game's own UI-scale slider: hand the scale back instead of fighting
--- them for it.  Our own write fires this event as well -- applyingScale guards that one.
+-- 玩家动了游戏自己的 UI 缩放滑条：交还控制权。我们自己的写入也触发这个事件，applyingScale 挡住。
 ns.EventBus:Register("UI_SCALE_CHANGED", function()
     if applyingScale then return end
     local theme = ns:DB().theme or {}
@@ -1533,11 +1422,8 @@ ns.EventBus:Register("UI_SCALE_CHANGED", function()
     end
 end)
 
--- Zone-change fallbacks. When the engine's OnThemeColorsChanged subscription is
--- active it already recomputes on every zone transition and calls RefreshTheme
--- for us, so registering these too would fire MONETUI_THEME_CHANGED twice per
--- change. Keep them only for when the engine is missing or refused the callback
--- (the engine's Delta E debounce still applies in that case, as documented).
+-- 区域切换兜底：引擎回调活跃时换区已经会重算并调 RefreshTheme，这里再注册会双触发；
+-- 只在引擎缺失或拒绝回调时挂上（那时仍受引擎的 DeltaE 去抖约束）。
 if not ns.hasMonetColorCallback then
     ns.EventBus:Register("ZONE_CHANGED",       function() RefreshTheme("zone") end)
     ns.EventBus:Register("ZONE_CHANGED_INDOORS", function() RefreshTheme("zone") end)
@@ -1549,8 +1435,7 @@ if not ns.hasMonetColorCallback then
     end)
 end
 
--- Restricted states (combat / PvP) may hide values again, so let modules refresh their
--- text once the restriction lifts —— That re-read is driven by `MONETUI_RESTRICTION_CHANGED`,
--- which the six-class ledger above fires from `NotifyRestriction` (see 受限窗口 near AfterCombat).
+-- 受限状态（战斗 / PvP）解除后模块要重读文本，由上面的六类账本经
+-- `MONETUI_RESTRICTION_CHANGED` 驱动（`NotifyRestriction` 派发）。
 
 _G.MonetUI = ns
