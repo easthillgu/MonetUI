@@ -1,5 +1,5 @@
 -- Modules/ActionBars/DragDrop.lua
--- 拖放接住器（P5' 拆分，2026-10-26）：每条条一只"只在手里拿着东西时才开鼠标"的透明接住器，
+-- 拖放接住器：每条条一只"只在手里拿着东西时才开鼠标"的透明接住器，
 -- 按光标坐标算出目标格再 PlaceAction（普通 Frame 收不到 OnReceiveDrag，见下方长注释）。
 -- 接口面：
 --   * 输入：M.SlotOf（格子 → 动作槽位）；
@@ -94,7 +94,7 @@ PollCatchers = function()
         -- IsShown 在受限环境可能是机密值：走 Secrets.Bool，读不出来按"没显示"（= 关鼠标，更安全）。
         -- **条隐藏着也要结算**（不能提前 return）：接住器压在条的矩形上、level 70，
         -- 模板自带的事件会把它的鼠标打开；不给它结算就永远停在 mouse=true
-        -- （2026-10-26 实机：bar4 的接住器压在姿态条上，姿态那几格点下去变成"动作条第 1 格"）。
+        -- 实机：bar4 的接住器压在姿态条上，姿态那几格点下去变成"动作条第 1 格"。
         local active = false
         if frame and Secrets.Bool(frame:IsShown(), false) then
             if cursorHolding == nil then cursorHolding = (GetCursorInfo() ~= nil) end
@@ -189,7 +189,7 @@ EnsureDropCatcher = function(bar)
     -- 10Hz 轮询：只在"这条条显示着"**并且**手里拿着东西（法术/物品/宏）时才开鼠标。
     -- 早期写法是"条不显示就直接 return"——那会漏掉最重要的那一拍：接住器是挂在**条的矩形**上的
     -- （level 70，压过我们的按钮），而模板自带的事件会把它鼠标打开；条隐藏时不给它结算，
-    -- 它就永远停在 mouse=true。实机后果（2026-10-26）：bar4..8 只有 3 组却开着接住器，
+    -- 它就永远停在 mouse=true。实机后果：bar4..8 只有 3 组却开着接住器，
     -- bar4 的接住器正好压在姿态条上，姿态那几格点下去变成"动作条第 1 格"。
     -- 所以每一拍都算出一个**期望状态**，和当前状态不一致就写过去（包括"关掉"）。
     -- 这条轮询现在是**整个模块共用一条**（见上面 PollCatchers），不再每颗接住器各挂一条。

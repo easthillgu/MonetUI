@@ -68,7 +68,7 @@ end
 --- 读一次距离：true = 超出距离；nil = 读不到（机密 / 没有 API），调用方保留上次。
 --- **IsSecret 必须排在任何比较之前**（AGENTS：机密值一律不比较）：`raw == nil` 写在
 --- `issecretvalue` 前面，受限环境里这一句本身就是一次被拦的比较 →
---- `ADDON_ACTION_BLOCKED MonetUI UNKNOWN()`（2026-10-30 实机 ×8 的嫌疑点）。
+--- `ADDON_ACTION_BLOCKED MonetUI UNKNOWN()`（实机 ×8 的嫌疑点）。
 local function IsOutOfRange(slot)
     local api = _G.C_ActionBar
     if not api or type(api.IsActionInRange) ~= "function" then return nil end
@@ -197,7 +197,7 @@ function AB.RegisterRangeEvents()
         if not rangeCheckEnabled[slot] then return end        -- 不是我们开的，忽略
         if Secrets.IsSecret(isInRange) or Secrets.IsSecret(checksRange) then return end
         -- checks=false = 这一格现在**不**检查距离（换目标 / 无目标技能最常见）→ 必须回白。
-        -- 以前这里是 return，实机载荷 `slot=1 inRange=false checks=false` 就是一次"说清
+        -- 不 return：实机载荷 `slot=1 inRange=false checks=false` 就是一次"说清
         -- 楚了不检查、我们却没退暗"，上一次的超距状态会一直挂着。
         if checksRange == false then QueueRangeFor(slot, false) return end
         if isInRange == nil then QueueRanges() return end      -- 载荷没有这一项：退回整条重算

@@ -1,5 +1,5 @@
 -- Modules/ActionBars/PetBar.lua
--- 宠物条（P5' 拆分，2026-10-26）：收养暴雪的 PetActionButton1..10，外加"自动施法"像素环。
+-- 宠物条：收养暴雪的 PetActionButton1..10，外加"自动施法"像素环。
 --
 -- 为什么是"收养"而不是自绘：本客户端没有通用安全按钮的 type="pet"，自建按钮属性全对、
 -- 零拦截、点下去也没有任何反应 —— 客户端根本不处理这个 type。收养来的是原生按钮，
@@ -26,13 +26,13 @@ local Media   = ns.Media
 
 -- 旁表标记的本地别名（和 ActionBars.lua 同一个口径）：PetBar 是从主文件搬出来的子文件，
 -- 这里**没有**继承主文件的 local Mark/Marked —— 漏了这行调用点就会 `attempt to call a nil value`
--- （2026-10-30 实机：PetBar.lua:83，动作条整模块初始化失败）。
+-- （实机：PetBar.lua:83，动作条整模块初始化失败）。
 local Mark   = function(o, k, v) return ns:Mark(o, k, v) end
 local Marked = function(o, k) return ns:Marked(o, k) end
 -- 模块私有的幂等守卫键走 per-module 弱旁表（ns:NewFrameData）；activeOverlay/iconCrop*（与主文件共享）仍走 Mark/Marked。
 local FFD, GetFFD = ns:NewFrameData()
 
--- 宠物条按钮的**高度**是宽度的 75%（玩家 2026-10-30 要求，让这条比自绘动作条矮一档）。
+-- 宠物条按钮的**高度**是宽度的 75%（让这条比自绘动作条矮一档）。
 -- 图标同时按同一比例做竖向裁切（取样区变扁），所以画面不会被压扁 —— 见
 -- Modules/ActionBars/ActionBars.lua 的 EnsureAdoptedIcon 与 Mark(btn, "iconCropV")。
 local PET_HEIGHT_RATIO = 0.75
@@ -536,7 +536,7 @@ local function SyncPetGlow(def, entry)
         StyleAutoCastCorner(button)
 
         if Secrets.Bool(enabled, false) then
-            -- 玩家 2026-10-30 定稿的外观参数（改这几个数就行）：
+            -- 定稿的外观参数（改这几个数就行）：
             --   count 6 块、pixel 4 物理像素、spacing 4、period 1 秒一圈、颜色 0.35/1.0/0.45
             --   pitch/ringAlpha 是"关掉自绘动作条"时的静态环参数。
             Widget:PixelGlow(button, {

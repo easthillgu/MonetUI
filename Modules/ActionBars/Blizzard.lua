@@ -1,5 +1,5 @@
 -- Modules/ActionBars/Blizzard.lua
--- 暴雪自己那几条动作条的"压制 / 归还"（P5' 拆分，2026-10-26）：
+-- 暴雪自己那几条动作条的"压制 / 归还"：
 --   * Park / ParkBag：动作条只做 alpha 0 + 关鼠标；非保护背包条走 Hide；
 --   * KeepParked + ParkWatch：0.5 秒的独立驱动，暴雪把条 Show 回来就再压一次；
 --   * Restore：原样放回去（模块停用、或玩家改回用暴雪动作条时）；
@@ -125,7 +125,7 @@ local function Park(name)
     -- + 每次 Show 后把 alpha 压回去。位置让暴雪随便排 —— 反正看不见，
     -- 换来的是它的安全重排不再被拒。
     -- 全仓唯一的一份"收起暴雪 HUD"：alpha 0 + 整棵子树关鼠标，原状态记在旁表里，
-    -- Restore 逐项还原（以前这里只关根框，子树是漏的）。
+    -- Restore 逐项还原（只关根框会漏子树）。
     -- Park 由脱战 Apply 调用；0.5 秒补刀在六类限制里都跳过，不能强行写受保护子树。
     -- 整棵子树都关鼠标：alpha 0 只是看不见，按钮/容器照样收 OnEnter，而一进战斗
     -- 暴雪按钮的 OnEnter（ActionButton.lua:1391）会 UpdateAction → SetAttribute，
