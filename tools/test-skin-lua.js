@@ -680,8 +680,19 @@ check('poll 可见性读有自己的（更长）TTL 缓存，受限换边即清'
       /local pollVis = setmetatable\(\{\}, \{ __mode = "k" \}\)/.test(widget)
       && /for frame in pairs\(pollVis\) do pollVis\[frame\] = nil end/.test(widget)
       && /vis\.shown, vis\.readable, vis\.untilTime = shown, readable, now \+ POLL_VIS_TTL/.test(widget)
-      && /local POLL_VIS_TTL = 0\.6/.test(widget)
-      && /local HOVER_VIS_TTL = 0\.3/.test(widget));
+      && /local POLL_VIS_TTL = 2\.0/.test(widget)
+      && /local HOVER_VIS_TTL = 0\.5/.test(widget));
+check('显隐事件通道：只给自建框挂 OnShow/OnHide，回调只失效缓存', (function () {
+  return /local function InvalidateVis\(frame\)/.test(widget)
+    && /st\.visUntil = 0/.test(widget)
+    && /sw\.visUntil = 0/.test(widget)
+    && /v\.untilTime = 0/.test(widget)
+    && /if not Widget:IsOwnFrame\(frame\) then return false end/.test(widget)
+    && /pcall\(frame\.HookScript, frame, "OnShow", InvalidateVis\)/.test(widget)
+    && /pcall\(frame\.HookScript, frame, "OnHide", InvalidateVis\)/.test(widget)
+    && /function Widget:IsOwnFrame\(frame\)/.test(widget);
+})());
+check('三处 Watch 登记点都调用 InstallVisHook', (widget.match(/InstallVisHook\(frame\)/g) || []).length >= 3);
 check('poll 快照表复用（每拍不再新建表）',
       /local pollSnap = \{\}/.test(widget) && /for i = 1, #cbs do pollSnap\[i\] = cbs\[i\] end/.test(widget)
       && /local snap = pollSnap/.test(widget));

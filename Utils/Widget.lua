@@ -65,14 +65,19 @@ Widget.TEXT_GAP = 3
 
 -- 弱键：自建框体被丢弃后条目跟着回收（以前是强引用，永不释放）。
 local hoverWatch = setmetatable({}, { __mode = "k" })
+--- showWatch 的定义在下面（ShowWatch 一节）；显隐事件通道要先引用它 ⇒ 前置声明。
+--- （引用未声明的 local 会静默变全局 nil —— 本仓踩过这条，见 AGENTS「静态闸门抓不到」。）
+local showWatch
 --- 静止光标剪枝的"脏"旗（见 HoverPrune）。提前声明：限制换边处理器在它下面。
 local hoverDirty = true
 --- 悬停轮询里"这个框现在显示着吗"的缓存寿命（秒）。见 HoverPass。
 --- **两路分开**（2026-12-04 拆段实测）：一次可见性读 = `CanBeAccessedInContext` + `IsVisible` 两个 pcall，
---- 而这段 pcall 占了 poll 段的大头（9.81s 里回调本体只有 1.7s）。hover 要跟手（0.3 秒内得有人管），
---- poll 是补染（晚半秒看不出来），所以给 poll 更长的缓存寿命，直接把它的 pcall 次数再砍一半。
-local HOVER_VIS_TTL = 0.3
-local POLL_VIS_TTL = 0.6
+--- 而这段 pcall 占了 poll 段的大头（9.81s 里回调本体只有 1.7s）。
+--- 2026-12-04 之后再加一档：登记时给**自建**框挂 `OnShow`/`OnHide`（只把缓存置过期，纯 Lua 赋值），
+--- 常态读次数由 TTL 决定，事件只负责"该变的那一刻立刻变"。hover 的缓存只影响"框隐藏/出现"的识别
+--- （变色回调每拍照跑，不受它影响），但悬停要跟手 ⇒ 只温和放大到 0.5；poll 是补染，放到 2 秒。
+local HOVER_VIS_TTL = 0.5
+local POLL_VIS_TTL = 2.0
 
 --- 驱动循环遇到暂停中的框时用它替下监听表：状态照常推进，但一个回调都不跑。
 local idleList = {}
@@ -268,6 +273,11 @@ function Widget:Own(frame)
     ownFrames[frame] = true
     frameOwner[frame] = "ours"
     return frame
+end
+
+--- 这个框是不是我们自己建的（显隐事件通道只给自建框挂脚本槽；暴雪框挂 = 污染，见 AGENTS）。
+function Widget:IsOwnFrame(frame)
+    return type(frame) == "table" and ownFrames[frame] == true
 end
 local function SecureVar(...)
     if type(_G.issecurevariable) ~= "function" then return nil end
@@ -481,6 +491,40 @@ local showDue = 0
 local pollDue = 0
 local EnsureWatchDriver   -- 前置声明：三路登记函数都在它前面定义（引用未声明的 local 会静默变全局 nil）
 
+--- 显隐事件通道（2026-12-04）：登记时给**我们自己建的**框挂 `OnShow` / `OnHide`，回调只把该框的
+--- 可见性缓存**置过期**（三张表的赋值，纯 Lua；不读暴雪状态、不写任何全局表）。
+--- 参考 EllesmereUIBlizzardSkin 的 `frame:HookScript("OnShow", Recheck)`，但这里**只给自建框挂**：
+--- 受保护的脚本槽写入会让该框之后跑的暴雪代码全部以 MonetUI 的名义执行（AGENTS 的**禁令**），
+--- harness 的 `HookScript` 守卫就是照这条判红（挂到 `PlayerCastingBarFrame` 这类暴雪具名框一律 red）；
+--- EUI 敢全挂是因为它不承担"只读换皮"这条边界。暴雪框仍走 TTL（最坏晚 1~2 秒纠正，与改造前同量级体验）。
+--- 另：`IsVisible` 含父链，父框隐藏时子框收不到 OnHide ⇒ 事件只能当加速器，不能当唯一来源。
+local visHooked = setmetatable({}, { __mode = "k" })
+
+local function InvalidateVis(frame)
+    local st = hoverWatch[frame]
+    if st then st.visUntil = 0 end
+    local sw = showWatch and showWatch[frame]
+    if sw then sw.visUntil = 0 end
+    local v = pollVis[frame]
+    if v then v.untilTime = 0 end
+    hoverDirty = true
+end
+
+--- 挂一次（每框）。非自建框 / 挂不上（forbidden / 没有 HookScript）就静默退回纯 TTL —— 行为不变。
+local function InstallVisHook(frame)
+    if visHooked[frame] then return true end
+    if type(frame) ~= "table" or type(frame.HookScript) ~= "function" then return false end
+    if not Widget:IsOwnFrame(frame) then return false end
+    if not Widget:Readable(frame) then return false end
+    local ok1 = pcall(frame.HookScript, frame, "OnShow", InvalidateVis)
+    local ok2 = pcall(frame.HookScript, frame, "OnHide", InvalidateVis)
+    if ok1 and ok2 then
+        visHooked[frame] = true
+        return true
+    end
+    return false
+end
+
 --- 静止光标剪枝：光标没动、左键状态没变、也没有新登记时，悬停状态不可能变（悬停只看这两件事），
 --- 整段跳过不扫框。每 HOVER_RECHECK 秒仍全量复核一次，覆盖"框在静止光标下出现 / 被换掉"这类事件
 --- （实机里这类切换都有 ShowWatch 或模块自身的补扫，最坏晚 0.4 秒）。
@@ -581,6 +625,7 @@ function Widget:HoverWatch(frame, onEnter, onLeave, onDown, onUp)
     if not st then
         st = { list = {}, inside = false, pressed = false }
         hoverWatch[frame] = st
+        InstallVisHook(frame)
         BumpKeys()
         labelOf(frame)                -- 名字趁还能读记下来
         Origin("hover", frame)
@@ -599,7 +644,7 @@ function Widget:HoverWatch(frame, onEnter, onLeave, onDown, onUp)
 end
 
 --- 同样的轮询思路，观察"从隐藏变成显示"这一个瞬间（替掉 HookScript("OnShow")）；同样支持一个框多个监听。
-local showWatch = setmetatable({}, { __mode = "k" })
+showWatch = setmetatable({}, { __mode = "k" })
 
 --- show 段（每 200ms，由驱动按 showDue 隔拍调用）。
 local function ShowPass(now)
@@ -636,6 +681,7 @@ function Widget:ShowWatch(frame, fn)
         Origin("show", frame)       -- 登记点也要趁还能拿到栈时记下（Visible 的告警会用到）
         st = { list = {}, shown = VisibilityOf(frame, "show") }
         showWatch[frame] = st
+        InstallVisHook(frame)
         EnsureWatchDriver()
     end
     for i = 1, #st.list do
@@ -676,6 +722,7 @@ function Widget:PollWatch(frame, fn, interval)
     if not list then
         list = {}
         pollWatch[frame] = list
+        InstallVisHook(frame)
         BumpKeys()
         labelOf(frame)                -- 名字趁还能读记下来
         Origin("poll", frame)
