@@ -552,7 +552,15 @@ local function VisOnHide(frame)
     local sw = showWatch and showWatch[frame]
     if sw then sw.visUntil = 0 end
     local st = hoverWatch[frame]
-    if st then st.visUntil = 0 end
+    if st then
+        st.visUntil = 0
+        -- 事件化 hover 的框（HoverPass 的 hooked 分支）不读可见性：框 Hide 而不发 OnLeave 时
+        -- inside 会冻在 true。记一个可疑离开，下一拍 MouseOver 复核落定（隐藏框必 false），
+        -- 顺带停掉 DrivePress（只在 inside 的框上跑）。注意这只覆盖「框自身被 Hide」：
+        -- 父窗口关掉时子框收不到 OnHide（:522 判例），那一路靠 HoverPass 的 inside 快复核
+        -- （HOVER_INSIDE_RECHECK）兜底。未挂 hover 钩子的框不理这个字段，行为不变。
+        st.leaveAt = GetTime() or 0
+    end
     hoverDirty = true
 end
 
@@ -703,6 +711,11 @@ local hoverHooked = setmetatable({}, { __mode = "k" })
 --- `IsMouseOver`/s，把事件化省下的钱又全花回去了（hover 段 3.77 → 2.78ms/s，只降 26%）。
 --- 30 秒 ≈ 16 次/s，事件路径仍是主判据；钩子被暴雪顶掉时最坏 30 秒才恢复高亮，可接受。
 local HOVER_HOOK_RECHECK = 30.0
+--- inside（正被悬停）的框复核周期。父窗口关掉时子框收不到 OnHide（:522 判例）⇒ 事件化路径对
+--- 「窗口关了、光标还停在原按钮位置」这一形态只能靠复核兜底；冻 30 秒的代价是 hover 染色残留、
+--- DrivePress 每 100ms 空跑。inside 的框通常只有 1~3 个，2 秒一次 MouseOver（pcall 守卫过）
+--- 约 0.5~1.5 次/s，成本可忽略 ⇒ 这一形态的收敛从 30 秒压到 2 秒。未 inside 的框仍走 30 秒。
+local HOVER_INSIDE_RECHECK = 2.0
 
 local function HoverEntered(frame)
     local st = hoverWatch[frame]
@@ -739,13 +752,13 @@ local function HoverPass(now, down)
             if st then
             if hoverHooked[frame] then
                 -- 事件驱动：inside 由 OnEnter/OnLeave 维护，这里只做三件事
-                -- ① 可疑离开复核 ② 2 秒兜底复核 ③ 按下状态（只有 inside 的框才跑，通常 1~3 个）。
+                -- ① 可疑离开复核 ② 兜底复核（inside 2s / 其余 30s）③ 按下状态（只有 inside 的框才跑，通常 1~3 个）。
                 local probe = false
                 if st.leaveAt then
                     st.leaveAt = nil
                     probe = true
                 elseif now >= (st.checkAt or 0) then
-                    st.checkAt = now + HOVER_HOOK_RECHECK
+                    st.checkAt = now + (st.inside and HOVER_INSIDE_RECHECK or HOVER_HOOK_RECHECK)
                     probe = true
                 end
                 if probe then
