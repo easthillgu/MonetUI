@@ -215,7 +215,8 @@ M:RegisterBlock({
 local function CurrencyUpdate(block)
     local currency = M.Currency
     if not currency then M:SetText(block, "") return end
-    local entries = currency:Snapshot()
+    -- 条身走便宜快照：custom 档不付货币页全量枚举（14ms 尖峰源，见 C:BarSnapshot 注释）。
+    local entries = currency:BarSnapshot()
     if M:BlockEnabled("gold") then
         local rest = {}
         for i = 1, #entries do

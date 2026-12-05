@@ -278,6 +278,40 @@ function C:Snapshot()
     return entries, missing, mode, list
 end
 
+--- 条身专用的便宜快照（2026-12-05 账本）：条身文字只显示监控 ID + 金币基线，custom 档下
+--- 不需要货币页全量枚举（`Available()` 最多 400 行 × 2 pcall，平均 1.3ms、撞 GC 39.6ms ——
+--- 「信息条:秒刷」max 14.4ms 尖峰的根源，而且捡钱时 PLAYER_MONEY 事件路径也要付一次全量）。
+--- custom 档只按 `GetCurrencyInfo(id)` 逐个问监控里的 ID（`:14` 判例：折叠分类 / LoD 未加载
+--- 时货币页会缺项，按 ID 查反而是更可靠的兜底）；backpack / all 档的 ID 清单本身来自货币页，
+--- 退回全量 `Snapshot()`。缺 allList —— 提示框 / 选择面板要用全量时照旧走 `Snapshot()`。
+function C:BarSnapshot()
+    local mode = self:Mode()
+    if mode ~= "custom" then
+        local entries, missing = self:Snapshot()
+        return entries, missing, mode
+    end
+
+    local entries, missing = {}, 0
+    local gold = self:GoldEntry()
+    if gold then entries[#entries + 1] = gold end
+
+    local api = _G.C_CurrencyInfo
+    local watch = self:Watch()
+    for i = 1, #watch do
+        local id = Num(watch[i])
+        if id and id >= 1 then
+            local okInfo, info = pcall(api.GetCurrencyInfo, id)
+            local entry = okInfo and EntryFromInfo(info, valueCache[id] or { id = id }) or nil
+            if not entry then
+                missing = missing + 1
+            elseif entry.quantity ~= 0 or self:ShowZero() then
+                entries[#entries + 1] = entry
+            end
+        end
+    end
+    return entries, missing, mode
+end
+
 --- 还没加进监控、但可以添加的货币（给提示框用）。all 模式下没有「可添加」概念，
 --- 由消费方自己判断要不要展示；只返回前 limit 项，别把 tooltip 撑爆。
 function C:Suggestions(limit)
