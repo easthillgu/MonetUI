@@ -1,11 +1,13 @@
 // tools/env-source-check.js
 // 区域环境色「色源优先级」守门（只读脚本，不进发行包）。
 //
-// 2026-11-08 拍板的唯一口径：
+// 2026-11-08 拍板的唯一口径（2026-12-05 作者拍板补例外）：
 //   1. 官方地图美术贴图（wuxianwow atlas webp）  -> MonetColorMapEnvAtlas.lua
 //   2. 缺的走 wuxianwow/trip 艾泽拉斯旅拍截图     -> MonetColorMapData-1.0.lua, source=trip
 //   3. 还缺的走自己的游戏截图（Gamepics）        -> MonetColorMapData-1.0.lua, source=game
 //   4. 三条大陆/世界层 override 是派生色，只当父链祖先，不参与精确区竞争。
+//   **例外（2026-12-05）**：1413/1440/1441/1444/1446/2521 六区由作者拍板回退游戏截图色
+//   （贴图层土黄同质化，抹掉了区际色相差异）；它们已从 Atlas 移除，因此按 data 的 game 值生效。
 //
 // 为什么要有它：优先级过去只是「碰巧成立」—— Atlas 走 override（引擎最高优先级），
 // MapData 里 trip 与 game 平铺且不重号，所以数值恰好对。但没人守着：
@@ -190,6 +192,7 @@ if (has("--json")) {
 } else {
   const out = [];
   out.push("色源优先级守门  atlas(官方地图贴图) > trip(wuxianwow) > game(游戏截图)");
+  out.push("  例外（2026-12-05 拍板）  1413/1440/1441/1444/1446/2521 回退 game（Atlas 不登记）");
   out.push(`  贴图色   ${String(counts.atlas).padStart(2)} 区   override:atlas   ${path.relative(ROOT, ATLAS_FILE)}`);
   out.push(`  trip     ${String(counts.trip).padStart(2)} 区   data(source=trip)`);
   out.push(`  game     ${String(counts.game).padStart(2)} 区   data(source=game)`);

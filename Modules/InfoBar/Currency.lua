@@ -296,10 +296,13 @@ function C:BarSnapshot()
     if gold then entries[#entries + 1] = gold end
 
     local api = _G.C_CurrencyInfo
+    -- 与 Available(:211) 同款的仓内不变量：api 缺失时 `pcall(api.GetCurrencyInfo, ...)`
+    -- 的实参求值在 pcall 之外，会直接抛在"信息条:秒刷"的订阅里。特征检测先行，失败就跳过。
+    local canQuery = api and type(api.GetCurrencyInfo) == "function"
     local watch = self:Watch()
     for i = 1, #watch do
         local id = Num(watch[i])
-        if id and id >= 1 then
+        if canQuery and id and id >= 1 then
             local okInfo, info = pcall(api.GetCurrencyInfo, id)
             local entry = okInfo and EntryFromInfo(info, valueCache[id] or { id = id }) or nil
             if not entry then

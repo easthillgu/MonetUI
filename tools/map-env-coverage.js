@@ -8,6 +8,7 @@
 // 解析序与引擎逐条对齐（LibMonetColor:580-611，不要在这里改口径）：
 //   1. overrideEnv（运行时补充行，两层：派生父层 MonetColorMapEnvOverride.lua
 //      + 官方地图贴图色 MonetColorMapEnvAtlas.lua）。2026-11-08 色源优先级 = 贴图 > trip > 游戏截图，
+//      2026-12-05 作者拍板 ②：6 区（1413/1440/1441/1444/1446/2521）回退游戏截图色，Atlas 不再登记它们。
 //      所以贴图行顶掉同名实测行是**预期**（优先级闸门见 tools/env-source-check.js），不是缺陷；
 //      只有派生父层行顶掉实测区域行才算缺陷。
 //   2. MapEnv（生成文件 MonetColorMapData-1.0.lua，AUTO-GENERATED）
@@ -188,6 +189,7 @@ out.push(`数据行  MapEnv(提取)      ${String(data.size).padStart(3)} 条   
 out.push(`数据行  override(派生父层) ${String(parentOverride.size).padStart(2)} 条   ${path.relative(ROOT, OVERRIDE_FILE)}`);
 out.push(`数据行  override(贴图优先) ${String(atlas.size).padStart(2)} 条   ${path.relative(ROOT, ATLAS_FILE)}`);
 out.push("色源优先级 官方地图贴图 > wuxianwow/trip > 游戏截图（守门：node tools/env-source-check.js）");
+out.push("            例外：1413/1440/1441/1444/1446/2521 于 2026-12-05 回退游戏截图色（贴图层不登记）");
 out.push(`统计口径 ${universe.source}${universe.partial ? "  [清单不完整，父层 ASSUMED]" : ""}`);
 out.push("");
 out.push("三档计数");

@@ -1889,7 +1889,13 @@ function Widget:Refresh(frame, opts)
         -- **通透度**（作者 11-14：「很多大块的灰色，不够通透」）：乘在调用点 alpha 上的按档系数。只作用于**底衬**
         -- （SetBackdropColor），不碰条填充 / 织纹 / 文字 / 边框。`bgAlpha = 0.96` 散在 ~40 个调用点上，逐点改既漏
         -- 又难回退；在阶梯这一层收口，全窗口一次到位。panel ≈0.77、lost ≈0.60（大块灰的主源）、hover 不能更实。
-        local fill = (opts.bgAlpha or 0.85) * (SURFACE_FILL[base] or 1)
+        local bgAlpha = opts.bgAlpha or 0.85
+        -- 提案 b（批次 1 第 4 项）：HUD 档 0.92 在正文合成 CR < 4.5 的地图允许向上借 0.96 ——
+        -- 判定在 Color 的纠偏层（Color:HudBorrowed），这里只执行借档；阶梯表不新增值，借的是相邻既有档。
+        if bgAlpha == 0.92 and Color:HudBorrowed() then
+            bgAlpha = 0.96
+        end
+        local fill = bgAlpha * (SURFACE_FILL[base] or 1)
         frame:SetBackdropColor(pr, pg, pb, fill)
 
         local state = opts.borderState
@@ -1906,7 +1912,13 @@ function Widget:Refresh(frame, opts)
             end
             -- 边框也收细（`SURFACE_BORDER`）：显式 0 仍是 0，其余一律乘系数。
             local ba = opts.borderAlpha or a or 1
-            if ba ~= 0 then ba = ba * SURFACE_BORDER end
+            if ba ~= 0 then
+                ba = ba * SURFACE_BORDER
+                -- 提案 a（批次 1 第 4 项）：L* 纠偏仍够不到边框线的地图，结构线 alpha 抬一步
+                -- （0.55→0.75 口径，Color:EdgeAlphaLift；常态地图返回 1 = 一字节不动）。夹在 1
+                -- 以下：显式 borderAlpha=1 的窗不因借档越权变全不透明。
+                ba = math.min(1, ba * Color:EdgeAlphaLift())
+            end
             frame:SetBackdropBorderColor(r, g, b, ba)
         end
 

@@ -741,26 +741,18 @@ function M:Dress(spec, opts)
         raw[1] = spec
     end
 
-    local real, skipped = {}, {}
+    local real = {}
     for i = 1, #raw do
         local item = raw[i]
         local obj = (type(item) == "string") and Skin:Need(item) or item
         if obj ~= nil and Skin:IsScriptObject(obj) then
             real[#real + 1] = obj
-        elseif obj ~= nil then
-            skipped[#skipped + 1] = (type(item) == "string") and item or "?"
         end
-    end
-    if #skipped > 0 then
-        table.sort(skipped)
-        -- 这一批里 InspectFrame / CollectionsJournal / AchievementFrame 等在 1.60 FrameXML 里
-        -- 都是声明过的窗，此刻拿到 Mixin 表 ⇒ 多半是"窗还没造出来"（LoD 时序），不是名字写错。
-        Skin:WarnOnce("dressDrop:" .. tostring(Skin.scope or "-"),
-            ("档「%s」此刻跳过 %d 个非框体条目：%s")
-                :format(tostring(Skin.scope or "-"), #skipped, table.concat(skipped, ", ")))
-        Skin:WarnOnce("dressDropHint",
-            "非框体有两种：① 窗还没出生（开了那个窗再跑 /mui skins diagnose，变成「存在」就是时序）"
-                .. "② 这客户端真没这名字（一直「不存在」才要改名，用 /mui compat find <片段> 扫真名）")
+        -- 非框体条目（Mixin 表 / 函数）就地跳过：字符串条目的身份已由 `Skin:Need` 记进台账
+        -- （`shape = "notObject:<类型>"`），**登录时不打印**（2026-12-05 作者拍板降级 ——
+        -- InspectFrame / CollectionsJournal / AchievementFrame 等多半只是 LoD 窗还没造出来，
+        -- 每个面板两条、一次登录十几行）。`/mui skins diagnose` 按面板列「命中但不是框体」，
+        -- `/mui compat find <片段>` 扫真名。直接传进来的非框体表（不走 Need）本就极少，静默跳过。
     end
     list = real
 

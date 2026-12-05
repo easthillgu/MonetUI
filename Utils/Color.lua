@@ -159,6 +159,19 @@ local CR_EDGE        = 3.0    -- 边框↔底板（1px 发丝线）
 local CR_PLATE_ALPHA = 0.35   -- 最透的常见底板（聊天 / 输入区）；按最坏情况算文字
 local CR_L_LO, CR_L_HI = 2, 96
 
+-- 批次 1（PLAN-BEAUTY-UPGRADE 2026-12-05）新增的三组控制值。只动参数，不动语言：
+local HOVER_DELTA_MIN  = 6    -- hover↔panel **合成后**通道平均差下限（/255，§10「最低可读标准」：低于它悬停不可感知）
+local EDGE_ALPHA_LIFT_FROM = 0.55 -- 提案 a 起点：结构线（edge）的常态有效 alpha 口径（记账用）
+local EDGE_ALPHA_LIFT_TO   = 0.75 -- 提案 a 第二步：L* 纠偏仍够不到 CR_EDGE 时，边框 alpha 允许抬到这一档
+local HUD_PLATE_ALPHA  = 0.92 -- HUD 面档（阶梯既有值，各调用点 bgAlpha=0.92）：提案 b 的起点
+local HUD_BORROW_ALPHA = 0.96 -- 提案 b：HUD 面正文 CR < 4.5 的地图允许向上借这一档（阶梯**不新增值**）
+
+-- 注：批次 1 原列的「textFill 按底板面选 bright/neutral」**未落地**（2026-12-05 总控复核撤下）：
+-- `textFill` 过去只是账本行，没有任何控件把 neutral 文字压在条填充上（血量数字是 `PercentColor`、
+-- 姓名板百分比是 white），实现出来的逐面选择没有消费方；而正文 neutral 已由 enforceContrast ②
+-- 对最透底板（0.35）与凹槽都纠到 4.5，逐面再选是重复。真要按面板做逐面文字色，需要补 "panel"
+-- 面并逐个调用点接线，属视觉批次，等作者看实物再定。
+
 --- 玩家可调的最小对比控制值：DB 缺项 / 出界就回**出厂默认**（唯一真相在 `Core.lua` 的 `DEFAULTS.theme.minContrast`，1.4 是区间下界），绝不把 nil 传进算术。
 function Color:MinContrast()
     local db = ns.DB and ns:DB()
@@ -176,7 +189,8 @@ function Color:Environment()
     if type(h) ~= "number" or type(s) ~= "number" or type(l) ~= "number" then return nil end
     local ok, r, g, b = pcall(LMC.HSLToRGB, h, s, l)
     if not ok or type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then return nil end
-    return { r = clamp01(r) or 0, g = clamp01(g) or 0, b = clamp01(b) or 0, h = h }
+    -- s / l 随行：solveCR 缓存键（批次 1 第 3 项）要 env 三元组，h/s/l 都来自我们的数据表，不是机密值。
+    return { r = clamp01(r) or 0, g = clamp01(g) or 0, b = clamp01(b) or 0, h = h, s = s, l = l }
 end
 
 local function atL(c, L)
@@ -244,11 +258,77 @@ local function solveCR(c, tests, bright, loL, hiL)
     return nil
 end
 
+-- ------------------------------------------------------------------ solveCR 结果缓存（批次 1 第 3 项）
+-- enforceContrast 一次刷新要对多组约束跑 solveCR（每组最多 60 迭代），而刷新在换图往返、
+-- 设置面板的区域预览里会以同一组输入反复发生。缓存键 = 组名 + env 三元组（h/s/l）+ minCR
+-- + **实际参与解算的每个数字**（基准色与各 against 色按 3 位小数取整）——env 或主题任何一个
+-- 变了键就变，天然取不到错龄结果；换图（env 键变化）整表清空 + 容量上限兜底，不会无限增长。
+local solveCache = {}
+local solveCacheOrder = {}
+local SOLVE_CACHE_MAX = 128
+local solveStats = { hits = 0, misses = 0, evictions = 0, mapClears = 0, entries = 0 }
+
+local function roundKey(v)
+    if type(v) ~= "number" or v ~= v then return "nil" end
+    return string.format("%.3f", v)
+end
+
+local function solveCacheKey(tag, c, tests, bright, loL, hiL, env, minCR)
+    local parts = { tag, bright and "b" or "d",
+                    roundKey(loL), roundKey(hiL),
+                    roundKey(env and env.h), roundKey(env and env.s), roundKey(env and env.l),
+                    roundKey(minCR),
+                    roundKey(c.r), roundKey(c.g), roundKey(c.b) }
+    for i = 1, #tests do
+        local tst = tests[i]
+        parts[#parts + 1] = roundKey(tst.against.r) .. "," .. roundKey(tst.against.g) .. ","
+            .. roundKey(tst.against.b) .. ":" .. tostring(tst.min)
+    end
+    return table.concat(parts, "|")
+end
+
+--- 带缓存的 solveCR：结果与 solveCR 完全一致（含失败回 nil 的负缓存，失败也不反复重算）。
+-- tag / env / minCR 只用于建键。键里带全部实参指纹，所以**没有时机性失效需求**——
+-- 换图清空与容量上限只是为了控内存，不是正确性手段。
+local function cachedSolve(tag, c, tests, bright, loL, hiL, env, minCR)
+    local key = solveCacheKey(tag, c, tests, bright, loL, hiL, env, minCR)
+    local hit = solveCache[key]
+    if hit then
+        solveStats.hits = solveStats.hits + 1
+        if hit.miss then return nil end
+        return { r = hit.r, g = hit.g, b = hit.b }, hit.l
+    end
+    solveStats.misses = solveStats.misses + 1
+    local out, L = solveCR(c, tests, bright, loL, hiL)
+    solveCache[key] = out and { r = out.r, g = out.g, b = out.b, l = L } or { miss = true }
+    solveCacheOrder[#solveCacheOrder + 1] = key
+    solveStats.entries = #solveCacheOrder
+    if #solveCacheOrder > SOLVE_CACHE_MAX then
+        -- 容量兜底：整表清空。键带全指纹，重建只是几轮解算的成本，永远不会取到错龄结果。
+        solveStats.evictions = solveStats.evictions + 1
+        solveCache = {}
+        solveCacheOrder = {}
+        solveStats.entries = 0
+    end
+    return out, L
+end
+
+--- 批次 1 探针 / 诊断读数：solveCR 缓存账（表本体，只读约定，别在外面改它）。
+function Color:SolveCacheStats()
+    return solveStats
+end
+
 --- fg 以 alpha 叠在 bg 上：底板是半透明的，只有把游戏世界合成进来才是玩家看到的颜色。
 local function composite(fg, alpha, bg)
     return { r = fg.r * alpha + bg.r * (1 - alpha),
              g = fg.g * alpha + bg.g * (1 - alpha),
              b = fg.b * alpha + bg.b * (1 - alpha) }
+end
+
+--- 两色的通道平均差（0..255 口径）：悬停 / 禁用「看得出看不出」的实际判据（§10 Δ≥6/255）。
+-- CR 在两色几乎重合时天然趋近 1、分辨不了 4/255 和 8/255 的差别，可感知性只能用线性差量。
+local function diff255(a, b)
+    return (math.abs(a.r - b.r) + math.abs(a.g - b.g) + math.abs(a.b - b.b)) / 3 * 255
 end
 
 --- 补色回避：色相转到环境补色侧，L* 与饱和度不动。招牌「反色血条」本就该是环境补色；edge 的 RGB 反相在土黄系环境里会绕回暖棕、正好撞色（塔纳利斯 fill 36° vs env 36°）。
@@ -272,8 +352,12 @@ local CONTRACT_ROWS = {
     { key = "textPlate",  label = "正文↔底板", min = CR_TEXT },
     { key = "textLost",   label = "正文↔凹槽", min = CR_TEXT_LOST },
     { key = "edgePanel",  label = "边框↔底板", min = CR_EDGE },
-    -- hover 只比 panel 高几个 L*（CR≈1.07），刻意贴近，不进判定也不进闸门。
-    { key = "panelHover", label = "悬停↔常态", min = nil, note = "刻意贴近，豁免" },
+    -- hover 只比 panel 高几个 L*（CR≈1.07），CR 上刻意贴近、不进闸门；但**合成差**已进纠偏（批次 1
+    -- 第 1 项：低于 Δ6/255 就沿 L* 推亮 hover），CR 行只负责把「刻意贴近」这件事继续如实记账。
+    { key = "panelHover", label = "悬停↔常态", min = nil, note = "刻意贴近，豁免；合成差按 Δ≥6/255 纠偏" },
+    -- 禁用档是棘轮约束（批次 1 第 1 项）：基线 = computeSurface 刚算完时的合成差，低于基线才修、
+    -- 且**只许压暗**（提亮会让禁用读成"可用"）。CR 行同样只记账。
+    { key = "panelDisabled", label = "禁用↔常态", min = nil, note = "棘轮：只许压暗（不许提亮）" },
     -- 纠偏把 fill 抬亮后，压在填充上的血量数字会变糊：全局 neutral 不可能同时适配「暗底板」和「亮血条」，
     -- 所以这一组只如实报数、不判红绿（团队 / 首领框的名字与数值另有黑描边，Groups.lua:271）。
     { key = "textFill",  label = "文字↔血条", min = nil, note = "权衡项：调低控制值可改善" },
@@ -281,9 +365,17 @@ local CONTRACT_ROWS = {
 
 --- 让整本主题过线，只在低于线时动手。@param s computeSurface 结果；t theme 表（就地改，必须是副本不是 FALLBACK 常量）；env 环境色
 local function enforceContrast(s, t, env, minCR)
-    local adj = { applied = false, minContrast = minCR, fillHue = false, barFixed = false }
+    local adj = { applied = false, minContrast = minCR, fillHue = false, barFixed = false,
+                  hoverFixed = false, hoverUnfixed = false,
+                  disabledFixed = false, disabledUnfixed = false,
+                  edgeAlphaLifted = false, hudBorrowed = false }
     -- 玩家真正看到的那块窗底：0.96（常规窗底档）× Widget 的通透系数后再合成世界色（河林 ≈0.576）。
     local windowPlate = env and composite(s.panel, 0.96 * (Color.SURFACE_FILL.panel or 1), env) or nil
+    -- 禁用档棘轮的**基线**（批次 1 第 1 项）：必须在下面任何纠偏动手之前取——它就是
+    -- 「现行灰阶口径」的现状水平（disabled 与 panel 同底板系数合成后的通道平均差 /255）。
+    local disabledBaseline = windowPlate
+        and diff255(composite(s.disabled, 0.96 * (Color.SURFACE_FILL.panel or 1), env), windowPlate)
+        or nil
 
     -- 老 vendored 副本没有 1.2.0 工具函数：整层静默跳过，回到升级前观感（同 surfaceColor 的降级）。
     local toolsReady = LMC
@@ -303,15 +395,15 @@ local function enforceContrast(s, t, env, minCR)
                 adj.fillHue = true
             end
             local loL = SURFACE_STEPS.weave + 2
-            local bar = solveCR(fill, {
+            local bar = cachedSolve("fill", fill, {
                 { against = env,   min = minCR },
                 { against = s.lost, min = CR_STEP_MIN },
-            }, true, loL, CR_L_HI)
+            }, true, loL, CR_L_HI, env, minCR)
             if not bar then
-                bar = solveCR(fill, {
+                bar = cachedSolve("fillLoose", fill, {
                     { against = env,   min = CR_BARENV },
                     { against = s.lost, min = CR_STEP_MIN },
-                }, true, loL, CR_L_HI)
+                }, true, loL, CR_L_HI, env, minCR)
             end
             if bar then
                 adj.fillFrom = lightnessOf(s.fill)
@@ -329,10 +421,10 @@ local function enforceContrast(s, t, env, minCR)
         if crOf(neu, plate) < CR_TEXT or crOf(neu, s.lost) < CR_TEXT_LOST then
             local plateL = lightnessOf(plate)
             local bright = type(plateL) ~= "number" or plateL < 50
-            local txt = solveCR(neu, {
+            local txt = cachedSolve("text", neu, {
                 { against = plate,  min = CR_TEXT },
                 { against = s.lost, min = CR_TEXT_LOST },
-            }, bright, CR_L_LO, CR_L_HI)
+            }, bright, CR_L_LO, CR_L_HI, env, minCR)
             if txt then
                 adj.textFrom = lightnessOf(neu)
                 t.neutral.r, t.neutral.g, t.neutral.b = txt.r, txt.g, txt.b
@@ -342,6 +434,13 @@ local function enforceContrast(s, t, env, minCR)
         end
         -- **注意顺序**：computeSurface 已用旧 neutral 算过 lost / weave，这里只改文字色、不重算凹槽底色。
 
+        -- ②b HUD 借档（提案 b，批次 1 第 4 项）：0.92 的 HUD 面（追踪框 / 背包 / 名牌底）比常规窗底
+        --    更透一档，强光地图上正文会先在这里失守。按**纠偏后**的 neutral 对 HUD 合成板判：
+        --    CR < 4.5 → 记 hudBorrowed，消费侧（Widget:Refresh 的 bgAlpha 收口）把 0.92 向上借到 0.96。
+        --    阶梯表不新增值，借的是相邻既有档。
+        local hudPlate = composite(s.panel, HUD_PLATE_ALPHA * (Color.SURFACE_FILL.panel or 1), env)
+        adj.hudBorrowed = crOf(t.neutral, hudPlate) < CR_TEXT
+
         -- ④ 边框：账本以前拿 edge 比**不透明 panel**（全绿），忽略了窗底半透明、世界会透上来；换合成板后河林
         --    仍达标（零改动），但塔纳利斯 2.75、灰谷 2.61 等暖色地图连"画到全不透明"都过不了 3.0。**按最实
         --    可达成色判**（alpha=1），只在颜色扛不住时推 edge 的 L*（保色相/饱和），不动河林默认。
@@ -349,8 +448,8 @@ local function enforceContrast(s, t, env, minCR)
         if windowPlate and crOf(edge, windowPlate) < CR_EDGE then
             local plateL = lightnessOf(windowPlate) or 50
             local bright = (lightnessOf(edge) or 0) > plateL
-            local fixed = solveCR(edge, { { against = windowPlate, min = CR_EDGE } },
-                                  bright, CR_L_LO, CR_L_HI)
+            local fixed = cachedSolve("edge", edge, { { against = windowPlate, min = CR_EDGE } },
+                                      bright, CR_L_LO, CR_L_HI, env, minCR)
             if fixed then
                 adj.edgeFrom = lightnessOf(edge)
                 t.edge.r, t.edge.g, t.edge.b = fixed.r, fixed.g, fixed.b
@@ -359,7 +458,67 @@ local function enforceContrast(s, t, env, minCR)
                 end
                 adj.edgeTo = lightnessOf(t.edge)
                 adj.applied = true
+                -- 提案 a 第二步（批次 1 第 4 项）：L* 已抬到头、对合成窗底仍够不到 CR_EDGE
+                -- （高饱和色相 out-of-gamut 的暖色地图），颜色杠杆用尽 → 允许消费侧把结构线
+                -- alpha 抬一步（0.55→0.75 口径，Color:EdgeAlphaLift）。
+                adj.edgeAlphaLifted = crOf(fixed, windowPlate) < CR_EDGE
+            else
+                -- L* 整个可达区间都解不出 3.0：alpha 是唯一剩下的杠杆，同样进第二步。
+                adj.edgeAlphaLifted = true
             end
+        end
+
+        -- ⑤ 悬停可感知性（批次 1 第 1 项，§10「最低可读标准」）：悬停板与常态板各自按真实通透系数
+        --    （0.96 窗底 × SURFACE_FILL）合成世界色，通道平均差 < Δ6/255 = 悬停等于不存在。
+        --    修法：沿 L* 轴逐档推亮 hover，天花板卡在 lost 之下（panel<hover<lost 阶梯不许破）；
+        --    到顶还差就如实记账不硬抬（§10-e 的逐图上探是后续批次的事）。
+        local hoverFill = 0.96 * (Color.SURFACE_FILL.hover or 0.55)
+        if windowPlate and diff255(composite(s.hover, hoverFill, env), windowPlate) < HOVER_DELTA_MIN then
+            local hover = s.hover
+            local stepL = lightnessOf(hover) or SURFACE_STEPS.hover
+            local hiL = SURFACE_STEPS.lost - 2
+            while stepL < hiL do
+                stepL = stepL + 1
+                local c = atL(hover, stepL)
+                if not c then break end
+                if diff255(composite(c, hoverFill, env), windowPlate) >= HOVER_DELTA_MIN then
+                    adj.hoverFrom = lightnessOf(hover)
+                    s.hover = c
+                    adj.hoverTo = lightnessOf(s.hover)
+                    adj.hoverFixed = true
+                    adj.applied = true
+                    if s.levels then s.levels.hover = adj.hoverTo end
+                    break
+                end
+            end
+            if not adj.hoverFixed then adj.hoverUnfixed = true end
+        end
+
+        -- ⑥ 禁用档棘轮（批次 1 第 1 项）：基线在函数开头（任何纠偏动手前）取好。低于基线才修，
+        --    且**只许沿 L* 轴向下压暗**（提亮会让禁用控件读成"可用"，是禁止方向）；压到 L* 下限
+        --    还差就保持原样。本批其它组都不动 disabled / panel，所以这是一个防回归的棘轮闸
+        --    （谁以后在这些组里改了 panel / disabled，这里就兜住），不是常态纠偏路径。
+        local disabledFill = 0.96 * (Color.SURFACE_FILL.panel or 1)
+        adj.disabledBaseline = disabledBaseline
+        local disabledNow = diff255(composite(s.disabled, disabledFill, env), windowPlate)
+        if disabledBaseline and disabledNow < disabledBaseline - 0.5 then
+            local dis = s.disabled
+            local stepL = lightnessOf(dis) or SURFACE_STEPS.disabled
+            while stepL - 1 >= CR_L_LO do
+                stepL = stepL - 1
+                local c = atL(dis, stepL)
+                if not c then break end
+                if diff255(composite(c, disabledFill, env), windowPlate) >= disabledBaseline - 0.5 then
+                    adj.disabledFrom = lightnessOf(dis)
+                    s.disabled = c
+                    adj.disabledTo = lightnessOf(s.disabled)
+                    adj.disabledFixed = true
+                    adj.applied = true
+                    if s.levels then s.levels.disabled = adj.disabledTo end
+                    break
+                end
+            end
+            if not adj.disabledFixed then adj.disabledUnfixed = true end
         end
     end
 
@@ -369,13 +528,26 @@ local function enforceContrast(s, t, env, minCR)
     s.cr.lostFill   = contrastOf(s.lost, s.fill)
     s.cr.panelFill  = contrastOf(s.panel, s.fill)
     s.cr.panelHover = contrastOf(s.panel, s.hover)
+    s.cr.panelDisabled = contrastOf(s.disabled, s.panel)
     s.cr.fillEnv    = env and contrastOf(s.fill, env) or nil
     s.cr.textPlate  = env and contrastOf(t.neutral, composite(s.panel, CR_PLATE_ALPHA, env)) or nil
     s.cr.textLost   = contrastOf(t.neutral, s.lost)
     s.cr.textFill   = contrastOf(t.neutral, s.fill)
+    -- 注：批次 1 原列的「textFill 按底板面选 bright/neutral」未落地（2026-12-05 复核撤下）——
+    -- 没有控件把 neutral 文字压在条填充上，逐面选择没有消费方；正文 neutral 已由 ② 纠到 4.5。
+    -- 详见文件头常量处的说明。
     -- 边框↔底板：半透明窗底合成世界后再判，和不透明 RGB 两两比不是一回事。
     s.cr.edgePanel  = windowPlate and contrastOf(t.edge, windowPlate) or contrastOf(t.edge, s.panel)
     if s.levels then s.levels.fill = lightnessOf(s.fill) end
+
+    -- 合成差诊断读数（批次 1 第 1 项）：纠偏**之后**的 hover / disabled 对常态板的通道平均差，
+    -- /mui colors 与探针都读这两个数判「悬停看得出 / 禁用没被提亮」。
+    local hoverFillF = 0.96 * (Color.SURFACE_FILL.hover or 0.55)
+    s.hoverDelta255 = (env and windowPlate)
+        and diff255(composite(s.hover, hoverFillF, env), windowPlate) or nil
+    s.disabledDelta255 = (env and windowPlate)
+        and diff255(composite(s.disabled, 0.96 * (Color.SURFACE_FILL.panel or 1), env), windowPlate)
+        or nil
 
     s.minContrast = minCR
     s.environment = env and { r = env.r, g = env.g, b = env.b, h = env.h } or nil
@@ -450,16 +622,33 @@ function Color:GetZoneInfo()
     return mapID, name, source, h, s, l
 end
 
+--- 换图失效（批次 1 第 3 项）：env 键（h/s/l）变了就整表清空。缓存键本身带全指纹、不依赖
+--- 这一步保正确性，这里只是把内存账跟着换图时点收掉。
+local lastEnvKey
+local function resetSolveCacheOnEnvChange(env)
+    local key = env and string.format("%.3f|%.3f|%.3f", env.h, env.s or 0, env.l or 0) or "noenv"
+    if key ~= lastEnvKey then
+        if lastEnvKey ~= nil then solveStats.mapClears = solveStats.mapClears + 1 end
+        solveCache = {}
+        solveCacheOrder = {}
+        solveStats.entries = 0
+        lastEnvKey = key
+    end
+end
+
 --- Recompute the cached theme (called at login and on every zone change).
 function Color:Refresh()
     local db = ns.DB and ns:DB()
     if db and db.theme and db.theme.useMonetColor ~= nil then
         useMonetColor = db.theme.useMonetColor
     end
+    local env = self:Environment()
+    resetSolveCacheOnEnvChange(env)
+    local minCR = self:MinContrast()
 
     if not (LMC and useMonetColor) then
         theme = copyTheme(FALLBACK)
-        surface = enforceContrast(computeSurface(theme), theme, self:Environment(), self:MinContrast())
+        surface = enforceContrast(computeSurface(theme), theme, env, minCR)
         return theme
     end
 
@@ -480,7 +669,7 @@ function Color:Refresh()
         primary   = { r = er or FALLBACK.primary.r, g = eg or FALLBACK.primary.g, b = eb or FALLBACK.primary.b, a = 1 },
     }
 
-    surface = enforceContrast(computeSurface(theme), theme, self:Environment(), self:MinContrast())
+    surface = enforceContrast(computeSurface(theme), theme, env, minCR)
     return theme
 end
 
@@ -519,6 +708,31 @@ function Color:Surface()
         self:Refresh()
     end
     return surface
+end
+
+--- 批次 1 第 4 项 a（提案 a）：结构线（edge）alpha 的第二步。L* 纠偏仍够不到 CR_EDGE 时返回
+--- EDGE_ALPHA_LIFT_TO / EDGE_ALPHA_LIFT_FROM（0.75/0.55），消费侧（Widget:Refresh 的边框 alpha
+--- 收口）拿它乘自己的常态 alpha；常态地图返回 1 —— 一个字节不动。
+function Color:EdgeAlphaLift()
+    if not surface then
+        self:Refresh()
+    end
+    local adj = surface and surface.adjust
+    if adj and adj.edgeAlphaLifted then
+        return EDGE_ALPHA_LIFT_TO / EDGE_ALPHA_LIFT_FROM
+    end
+    return 1
+end
+
+--- 批次 1 第 4 项 b（提案 b）：HUD 档 0.92 是否允许向上借 0.96。enforceContrast 按**纠偏后**
+--- neutral 对 0.92 HUD 合成板的 CR 判（< 4.5 才借），消费侧是 Widget:Refresh 的 bgAlpha 收口；
+--- 阶梯表不新增值，借的是相邻既有档 0.96。
+function Color:HudBorrowed()
+    if not surface then
+        self:Refresh()
+    end
+    local adj = surface and surface.adjust
+    return adj ~= nil and adj.hudBorrowed == true or false
 end
 
 --- Generic getter: Color:Get("edge") -> r, g, b, a

@@ -257,6 +257,10 @@ local function SkinFlightMap()
     local mapTex = tf.InsetBg
     M:Dress(tf, {
         window = true,
+        -- 正文凹槽：本客户端 `TaxiFrame` 只有 `InsetBg` 这张**航线图贴图**，没有 `.Inset` / `TaxiFrameInset`
+        -- （`Blizzard_UIPanels_Game/Shared/TaxiFrame.lua` 里 `InsetBg` 是 Texture parentKey），
+        -- 所以 `Skin:InsetWell` 在现客户端是 no-op；写上是为了窗口语言统一，将来客户端加回 inset 自动生效。
+        inset  = true,
         panel  = { bgAlpha = 0.96 },
         strip  = mapTex and { keep = function(region) return region == mapTex end } or nil,
     })
