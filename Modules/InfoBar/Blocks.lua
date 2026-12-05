@@ -310,7 +310,7 @@ M:RegisterBlock({
     events     = { "CURRENCY_DISPLAY_UPDATE", "CHAT_MSG_CURRENCY", "PLAYER_MONEY", "PLAYER_ENTERING_WORLD" },
     -- 拾取 / 采集 / 专业产出时 CHAT_MSG_CURRENCY 与 CURRENCY_DISPLAY_UPDATE 是成串来的，
     -- 而这个块的 update 每次都要 `C:Snapshot()` —— 那是一次最多 400 行的 C_CurrencyInfo
-    -- 全量重枚举（每行 pcall + 两张表）。0.25 秒窗口里的连发只枚举一次；另有 2 秒慢刷兜底
+    -- 全量重枚举（每行 pcall + 两张表）。0.25 秒窗口里的连发只枚举一次；另有 5 秒慢刷兜底
     -- （暴雪改「背包显示」不发事件，见 CurrencyOnUpdate 注释），所以慢半拍不会漏。
     eventDelay = 0.25,
     update     = CurrencyUpdate,

@@ -12,7 +12,7 @@ local Scheduler = ns.Scheduler
 local Secrets  = ns.Secrets
 local infobarSubId = nil
 
---- 慢刷块（货币 2s / 系统 1s）不各自挂逐帧 OnUpdate，由一条 1 秒订阅统一驱动：
+--- 慢刷块（货币 5s / 系统 1s）不各自挂逐帧 OnUpdate，由一条 1 秒订阅统一驱动：
 --- 旧写法两块常驻 OnUpdate，条隐藏 / 模块关闭 / 宠物对战时也每秒空转 120 次。
 --- 订阅只在"条显示 且 至少一块慢刷块可见"时存在。
 local tickJob = nil
@@ -658,7 +658,7 @@ local function ScheduleBlockUpdate(block)
     end)
 end
 
---- 秒刷节拍：每个慢刷块自带"累计到多少秒才刷"（货币 2s / 系统 1s），这里只负责按真实
+--- 秒刷节拍：每个慢刷块自带"累计到多少秒才刷"（货币 5s / 系统 1s），这里只负责按真实
 --- 经过时间（Scheduler 投的 elapsed）喂它们，签名沿用 `block.onUpdate(block, elapsed)`，
 --- 所以两块原有的累计逻辑一行都不用改。
 local TICK_MS = 1000
