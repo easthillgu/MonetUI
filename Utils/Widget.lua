@@ -1548,7 +1548,7 @@ function Widget:BarTicks(bar, opts)
     for i = 1, #TICK_POS do
         local t = ticks[i]
         t:ClearAllPoints()
-        t:SetWidth(1)
+        t:SetWidth(Media:SnapUnit(1))
         -- 三个锚点：LEFT 定 x（比例 × 宽度），TOP + BOTTOM 让竖线自己吃满条高 —— 条高变了不用重算。
         t:SetPoint("LEFT", bar, "LEFT", w * TICK_POS[i], 0)
         t:SetPoint("TOP", bar, "TOP", 0, 0)
