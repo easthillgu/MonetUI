@@ -911,6 +911,26 @@ function M:Build()
     return true
 end
 
+--- 姿态条那一条分支。**单独抽出来是因为它是这一节里唯一读 `GetNumShapeshiftForms` 的地方**：
+--- 那条路在副本里可能给出机密数，`> 0` 就是机密值比较 —— 在 Apply 里裸写会把整个 Apply 带走。
+--- 两条退路都要把收养的按钮还给暴雪（否则它们留在我们藏起来的框体里，原生姿态条成空壳）：
+---   ① 玩家关掉自绘动作条；② 这个职业根本没有形态（NumShapeshiftForms = 0）。
+local function ApplyStanceBar(bar, own, def)
+    if own and AB.StanceFormCount() > 0 then
+        AB.EnsureStanceAdoption(bar)
+        -- 条数刚变过也可能走到这里（面板改「显示动作条数量」只调 Apply）：
+        -- 锚点由 SyncStanceAnchor 重算，必须再摆一次，否则姿态条还停在旧位置、
+        -- 和长出来的 Bar4 叠在一起。
+        AB.PositionBar(bar)
+        AB.SetBarShown(bar, true)
+        -- 和宠物条同一套"平时 0.3 / 悬停 1"（见 SetupHoverOnly）。
+        AB.SetupHoverOnly(bar, def.hover and Config().stanceHover ~= false)
+    else
+        AB.SetBarShown(bar, false)
+        AB.ReleaseStance(bar)
+    end
+end
+
 function M:Apply()
     if not M.enabled then return end
     if Locked() then
@@ -924,6 +944,23 @@ function M:Apply()
     local db = Config()
     local own = db.ownBars ~= false and M.ready
     M.own = own
+
+    -- **先收暴雪那几条，再做逐条配置**（2026-12-06 副本里实测）：这一步只依赖 `own`，
+    -- 却排在逐条循环之后 —— 循环里任何一条出错（姿态条收养要读 `GetNumShapeshiftForms`）
+    -- 就把它一起跳过，玩家看到的是"姿态条 + 暴雪动作条同时露出来"，日志里一条红字都没有
+    -- （dev 版 EventBus 把回调里的错吞成一条聊天提示）。
+    local park = own or (db.ownBars == false and db.hideBlizzard ~= false)
+    if park then
+        self:ParkBlizzard()
+    else
+        self:RestoreBlizzard()
+    end
+
+    -- 背包条我们从来不替代，所以它只看自己的开关。
+    if db.hideBagBar ~= false then
+        M.blizzard.Park("BagsBar")
+        M.blizzard.Park("MainMenuBarBackpackButton")
+    end
 
     local count = BarCount()
     -- 姿态条默认锚点先跟着当前条数算好，再走下面的逐条分支（见 SyncStanceAnchor）。
@@ -942,21 +979,12 @@ function M:Apply()
                     AB.SetupHoverOnly(bar, def.hover and Config().petHover ~= false)
                 end
             elseif def.stance then
-                -- 姿态条同理，但两条退路都要把收养的按钮还给暴雪 —— 否则它们留在我们藏起来的
-                -- 框体里，原生姿态条就成了一条空壳（玩家直接没法变形态）：
-                --   ① 玩家关掉自绘动作条；② 这个职业根本没有形态（NumShapeshiftForms = 0）。
-                if own and AB.StanceFormCount() > 0 then
-                    AB.EnsureStanceAdoption(bar)
-                    -- 条数刚变过也可能走到这里（面板改「显示动作条数量」只调 Apply）：
-                    -- 锚点由 SyncStanceAnchor 重算，必须再摆一次，否则姿态条还停在旧位置、
-                    -- 和长出来的 Bar4 叠在一起。
-                    AB.PositionBar(bar)
-                    AB.SetBarShown(bar, true)
-                    -- 和宠物条同一套"平时 0.3 / 悬停 1"（见 SetupHoverOnly）。
-                    AB.SetupHoverOnly(bar, def.hover and Config().stanceHover ~= false)
-                else
-                    AB.SetBarShown(bar, false)
-                    AB.ReleaseStance(bar)
+                -- 两条退路都要把收养的按钮还给暴雪 —— 否则它们留在我们藏起来的框体里，
+                -- 原生姿态条就成了一条空壳（玩家直接没法变形态）。见 ApplyStanceBar。
+                local ok, err = pcall(ApplyStanceBar, bar, own, def)
+                if not ok and not M.stanceFailWarned then
+                    M.stanceFailWarned = true
+                    ns:Print("姿态条应用失败：" .. tostring(err))
                 end
             else
                 AB.SetBarShown(bar, own and def.index <= count)
@@ -972,20 +1000,6 @@ function M:Apply()
             AB.ReleaseBar(entry)
         end
         if AB.leaveVehicle then pcall(AB.leaveVehicle.frame.Hide, AB.leaveVehicle.frame) end
-    end
-
-    -- 暴雪的框体只在有东西替代它们（或者玩家就是想藏）时才被收起来。
-    local park = own or (db.ownBars == false and db.hideBlizzard ~= false)
-    if park then
-        self:ParkBlizzard()
-    else
-        self:RestoreBlizzard()
-    end
-
-    -- 背包条我们从来不替代，所以它只看自己的开关。
-    if db.hideBagBar ~= false then
-        M.blizzard.Park("BagsBar")
-        M.blizzard.Park("MainMenuBarBackpackButton")
     end
 
     if own and not announced then

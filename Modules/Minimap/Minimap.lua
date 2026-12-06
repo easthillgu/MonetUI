@@ -155,6 +155,10 @@ local function WarnOnce(topic, message)
     ns:Print(message)
 end
 
+--- 只压 alpha 的那一档（微型菜单 / 时钟）要收几层鼠标。微型菜单是 `MicroMenu` → 12 颗按钮
+--- （第 1 层）→ 按钮里的子件（第 2 层）；0 只关根框，而根框关鼠标挡不住子按钮。
+local ALPHA_ONLY_MUTE_DEPTH = 2
+
 --- 记录对象在套用皮肤前的状态。重复套用不能覆盖原值，否则「关掉开关」还原的
 --- 就是我们自己改过的 0 了。
 local function RememberObject(obj)
@@ -176,6 +180,11 @@ end
 local function RestoreObject(obj)
     local state = original and original.objects[obj]
     if not state then return end
+    -- 压 alpha 的条目连带收过鼠标（见 HideObject 的 alphaOnly 分支），还原时一并放开；
+    -- 受限窗口里 EnableMouse 会被拒，排到脱战再补一次。
+    if Marked(obj, "muiMuted") and not Widget:Unmute(obj, { depth = ALPHA_ONLY_MUTE_DEPTH }) then
+        Queue("skin")
+    end
     if state.alpha ~= nil and obj.SetAlpha then pcall(obj.SetAlpha, obj, state.alpha) end
     if state.shown ~= nil and obj.SetShown then pcall(obj.SetShown, obj, state.shown) end
 end
@@ -213,6 +222,7 @@ local function HookShow(obj, entry)
         end
         if alphaOnlyFor(entry) then
             pcall(self.SetAlpha, self, 0)
+            if not Widget:Mute(self, { depth = ALPHA_ONLY_MUTE_DEPTH }) then Queue("skin") end
         else
             pcall(self.Hide, self)
             pcall(self.SetAlpha, self, 0)
@@ -226,6 +236,12 @@ local function HideObject(obj, entry)
     RememberObject(obj)
     if alphaOnlyFor(entry) then
         pcall(obj.SetAlpha, obj, 0)
+        -- **alpha 0 ≠ 点不到**（2026-12-06 作者实测：主菜单那一排看不见，点空屏照样开面板）。
+        -- 这一档为了代点坞必须保持 `IsVisible() = true`（`SECURE_ACTIONS.click` 只查访问约束与
+        -- 禁用面，不查可见），所以不能 Hide；鼠标只能单独收 —— 全仓唯一原语 `Widget:Mute`
+        -- （它顺带写 alpha 0，与本分支同值；改前状态记在旁表，Unmute 能还原）。
+        -- 战斗中受保护按钮的 EnableMouse 会被拒，排到脱战补一次。
+        if not Widget:Mute(obj, { depth = ALPHA_ONLY_MUTE_DEPTH }) then Queue("skin") end
     else
         if InCombat() and obj.IsProtected and obj:IsProtected() then
             Queue("skin")

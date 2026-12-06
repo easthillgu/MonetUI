@@ -899,6 +899,29 @@ local function FlushParkGeometry()
     return true
 end
 
+--- 停靠还成不成立：我们的锚点唯一，就是 `TOPLEFT = UIParent 的 BOTTOMRIGHT + (1,-1)`。
+--- **暴雪自己会把锚点顶回去**：EditMode 的 `ApplySystemAnchor`（`EditModeSystemTemplates.lua:367`）
+--- 先 `ClearAllPoints` 再按布局 `SetPoint`，换区 / 进出副本 / 布局刷新都会跑一遍。被顶回来之后我们压的
+--- alpha 0 还留在原地 —— 玩家看到的就是"框看不见，悬停有提示、点击能选中"（2026-12-06 副本里实测）。
+--- 判据读**锚点本身**，不读 `GetLeft()`：后者返回的是"物理像素 ÷ 该框自身有效缩放"，
+--- 和 `UIParent:GetRight()`（÷ UI 缩放）不是同一把尺子，UI 缩放 ≠ 1 时会每秒误判成"被顶回来"。
+--- 读不到（隐藏 / 机密 / forbidden）一律当"没法判断"，不动手：看不见的框本来就收不到鼠标。
+local function ParkedGeometryLost(frame)
+    if type(frame.GetNumPoints) ~= "function" or type(frame.GetPoint) ~= "function" then return false end
+    local okN, n = pcall(frame.GetNumPoints, frame)
+    if not okN or type(n) ~= "number" or not Secrets.CanRead(n) then return false end
+    local ui = _G.UIParent
+    if not ui then return false end
+    if n ~= 1 then return true end          -- 被加了第二个锚点 = 已经不是我们那套了
+    local okP, anchor, relativeTo, relativePoint = pcall(frame.GetPoint, frame, 1)
+    if not okP or type(anchor) ~= "string" or not Secrets.CanRead(anchor) then return false end
+    if relativeTo ~= ui then return true end
+    if type(relativePoint) ~= "string" or not Secrets.CanRead(relativePoint) then return false end
+    if relativePoint ~= "BOTTOMRIGHT" then return true end
+    -- 锚点、参照框、参照点都对上就是我们的那一个（x=1 / y=-1 只影响贴边 1px，不值得再读）。
+    return anchor ~= "TOPLEFT"
+end
+
 --- 藏掉暴雪的团队/小队框。**不写字段、不挂 OnShow 钩子、也不 Hide()**：这些都会把框标脏，
 --- 之后它自己的 CompactUnitFrame_UpdateHealthColor 比较机密颜色分量就会抛
 --- "attempt to compare local 'oldR' (a secret number value…)"。所以只做 **alpha 0 + 关鼠标**（同 MainActionBar，实测干净）。
@@ -1177,12 +1200,26 @@ end
 local MUTE_ROOTS = { "CompactPartyFrame", "PartyFrame",
                      "CompactRaidFrameContainer", "CompactRaidFrameManager" }
 
+--- 每秒复核一次"搬出屏幕"还成不成立（4 个根框 × 一次 GetNumPoints/GetPoint，代价可忽略）。
+--- 只认 `parked` 且不在待补账里的框：待补的由下面那次 flush 搬，不重复写。
+local function ReassertParkedGeometry()
+    for _, name in ipairs(MUTE_ROOTS) do
+        local f = _G[name]
+        if f and parked[f] and not geometryPending[f] and ParkedGeometryLost(f) then
+            ParkGeometry(f)
+        end
+    end
+end
+
 local function StartMuteTicker()
     StopMuteTicker()
     if type(ns.Scheduler) ~= "table" or type(ns.Scheduler.Every) ~= "function" then return end
     local slow = 0
     muteTicker = ns.Scheduler:Every(1000, function()
         slow = slow + 1
+        -- 停靠复核**每拍都做**（脏标记那套管的是"子件鼠标"，管不了"锚点被暴雪顶回去"）。
+        -- 受限窗口里不写受保护几何，留着解禁后由这里补。
+        if not Restricted() then ReassertParkedGeometry() end
         if not muteDirty and slow < MUTE_SLOW then return end
         -- 受限窗口里 SetAlpha / EnableMouse 都会被拒（受保护框），扫了白扫 + 刷日志；脏标记留着，脱战后那一拍补做。
         if Restricted() then return end

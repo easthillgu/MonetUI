@@ -66,6 +66,15 @@ local parkedList = {}
 local parkSubId
 local Restore
 
+--- 这个框的 alpha 现在还是我们压的 0 吗？读得到且 > 0 = 暴雪把它顶回来了。
+--- 机密值一律不做比较（值级前置），读不到就当"没被顶回来"，不动手。
+local function AlphaBackUp(frame)
+    if type(frame.GetAlpha) ~= "function" then return false end
+    local ok, alpha = pcall(frame.GetAlpha, frame)
+    if not ok or type(alpha) ~= "number" or not Secrets.CanRead(alpha) then return false end
+    return alpha > 0
+end
+
 local function KeepParked()
     for i = #parkedList, 1, -1 do
         local frame = parkedList[i]
@@ -80,11 +89,16 @@ local function KeepParked()
                 -- ParkBag 那条路：暴雪把它 Show 回来就再藏一次。它不是受保护动作条，
                 -- 六类限制里也必须补压，否则副本/聊天窗口会露出原背包条。
                 if frame:IsShown() then pcall(frame.Hide, frame) end
-            elseif not Locked() and frame:GetAlpha() > 0 then
-                -- 暴雪在变形 / 载具 / 翻页之后把 alpha 顶回来了：再压一次（子树鼠标顺带复检，
-                -- 新池化出来的按钮也在这一步被关掉）。
-                Widget:Mute(frame, { depth = 2 })
-                KillPagerMouse(frame)
+            elseif AlphaBackUp(frame) then
+                -- 暴雪在变形 / 载具 / 翻页之后把 alpha 顶回来了。
+                -- **alpha 不受保护**，受限窗口里也写得动 ⇒ 先压住视觉，否则玩家整条暴雪动作条
+                -- 又看见（2026-12-06 副本里实测）。鼠标是受保护项，只能等脱战后在这里补
+                -- （子树顺带复检，新池化出来的按钮也在这一步被关掉）。
+                pcall(frame.SetAlpha, frame, 0)
+                if not Locked() then
+                    Widget:Mute(frame, { depth = 2 })
+                    KillPagerMouse(frame)
+                end
             end
         end
     end
@@ -103,9 +117,19 @@ end
 local function Park(name)
     local frame = _G[name]
     if not frame or GetFFD(frame).parked then return false end
-    if not Widget:Mute(frame, { depth = 2 }) then return false end
-    GetFFD(frame).parked = true
-    GetFFD(frame).name = name
+    local data = GetFFD(frame)
+    -- Park 之前那份 alpha 单独记：`Widget:Mute` 在受限窗口里整体跳过（战斗里直接 return false），
+    -- 下面只压 alpha 时它的 muiMuteAlpha 根本没写；而且下一次 Mute 成功时记下的是我们先压的 0。
+    -- 所以归还一律以这份为准（见 Restore）。
+    local okAlpha, alpha = pcall(frame.GetAlpha, frame)
+    if okAlpha and type(alpha) == "number" and Secrets.CanRead(alpha) then data.alpha = alpha end
+    if not Widget:Mute(frame, { depth = 2 }) then
+        -- 受限窗口（战斗）：Mute 整段跳过，但 **alpha 不受保护** —— 先把视觉压住，
+        -- 鼠标交给 0.5 秒的 KeepParked 在脱战后补（受保护框的 EnableMouse 战斗中必被拒）。
+        pcall(frame.SetAlpha, frame, 0)
+    end
+    data.parked = true
+    data.name = name
 
     -- **一律留在暴雪的父链上，只做"看不见 + 不吃鼠标"。**
     --
@@ -191,9 +215,15 @@ Restore = function(name)
         end
         Mark(frame, "hidden", nil)
         data.alpha = nil
-    elseif not Widget:Unmute(frame, { depth = 2 }) then
-        return false
+    else
+        -- Mute 成功过就由它把鼠标还原；但 alpha 一律按 Park 之前那份写回 ——
+        -- 受限窗口里我们先压过 0（见 Park），Mute 之后记下的 muiMuteAlpha 就是那个 0。
+        if Marked(frame, "muiMuted") and not Widget:Unmute(frame, { depth = 2 }) then
+            return false
+        end
+        if not pcall(frame.SetAlpha, frame, data.alpha or 1) then return false end
     end
+    data.alpha = nil
     data.parked = nil
     data.name = nil
     data.restoring = nil

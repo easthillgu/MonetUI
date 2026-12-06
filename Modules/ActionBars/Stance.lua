@@ -52,12 +52,20 @@ local STANCE_VISIBILITY = "[petbattle][overridebar][vehicleui][possessbar] hide;
 
 --- 当前职业有几个形态（德鲁伊 3、死骑 3、战士 3、盗贼 1、猎人/牧师 0…）。
 --- 0 就是"这个职业没有姿态条"：我们的条不显示，暴雪的壳也放开（它本来就是空的）。
+--- 上一次读到的形态数：读不到时沿用，绝不让机密数流进调用点的 `> 0` 比较。
+local lastForms = 0
+
 local function StanceFormCount()
     -- 本客户端只有复数那个全局（`GetNumShapeshiftForms`，实机返回 3）；单数名不存在。
-    if not GetNumShapeshiftForms then return 0 end
+    if not GetNumShapeshiftForms then return lastForms end
     local ok, count = pcall(GetNumShapeshiftForms)
-    if ok and type(count) == "number" then return count end
-    return 0
+    -- **`type()` 判不出机密**：机密数字的 type 照样是 "number"，而调用点的 `count > 0`
+    -- 是机密值比较，会抛（dev 版 EventBus 把回调里的错吞成一条聊天提示，日志里一条红字都没有）。
+    -- 读不到就沿用上一次：返回 0 会让 Apply 走"还给暴雪"那条路，姿态条整体换回原生样子。
+    if ok and type(count) == "number" and Secrets.CanRead(count) then
+        lastForms = count
+    end
+    return lastForms
 end
 
 --- 把暴雪 StanceButton1..10 收养进我们自己的条。**幂等**：重复调用只是按当前尺寸重摆一遍，
