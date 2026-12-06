@@ -3,6 +3,27 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.13.23 (2026-12-06)
+
+- Fix (instances): party/raid frames that were faded off-screen could end up "invisible but
+  still hoverable and clickable" after the EditMode anchor system pushed parked frames back to
+  their default anchor on zone change or encounter entry. A one-second watch now re-checks the
+  four root frames' anchors through `GetPoint()` (not `GetLeft()`) and re-parks them when moved
+  back.
+- Action bars: the Blizzard bars are parked before the per-bar configuration runs, so an error in
+  the stance-bar step no longer skips parking entirely. The stance branch is extracted into its
+  own `pcall`-wrapped step. Park now records the pre-park alpha and restores that value on
+  Restore; when the mute fails it still marks parked and presses alpha to 0.
+- Blizzard action bar / stance bar frames: alpha is re-pushed to 0 unconditionally (alpha is not
+  a protected aspect); turning the mouse off still waits until combat ends.
+- Stance bar: the form count falls back to the last known value when unreadable, gated through
+  `Secrets.CanRead` (secret numbers still report as `number`).
+- Minimap: entries muted by alpha-only (micro menu, clock) now take their mouse input away two
+  levels deep, so child buttons are not still clickable through a faded frame; restore releases
+  the mouse as well, retried after combat if it was blocked.
+- Health tick marks: their 1 px width now snaps to the pixel grid instead of using a raw unit,
+  which stayed soft at lower UI scales.
+
 ## 0.13.22 (2026-12-06)
 
 - Stability (combat): party and raid member frames are no longer written to at all — no alpha, region or
