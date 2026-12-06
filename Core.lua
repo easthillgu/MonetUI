@@ -39,6 +39,10 @@ local DEFAULTS = {
     -- 与动作条共用 ns.Layout.bottom。true = 已处理过，不再重复新建布局。
     init = {
         chatAligned = false,
+        layoutSeed = 0,
+        -- 首次接入确认：玩家在欢迎框里点过「应用布局」才置 true；此前不自动对齐布局。
+        -- 老存档 chatAligned=true 视为已确认，不再打扰。
+        confirmed = false,
     },
     -- 模块默认开关由 Utils/ModuleDefs.lua 在加载期投影进来（唯一来源）；
     -- 不要再在这里手写第二份名单，漏一项就会回到 "nil 当开" 的隐式默认。
@@ -1253,7 +1257,12 @@ RegisterCommand({ "init" }, {
     if not (ns.Init and ns.Init.Status) then
         ns:Print("启动前置层没加载：检查 MonetUI.toc 里 Init.lua 是否在 Core.lua 之前。")
     elseif string.lower(rest or "") == "run" then
-        ns:DB().init.chatAligned = false
+        -- 手动触发等同主动确认：记标记、关掉还开着的欢迎框，再强制重跑对齐。
+        local db = ns:DB().init
+        db.confirmed = true
+        if ns.Init.DismissConfirm then ns.Init:DismissConfirm() end
+        db.chatAligned = false
+        db.layoutSeed = 0
         local _, why = ns.Init:AlignChatBottom(true)
         ns:Print("启动设置：" .. tostring(why))
     else

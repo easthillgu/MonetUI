@@ -101,12 +101,45 @@ check("自动对齐有次数上限与兜底",
 
 -- ⑥ 11-10 实机判例：布局被删 / 换账号后，存档里残留的 chatAligned=true 会让
 --    init 永远跳过重建（表现：标记已对齐、lastAlign=未运行、聊天框回到 145）。
-check("幂等 = 标记 + 布局仍在，且布局丢失时清标记重建",
+check("幂等 = 标记 + 布局仍在 + 种子版本一致，布局丢失时清标记重建",
     init:find("db%.chatAligned and HasAlignedLayout") ~= nil
     and init:find("db%.chatAligned%s*=%s*false") ~= nil
-    and init:find("db%.chatAligned and layoutExists") ~= nil)
+    and init:find("db%.layoutSeed == self%.SETUP%.layoutSeed") ~= nil)
 check("/mui init status 会报告对齐布局是否存在",
     init:find("HasAlignedLayout%(self%.SETUP%.chatLayoutName%)") ~= nil)
+
+-- ⑥b 布局种子：系统补丁（聊天框 / 法术计时器 / 失控警报）从预设整套重建，
+--    老种子布局先删掉再整套重建；种子版本落 DB。冷却查看器是框架托管帧，不进本补丁。
+check("种子补丁覆盖 TimerBars 与 LossOfControl 锚点/设置",
+    init:find("layoutSeedPatches") ~= nil
+    and init:find("TimerBars") ~= nil and init:find("LossOfControl") ~= nil
+    and init:find("relativeTo = \"StanceBar\"") ~= nil)
+check("低层级落盘 SaveLayouts + OnLayoutAdded，种子号落 DB",
+    init:find("em%.SaveLayouts") ~= nil
+    and init:find("OnLayoutAdded") ~= nil
+    and init:find("db%.layoutSeed = seed") ~= nil
+    and core:find("layoutSeed%s*=%s*0") ~= nil)
+
+-- ⑥c 首次接入确认门：未确认先弹自建欢迎框，点「应用布局」才写 confirmed 并跑对齐；
+--    稍后本次跳过、下次再弹。老存档 chatAligned=true 兜底视为已确认，不再打扰。
+check("DEFAULTS.init 带 confirmed=false",
+    core:find("init = {") ~= nil and core:find("confirmed%s*=%s*false") ~= nil)
+check("Init 有自建欢迎框与确认/稍后两路",
+    init:find("function Init:ShowWelcomeConfirm%(onAccept%)") ~= nil
+    and init:find("function Init:DismissConfirm%(%)") ~= nil
+    and init:find("init%.confirmed = true") ~= nil
+    and init:find("isConfirmed%(db%)") ~= nil)
+check("老存档 chatAligned=true 兜底视为已确认",
+    init:find("db%.confirmed == true or db%.chatAligned == true") ~= nil)
+check("确认门不依赖暴雪 StaticPopup（本客户端无该接口）",
+    init:find("StaticPopup") == nil)
+check("欢迎框是自建面板，确认后再跑对齐",
+    init:find('Widget:CreateFrame%("MonetUIInitConfirm"') ~= nil
+    and init:find("isConfirmed%(ns:DB%(%)%.init%) then") ~= nil
+    and init:find("self:ShowWelcomeConfirm%(try%)") ~= nil)
+check("/mui init run 主动触发等同确认",
+    core:find("db%.confirmed = true") ~= nil
+    and core:find("DismissConfirm") ~= nil)
 
 -- ⑦ 版本单一数据源：0.13.0 / 0.13.1 发版漏改 Core 的硬编码 0.12.0，
 --    启动横幅与 /mui status 报旧版本。ns.version 必须从 TOC 元数据读。

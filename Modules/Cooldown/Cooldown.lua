@@ -512,7 +512,9 @@ end
 -- 12.x 的冷却管理器（编辑模式里那一项）会在玩家框附近自己画一排技能图标 + 冷却扫描 ——
 -- 实机就是"player 框架下面一堆带冷却的技能图标，查不到来源"。它是 Blizzard_CooldownViewer
 -- 这个 **LoD 包**里的独立帧（不是动作按钮、也不是动作条），既不在我们的条上，也不受我们的
--- 冷却接管影响，所以看起来像幽灵。这里把这四块压掉（模块关掉时再放回来）。
+-- 冷却接管影响，所以看起来像幽灵。这里把这四块压掉（模块关掉时再放回来）；
+-- **玩家在暴雪设置里主动开启冷却管理器时不压** —— 否则刚勾上就被 2 秒补扫压回 alpha 0，
+-- 表现成「已经打开了却看不到内容」（2026-12-06 作者判例）。
 --
 -- **只压 alpha + 关鼠标（`Widget:Mute`），绝不 `Hide()`、绝不挂脚本钩子。**
 -- 2026-12-06 实机判例（只有 MonetUI + WoWBridge + WuxianWorkshop 在场，3 分钟 10 条红字）：
@@ -531,6 +533,36 @@ local VIEWER_FRAMES = {
     "BuffBarCooldownViewer",     -- 条式增益
 }
 
+local VIEWER_CVAR = "cooldownViewerEnabled"
+local SHOW_VIEWER_SETTING = type(Enum) == "table" and Enum.EditModeAccountSetting
+    and Enum.EditModeAccountSetting.ShowCooldownViewer or nil
+
+--- 玩家是否在暴雪自己的设置里主动开了冷却管理器：两道门任一为真就不再压制。
+--- ① `cooldownViewerEnabled` CVar —— 暴雪 CooldownViewerMixin:UpdateShownState 拿它当总闸
+---    （EditMode.xml 的 `shouldEnableCVarName` 也指向它）；关着时压了也没内容。
+--- ② 编辑模式「显示冷却管理器」勾选 —— `C_EditMode.GetAccountSettings()` 里 setting=28、value=1。
+--- 只读 C_* API，不碰 `EditModeManagerFrame:GetAccountSettingValueBool`（暴雪 Lua 方法，
+--- 从我们的执行环境读它等于把那块受保护 UI 标脏，正是本段一直在躲的坑）。
+local function ViewerEnabledByPlayer()
+    if type(C_CVar) == "table" and type(C_CVar.GetCVarBool) == "function" then
+        local ok, on = pcall(C_CVar.GetCVarBool, VIEWER_CVAR)
+        if ok and on then return true end
+    end
+    if SHOW_VIEWER_SETTING and type(C_EditMode) == "table"
+        and type(C_EditMode.GetAccountSettings) == "function" then
+        local ok, settings = pcall(C_EditMode.GetAccountSettings)
+        if ok and type(settings) == "table" then
+            for _, info in pairs(settings) do
+                if type(info) == "table" and info.setting == SHOW_VIEWER_SETTING
+                    and info.value == 1 then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 local function ParkViewer(frame)
     if not frame then return end
     Mark(frame, "viewerParked", true)
@@ -545,10 +577,17 @@ local function UnparkViewer(frame)
     Widget:Unmute(frame, { depth = math.huge, combat = "write" })
 end
 
---- 把这几块压下去。**幂等**：每拍重写一次 alpha，编辑模式应用布局后又被显出来也能压回去。
+--- 按玩家在暴雪设置里的选择压制/放还这几块。**幂等**：每拍重写一次 alpha，
+--- 编辑模式应用布局后又被显出来也能压回去；玩家主动开了就 Unpark（恢复 alpha 与鼠标）。
 function M:HideBlizzardViewer()
+    local show = ViewerEnabledByPlayer()
     for i = 1, #VIEWER_FRAMES do
-        ParkViewer(_G[VIEWER_FRAMES[i]])
+        local frame = _G[VIEWER_FRAMES[i]]
+        if show then
+            UnparkViewer(frame)
+        else
+            ParkViewer(frame)
+        end
     end
 end
 
@@ -561,7 +600,8 @@ end
 -- LoD 补扫：登录时这个包多半还没加载，得等它出现（也可能玩家第一次进副本才加载，所以不设放弃期限）。
 -- 用 Scheduler 而不是 `Widget:PollWatch(UIParent, ...)` —— 后者会给 UIParent 挂 OnShow/OnHide，
 -- 等于为了等四个框去污染最不该碰的那个框。
--- 2 秒一拍的全部成本：4 次 `_G` 查表（包没加载时到此为止）+ 包加载后 4 次幂等 Mute。
+-- 2 秒一拍的全部成本：1 次 CVar 读 + 1 次设置表读 + 4 次 `_G` 查表（包没加载时到此为止）
+-- + 包加载后 4 次幂等 Mute/Unmute；玩家中途勾开冷却管理器，最迟 2 秒内放还。
 local viewerScanId
 
 local function StopViewerScan()

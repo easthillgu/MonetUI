@@ -18,9 +18,10 @@
 -- 整条执行被带脏（AGENTS / HANDOFF §3.1 的 taint 链）。
 --
 -- 因此这里走的是暴雪自己的官方路径：C_EditMode 的「另存布局」流程
--- （EditModeManagerFrame:MakeNewLayout → SaveLayouts → OnLayoutAdded），
--- 把当前预设深拷贝成一份玩家布局、只改 ChatFrame 一个系统的一条 anchorInfo，
--- 然后激活。全程不对任何系统帧 SetPoint、不覆写暴雪方法、不改预设表。
+-- （清旧同名 → 插进 layoutInfo → EditModeManagerFrame:SaveLayouts → OnLayoutAdded），
+-- 把当前预设深拷贝成一份玩家布局、只改种子里列的系统锚点 / 设置，然后激活。
+-- 不走 MakeNewLayout：它内部依赖仅在进入编辑模式后才建成的下拉索引表，headless
+-- 登录当拍为 nil 会直接抛错。全程不对任何系统帧 SetPoint、不覆写暴雪方法、不改预设表。
 
 local ADDON_NAME, ns = ...
 
@@ -35,6 +36,28 @@ Init.SETUP = {
     chatLayoutName = "MonetUI",
     -- 聊天框左边距沿用暴雪当前预设，不改水平位置。
     keepChatOffsetX = true,
+    -- 布局种子版本：改锚点 / settings 表就 +1。老版本生成的同名布局会从预设整套重建，
+    -- 不会在原位只补两条（玩家对其他系统的手动拖动也一并回到预设基准）。
+    layoutSeed = 4,
+    -- 种子补丁（2026-12-06 从已保存的 MonetUI 布局在线采回，pre-scale 存储口径）。
+    -- 只列需要偏离预设的系统；其余系统深拷贝「现代」预设原样继承。
+    -- anchor 缺省字段沿用预设；settings 按 setting 号原地更新，缺则追加。
+    --
+    -- 冷却查看器（system=20）不进本补丁：前三条（Essential/Utility/BuffIcon）是
+    -- FrameManager 托管帧，isInDefaultPosition 时被 BottomManagedFrameContainer 收走统一
+    -- 排版，anchorInfo 被忽略；脱离托管要把该标志置 false，而这是污染判例明令禁止代写
+    -- 的脏值（写脏整条编辑模式执行链）。位置/外观交回引擎容器与玩家编辑模式拖动，模块只
+    -- 保留 Cooldown.lua 的开关两道门（开则放还、关则静音压制）。
+    layoutSeedPatches = {
+        TimerBars = {
+            anchor = { point = "TOP", relativeTo = "UIParent", relativePoint = "TOP", offsetX = 0, offsetY = -62 },
+            settings = { [0] = 0 },
+        },
+        LossOfControl = {
+            anchor = { point = "BOTTOMLEFT", relativeTo = "StanceBar", relativePoint = "BOTTOMRIGHT", offsetX = 3.4, offsetY = 19 },
+            settings = { [0] = 2 },
+        },
+    },
 }
 
 Init.reason = "未运行"
@@ -308,38 +331,138 @@ function Init:Geometry()
     return out
 end
 
---- 是否已有我们另存的布局（防止重复新建）。
-local function HasAlignedLayout(name)
+--- 按名找我们另存的布局，返回 (数组索引, layoutInfo)；找不到返回 nil。
+local function FindLayout(name)
     local em = _G.EditModeManagerFrame
     if not em or type(em.layoutInfo) ~= "table"
-        or type(em.layoutInfo.layouts) ~= "table" then return false end
-    for _, layout in ipairs(em.layoutInfo.layouts) do
-        if type(layout) == "table" and layout.layoutName == name then return true end
+        or type(em.layoutInfo.layouts) ~= "table" then return nil end
+    for index, layout in ipairs(em.layoutInfo.layouts) do
+        if type(layout) == "table" and layout.layoutName == name then return index, layout end
     end
-    return false
+    return nil
 end
 
---- ② 一次性设置：把聊天框底边对齐到 SETUP.bottom。
----    force=true 时忽略「已对齐」标记（`/mui init run` 手动重跑）。
+--- 是否已有我们另存的布局（防止重复新建）。
+local function HasAlignedLayout(name)
+    return FindLayout(name) ~= nil
+end
+
+--- 是否已经过接入确认：新标记 confirmed；老存档 chatAligned=true 兜底视为已确认，不再打扰。
+local function isConfirmed(db)
+    return db and (db.confirmed == true or db.chatAligned == true)
+end
+
+--- 首次接入欢迎框：自建面板，不碰暴雪 StaticPopup（本客户端无该接口）。
+--- 纯自建框体，脚本槽挂在我们自己的按钮上；不写任何暴雪对象字段。
+local confirmDialog
+local function BuildConfirmDialog()
+    if confirmDialog then return confirmDialog end
+    local Widget = ns.Widget
+    local panel = Widget:CreateFrame("MonetUIInitConfirm", _G.UIParent, 340, 176, "BackdropTemplate")
+    panel:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 0)
+    panel:EnableMouse(true)
+    Widget:Theme(panel, { thickness = 1, bgAlpha = 0.92 })
+
+    local title = Widget:Font(panel, 14, "pixel", "highlight", "LEFT")
+    title:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, 16)
+    title:SetText("欢迎使用 MonetUI")
+
+    local body = Widget:Font(panel, 12, "pixel", "neutral", "LEFT")
+    body:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, 12)
+    body:SetPoint("RIGHT", panel, "RIGHT", -16, 0)
+    body:SetWordWrap(true)
+    body:SetText("将按内置基准另存一份编辑模式布局，对齐聊天框与动作条底边。\n也可稍后输入 /mui init run 重新应用。")
+
+    local Skin = ns.Skin
+    local accept = _G.CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    accept:SetSize(116, 26)
+    accept:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -16, 16)
+    accept:SetText("应用布局")
+    if Skin then pcall(Skin.Button, Skin, accept, { size = 12, textKey = "bright" }) end
+
+    local later = _G.CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    later:SetSize(92, 26)
+    later:SetPoint("BOTTOMRIGHT", accept, "BOTTOMLEFT", -10, 0)
+    later:SetText("稍后")
+    if Skin then pcall(Skin.Button, Skin, later, { size = 12 }) end
+
+    panel.accept = accept
+    panel.later = later
+    confirmDialog = panel
+    return panel
+end
+
+--- 弹出首次接入确认框；onAccept 在玩家点「应用布局」后跑对齐。「稍后」本次跳过、下次登录再弹。
+function Init:ShowWelcomeConfirm(onAccept)
+    local dlg = BuildConfirmDialog()
+    dlg.accept:SetScript("OnClick", function()
+        dlg:Hide()
+        ns:DB().init.confirmed = true
+        if onAccept then onAccept() end
+    end)
+    dlg.later:SetScript("OnClick", function()
+        dlg:Hide()
+        self.lastAlign = "跳过：等待接入确认"
+    end)
+    dlg:Show()
+end
+
+--- 关掉欢迎框（手动 `/mui init run` 走主动确认时调用）。
+function Init:DismissConfirm()
+    if confirmDialog then confirmDialog:Hide() end
+end
+
+
+--- 把一条种子补丁套到某个系统的 systemInfo 上。只动 anchorInfo 与 settings，
+--- 不碰 isInDefaultPosition 等会被引擎读去判脏的字段（AGENTS 污染判例）。
+local function PatchSystem(system, seed)
+    if type(system) ~= "table" then return false end
+    if seed.anchor and type(system.anchorInfo) == "table" then
+        local a = system.anchorInfo
+        if seed.anchor.point ~= nil then a.point = seed.anchor.point end
+        if seed.anchor.relativeTo ~= nil then a.relativeTo = seed.anchor.relativeTo end
+        if seed.anchor.relativePoint ~= nil then a.relativePoint = seed.anchor.relativePoint end
+        if seed.anchor.offsetX ~= nil then a.offsetX = seed.anchor.offsetX end
+        if seed.anchor.offsetY ~= nil then a.offsetY = seed.anchor.offsetY end
+    end
+    if seed.settings then
+        system.settings = system.settings or {}
+        for setting, value in pairs(seed.settings) do
+            local entry
+            for _, e in ipairs(system.settings) do
+                if type(e) == "table" and e.setting == setting then entry = e break end
+            end
+            if entry then
+                entry.value = value
+            else
+                table.insert(system.settings, { setting = setting, value = value })
+            end
+        end
+    end
+    return true
+end
+
+--- ② 一次性设置：把三系统（聊天框 / 法术计时器 / 失控警报）按种子落进另存布局。
+---    底版永远深拷贝预设；老版本生成的同名布局先删掉再整套重建。
+---    force=true 时忽略「种子已是最新」标记（`/mui init run` 手动重跑）。
 function Init:AlignChatBottom(force)
     local db = ns:DB().init
     local name = self.SETUP.chatLayoutName
+    local seed = self.SETUP.layoutSeed
 
     -- 幂等标记必须和布局实际存在性一起判（11-10 实机）：布局被玩家/编辑模式删掉，
     -- 或换账号后（Account 布局不共享），单看 chatAligned=true 会永久跳过重建，
     -- 表现就是「标记已对齐、lastAlign=未运行、聊天框却回到 145」。
-    local layoutExists = HasAlignedLayout(name)
-    if not force and db.chatAligned and layoutExists then
-        self.lastAlign = "跳过：已标记对齐且布局仍在"
+    local existingIndex = FindLayout(name)
+    local layoutExists = existingIndex ~= nil
+    local upToDate = layoutExists and db.layoutSeed == seed
+    if not force and upToDate then
+        self.lastAlign = "跳过：布局已是当前种子"
         return false, self.lastAlign
     end
     if db.chatAligned and not layoutExists then
         db.chatAligned = false   -- 布局不在，清标记让本次重建
-    end
-    if layoutExists then
-        db.chatAligned = true
-        self.lastAlign = "跳过：布局 " .. name .. " 已存在"
-        return false, self.lastAlign
+        db.layoutSeed = 0
     end
     if (_G.InCombatLockdown and _G.InCombatLockdown())
         or (_G.UnitAffectingCombat and _G.UnitAffectingCombat("player")) then
@@ -348,8 +471,9 @@ function Init:AlignChatBottom(force)
     end
 
     local C, em = _G.C_EditMode, _G.EditModeManagerFrame
-    if not (C and em and type(em.MakeNewLayout) == "function"
-        and type(em.GetActiveLayoutInfo) == "function" and _G.Enum
+    if not (C and em and type(em.SaveLayouts) == "function"
+        and type(em.GetActiveLayoutInfo) == "function"
+        and type(C.OnLayoutAdded) == "function" and _G.Enum
         and _G.Enum.EditModeSystem and _G.Enum.EditModeLayoutType) then
         self.lastAlign = "跳过：编辑模式 API 未就绪"
         return false, self.lastAlign
@@ -360,20 +484,51 @@ function Init:AlignChatBottom(force)
         self.lastAlign = "跳过：布局数据未就绪"
         return false, self.lastAlign
     end
-    -- 只在预设布局上另存：玩家已经在用自定义布局时，不替他改整套布局。
-    if cur.layoutType ~= _G.Enum.EditModeLayoutType.Preset then
+    -- 不覆盖玩家自定义：激活的是别的 Account/Character 布局时，不替他改整套布局。
+    -- 激活的是我们自己那份旧种子布局除外 —— 下面会删掉重建。
+    local activeIsOurs = layoutExists and cur.layoutName == name
+    if cur.layoutType ~= _G.Enum.EditModeLayoutType.Preset and not activeIsOurs then
         db.chatAligned = true
-        self.lastAlign = "跳过：当前不是预设布局（不覆盖玩家自定义）"
+        self.lastAlign = "跳过：当前是玩家自定义布局（不覆盖）"
         return false, self.lastAlign
     end
 
-    local newLayout = DeepCopy(cur)
-    newLayout.layoutIndex = nil       -- 用户布局没有这个字段，交给 MakeNewLayout 分配数组位置
+    -- 底版：优先取预设布局，不继承旧 MonetUI 布局里可能残留的偏差；
+    -- 预设列表拿不到才退回当前激活布局。
+    local base
+    if type(em.layoutInfo) == "table" and type(em.layoutInfo.layouts) == "table" then
+        for _, layout in ipairs(em.layoutInfo.layouts) do
+            if type(layout) == "table" and layout.layoutType == _G.Enum.EditModeLayoutType.Preset then
+                base = layout
+                break
+            end
+        end
+    end
+    if not base then base = cur end
+
+    local newLayout = DeepCopy(base)
+    newLayout.layoutIndex = nil       -- 用户布局没有这个字段，插入时按末尾索引分配
+
+    local E = _G.Enum.EditModeSystem
+    local seedMap = {}
+    local patches = self.SETUP.layoutSeedPatches
+    if E then
+        if E.TimerBars and patches.TimerBars then seedMap[E.TimerBars] = patches.TimerBars end
+        if E.LossOfControl and patches.LossOfControl then seedMap[E.LossOfControl] = patches.LossOfControl end
+    end
+
     local chat
     for _, system in ipairs(newLayout.systems) do
-        if type(system) == "table" and system.system == _G.Enum.EditModeSystem.ChatFrame then
-            chat = system
-            break
+        if type(system) == "table" then
+            if system.system == E.ChatFrame then
+                chat = system
+                if type(chat.anchorInfo) == "table" then
+                    -- 只改一条：底边偏移。水平位置、锚点方向沿用预设。
+                    chat.anchorInfo.offsetY = self.SETUP.bottom
+                end
+            elseif seedMap[system.system] then
+                PatchSystem(system, seedMap[system.system])
+            end
         end
     end
     if not chat or type(chat.anchorInfo) ~= "table" then
@@ -381,23 +536,38 @@ function Init:AlignChatBottom(force)
         return false, self.lastAlign
     end
 
-    -- 只改一条：底边偏移。水平位置、锚点方向、其余 58 个系统全部原样继承。
     -- **不要写 systemInfo.isInDefaultPosition**：AGENTS / HANDOFF §3.1 点名它是
     -- 编辑模式会读的脏值，addon 替玩家写会把 secureexecuterange 整条执行带脏
     -- （oldR / outOfRange 机密值报错）。ApplySystemAnchor 用的是 anchorInfo，
     -- 保留预设原值 true 即可，编辑模式里也仍显示「默认位置」。
-    chat.anchorInfo.offsetY = self.SETUP.bottom
 
-    local okMake, makeErr = pcall(em.MakeNewLayout, em, newLayout,
-        _G.Enum.EditModeLayoutType.Account, name, false)
+    -- 低层级持久化：不走 MakeNewLayout —— 它内部依赖 highestLayoutIndexByType 下拉表，
+    -- 该表只在进入编辑模式后才建成，headless 登录当拍为 nil 会直接抛「attempt to index」。
+    -- 复刻它的安全步骤：清掉旧同名 → 插进 layoutInfo → SaveLayouts → OnLayoutAdded。
+    local layouts = em.layoutInfo.layouts
+    for i = #layouts, 1, -1 do
+        if type(layouts[i]) == "table" and layouts[i].layoutName == name then
+            table.remove(layouts, i)
+        end
+    end
+    local newLayoutIndex = #layouts + 1
+    newLayout.layoutType = _G.Enum.EditModeLayoutType.Account
+    newLayout.layoutName = name
+    table.insert(layouts, newLayoutIndex, newLayout)
+
+    local okMake, makeErr = pcall(em.SaveLayouts, em)
+    if okMake then
+        pcall(C.OnLayoutAdded, newLayoutIndex, true, false)
+    end
     if not okMake then
-        self.lastAlign = "失败：MakeNewLayout " .. tostring(makeErr)
+        db.chatAligned = false
+        db.layoutSeed = 0
+        self.lastAlign = "失败：SaveLayouts " .. tostring(makeErr)
         return false, self.lastAlign
     end
 
-    -- 实机判例（2026-11-10）：PLAYER_LOGIN 阶段暴雪布局系统还没就绪，MakeNewLayout
-    -- 不报错、但 C_EditMode.SaveLayouts 会被丢弃（激活布局仍是预设、聊天框回 145）。
-    -- 所以必须以 C API 的读回结果为准，不能只看 pcall 成功。
+    -- 实机判例（2026-11-10）：PLAYER_LOGIN 阶段暴雪布局系统还没就绪，保存会被丢弃
+    -- （激活布局仍是预设、聊天框回 145）。所以必须以 C API 的读回结果为准，不能只看 pcall 成功。
     local okSaved, saved = pcall(C.GetLayouts)
     local persisted = false
     if okSaved and saved and type(saved.layouts) == "table" then
@@ -409,12 +579,14 @@ function Init:AlignChatBottom(force)
         end
     end
     if not persisted then
+        db.chatAligned = false
+        db.layoutSeed = 0
         self.lastAlign = "失败：布局未保存（编辑模式尚未就绪）"
         return false, self.lastAlign
     end
 
-    -- MakeNewLayout 里的 activateNewLayout 依赖 EditModeUnsavedChangesDialog 的状态，
-    -- 早期可能为 false ⇒ 布局存下了却没激活。显式按内部索引激活一次。
+    -- OnLayoutAdded 的 activateNewLayout 早期可能没把布局切过来 ⇒ 存下了却没激活。
+    -- 显式按内部索引激活一次。
     if type(em.layoutInfo) == "table" and type(em.layoutInfo.layouts) == "table" then
         for index, layout in ipairs(em.layoutInfo.layouts) do
             if type(layout) == "table" and layout.layoutName == name then
@@ -426,6 +598,7 @@ function Init:AlignChatBottom(force)
 
     -- 布局确实存下了才打标记，别再建第二份。
     db.chatAligned = true
+    db.layoutSeed = seed
     self.lastAlign = "已另存并激活布局 " .. name
 
     if _G.C_Timer and _G.C_Timer.After then
@@ -447,8 +620,8 @@ end
 --- ③ 放行门闸 + 暴雪侧设置。
 ---    静态基线在文件加载期就已固定，模块不依赖聊天框位置，所以这里先放行
 ---    StartModules（各模块拿到的第一份几何就是最终值，不需要运行期重贴）。
----    聊天框这一项必须等暴雪 EditMode 就绪：实机验证 PLAYER_LOGIN 阶段调
----    MakeNewLayout 会静默丢保存，进世界之后再调才稳定。
+---    布局这一项必须等暴雪 EditMode 就绪：实机验证 PLAYER_LOGIN 阶段保存
+---    会被静默丢弃，进世界之后再调才稳定。
 function Init:Run(onReady)
     self:ApplyStatic()
     self:Prepare()
@@ -478,10 +651,11 @@ function Init:Run(onReady)
     local try
     try = function()
         local db = ns:DB().init
-        if db.chatAligned and HasAlignedLayout(self.SETUP.chatLayoutName) then
+        if db.chatAligned and HasAlignedLayout(self.SETUP.chatLayoutName)
+            and db.layoutSeed == self.SETUP.layoutSeed then
             -- 状态要如实说"这一项已经做完"，否则 `/mui init status` 一直显示「上次对齐：未运行」，
             -- 看着像没做（2026-11-26 实机即如此）。
-            self.lastAlign = "跳过：已标记对齐且布局仍在"
+            self.lastAlign = "跳过：布局已是当前种子"
             return
         end
         self.attempts = self.attempts + 1
@@ -493,7 +667,10 @@ function Init:Run(onReady)
         if not ok then
             self.lastAlign = "异常：" .. tostring(why)
         end
-        if not ns:DB().init.chatAligned and _G.C_Timer and _G.C_Timer.After then
+        -- 没真正落种子就继续重试（就绪门 / 保存失败都算未完成），别被旧 chatAligned 标记挡住。
+        local after = ns:DB().init
+        local done = after.chatAligned == true and after.layoutSeed == self.SETUP.layoutSeed
+        if not done and _G.C_Timer and _G.C_Timer.After then
             _G.C_Timer.After(1, try)
         end
     end
@@ -502,10 +679,19 @@ function Init:Run(onReady)
     local function schedule()
         if scheduled then return end
         scheduled = true
+        local fire = function()
+            -- 首次接入：先弹确认框，玩家点「应用布局」再跑对齐；「稍后」本次跳过、下次登录再弹。
+            -- 已确认（或老存档已对齐）直接走现有对齐门闸。
+            if isConfirmed(ns:DB().init) then
+                try()
+            else
+                self:ShowWelcomeConfirm(try)
+            end
+        end
         if _G.C_Timer and _G.C_Timer.After then
-            _G.C_Timer.After(0.2, try)   -- 进世界后再让一帧，等布局系统收尾
+            _G.C_Timer.After(0.2, fire)   -- 进世界后再让一帧，等布局系统收尾
         else
-            try()
+            fire()
         end
     end
 
@@ -524,8 +710,10 @@ end
 function Init:Status()
     local g = self:Geometry()
     local db = ns:DB().init
-    ns:Print(string.format("|cffffd100启动设置|r：基线 %d，放行=%s，标记=%s",
-        self.SETUP.bottom, tostring(self.reason), tostring(db.chatAligned == true)))
+    ns:Print(string.format("|cffffd100启动设置|r：基线 %d，放行=%s，已确认=%s，标记=%s，种子=%d/%d",
+        self.SETUP.bottom, tostring(self.reason), tostring(isConfirmed(db)),
+        tostring(db.chatAligned == true),
+        tonumber(db.layoutSeed) or 0, self.SETUP.layoutSeed))
     ns:Print(string.format("  聊天框底边 %s / 动作条底边 %s / 差值 %s",
         tostring(g.chatBottom or "读不到"), tostring(g.barBottom or "读不到"),
         tostring(g.delta or "读不到")))

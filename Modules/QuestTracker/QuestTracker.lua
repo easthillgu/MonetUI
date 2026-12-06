@@ -51,21 +51,23 @@ local SuppressBlizzard          -- 前置声明：Render 每次刷新都要补�
 --- 本客户端会在拖拽结束时把「RIGHT + TOP」双锚折叠成单锚 `TOP`(x=0) —— 横坐标随之丢掉，
 --- 下一次登录追踪框就落在屏幕水平正中（2026-12-06 / 1.60.1 · 71309 实机判例，存档里 `point="TOP" x=0`）。
 --- 用屏幕矩形（GetLeft/GetTop）换算才是唯一可靠的记法：客户端怎么折锚点，位置都落在同一个点上。
+--- ⚠ `GetLeft/GetTop/GetRight` 与 `SetPoint` 的偏移**同属 UI 单位**（1.60.1 · 71309 实测，
+--- 非 1 的 UI 缩放下二者已经一起缩放）—— 再除一次 `GetEffectiveScale()`（本机 0.64）会把
+--- x 放大 1.56 倍，框直接贴到屏幕最右缘、且存档固化这个错值（2026-12-06 作者判例）。
 local function SavePosition()
     if not tracker then return end
     if tracker.StopMovingOrSizing then tracker:StopMovingOrSizing() end
     local left, top = tracker:GetLeft(), tracker:GetTop()
     local uLeft, uTop = UIParent:GetLeft(), UIParent:GetTop()
     if not left or not top or not uLeft or not uTop then return end
-    local scale = tracker:GetEffectiveScale()
-    if not scale or scale <= 0 then scale = 1 end
     local db = ns:DB()
     db.questTracker = db.questTracker or {}
     local qt = db.questTracker
     qt.point = "TOPLEFT"
-    qt.x = Math:Round((left - uLeft) / scale, 0)
-    qt.y = Math:Round((top - uTop) / scale, 0)
+    qt.x = Math:Round(left - uLeft, 0)
+    qt.y = Math:Round(top - uTop, 0)
     qt.anchorFixed = true
+    qt.unitsFixed = true   -- 新存档已是 UI 单位；旧档在 RestorePosition 里一次性乘回 scale
 end
 
 -- Where the tracker sits until the player drags it: top-right, its right edge on the minimap panel's
@@ -97,6 +99,8 @@ local function ApplyDefaultPosition()
     -- **写入可能被静默丢弃**（受保护的锚点家族 / 受限窗口）：只落下 TOP 时追踪框就落在屏幕
     -- 水平正中，而且下一次存档把"单锚 TOP"固化下来，从此每次登录都居中（2026-12-06 判例）。
     -- 判据只有点数：缺了就用屏幕矩形算一个 TOPLEFT 兜底，几何等价、不依赖锚点家族。
+    -- `GetLeft/GetRight` 已经是 UI 单位，与 SetPoint 偏移同尺度 —— 不许再除 effectiveScale
+    -- （旧版除过，0.64 缩放下把 x 放大 1.56 倍，默认位置贴到屏幕最右缘）。
     local n = (type(tracker.GetNumPoints) == "function" and tracker:GetNumPoints()) or 0
     if n < 2 and type(tracker.GetWidth) == "function" then
         local w = tracker:GetWidth() or 0
@@ -107,19 +111,15 @@ local function ApplyDefaultPosition()
             local okU, ur = pcall(UIParent.GetRight, UIParent)
             local okL, ul = pcall(UIParent.GetLeft, UIParent)
             if okP and okU and okL and pr and ur and ul then
-                local s = tracker:GetEffectiveScale()
-                if not s or s <= 0 then s = 1 end
-                edgePx = (ur - pr) / s      -- 面板右缘离屏幕右缘多少 UI 单位
-                rightUnits = (ur - ul) / s  -- 屏幕宽度（UI 单位）
+                edgePx = ur - pr      -- 面板右缘离屏幕右缘多少 UI 单位
+                rightUnits = ur - ul  -- 屏幕宽度（UI 单位）
             end
         end
         if not rightUnits then
             local okU, ur = pcall(UIParent.GetRight, UIParent)
             local okL, ul = pcall(UIParent.GetLeft, UIParent)
             if okU and okL and ur and ul then
-                local s = tracker:GetEffectiveScale()
-                if not s or s <= 0 then s = 1 end
-                rightUnits = (ur - ul) / s
+                rightUnits = ur - ul
             end
         end
         if rightUnits then
@@ -149,7 +149,20 @@ local function RestorePosition()
     end
     if pn then
         tracker:ClearAllPoints()
-        tracker:SetPoint(pn, UIParent, pn, stored.x, stored.y)
+        local x, y = stored.x or 0, stored.y or 0
+        -- 旧存档（0.13.22）把 UI 单位的 GetLeft/GetTop 又除了一次 effectiveScale，
+        -- 存下的是放大 1/scale 倍的错值 —— 直接还原会把框甩到屏幕右缘（作者 2026-12-06 判例）。
+        -- 这里乘回当前 scale 做一次性迁移（scale 没变过就能精确还原拖放位置）；
+        -- 标记落回存档，下次起直接用 UI 单位。新存档 unitsFixed=true，不进来；
+        -- 0.13.22 之前的档没有 anchorFixed，存的是 GetPoint 原样单位，同样不进来。
+        if stored.anchorFixed and not stored.unitsFixed then
+            local s = tracker:GetEffectiveScale()
+            if s and s > 0 then
+                x, y = x * s, y * s
+            end
+            stored.unitsFixed = true
+        end
+        tracker:SetPoint(pn, UIParent, pn, x, y)
     else
         ApplyDefaultPosition()
     end

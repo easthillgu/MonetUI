@@ -82,7 +82,7 @@ local function world()
     }
     env.MonetUIDB = {
         schema = 9,
-        init = { chatAligned = true },
+        init = { chatAligned = true, layoutSeed = 4, confirmed = true },
         combatText = { enabled = true, saved = {} },
         tweaks = { lootRange = true, worldTextScale = true },
         tweakOrigin = { autoLootRange = "0", worldTextScale = "1" },
