@@ -3,6 +3,30 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.13.22 (2026-12-06)
+
+- Stability (combat): party and raid member frames are no longer written to at all — no alpha, region or
+  mouse changes. Their containers are faded out and parked off-screen instead. This removes the
+  "execution tainted by MonetUI" errors and the blocked-action dialog that appeared when entering
+  combat with a group; verified in a live party: ten minutes of combat, zero blocked calls and zero
+  errors from the unit-frame, text-status-bar and party-member families.
+- Action bars: the stance bar's Blizzard shell is left completely untouched, so its own layout code no
+  longer reports blocked SetPoint/SetShown calls (4446 → 0 over the same session).
+- Cooldown manager: Blizzard's CooldownViewer frames are muted instead of having their OnShow/OnHide
+  scripts hooked, and their names are added to the hook deny list; their aura updates no longer fail
+  under MonetUI's name.
+- Quest tracker / bags: the dragged position is stored as a screen-relative anchor instead of the raw
+  `GetPoint()` anchor. Clients that collapse a two-point anchor into one on drag stop used to save a
+  single "TOP" anchor, which put the tracker — and the category bags that follow it — in the middle of
+  the screen on every login. Older collapsed saves are migrated once.
+- Unit frames: optional 25 / 50 / 75% tick marks on health bars 10px or taller (party, raid and boss
+  frames by default; not drawn on the 4px player/target bars or nameplates). Toggle in the unit frame
+  settings, applies instantly and follows the theme colour.
+- Action bars: hotkey and stack-count text gets a neutral dark backing so it stays readable over bright
+  icons, and empty slots no longer show a stray dark square.
+- Auction house: favourites star, row checkmark and sort arrows are kept (previously stripped as
+  decoration), and row/nav artwork is faded without losing its selected and hover states.
+
 ## 0.13.21 (2026-12-05)
 
 - Performance: skin, hover and visibility watches now share one driver, cache visibility reads and use OnShow/OnHide events where possible; hidden frames no longer spend per-tick time on checks that cannot change anything.
