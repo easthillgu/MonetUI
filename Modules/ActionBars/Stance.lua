@@ -124,12 +124,13 @@ local function EnsureStanceAdoption(bar)
         return nil
     end
 
-    local shell = _G.StanceBar
-    if shell then
-        -- 同宠物条：只压根框 alpha + 关鼠标，**事件一条都不卸载**（图标 / 选中态 / 冷却
-        -- 都是它自己的 UpdateState 在刷；UpdateGridLayout 动的是容器，不是我们搬走的按钮）。
-        Widget:Mute(shell, { depth = 0 })
-    end
+    -- **不再压壳的 alpha / 鼠标**（2026-12-06 实机）：按钮全部搬走之后，壳里只剩
+    -- `StanceBarButtonContainer1..10` 这些空容器，alpha 置 1 截图里一个像素都看不见
+    -- （rogue / Stealth 一个形态时实测）。而往壳上写 alpha 会把它标脏 —— 之后暴雪自己的
+    -- `StanceBar:Update → UpdateState → UpdateGridLayout → EditModeManager:UpdateActionBarLayout`
+    -- 就带着我们的名义跑，战斗里被拦成 `MainActionBar:ClearAllPointsBase()` 一屏红字
+    -- （taint.log 10:24:10：`IsInitialized` 读 `self.systemInfo` 已是 tainted，紧接一条
+    -- "blocked in combat because of taint from MonetUI"）。壳留干净、事件照跑，布局就不被拒。
 
     bar.visibility = STANCE_VISIBILITY
     if RegisterStateDriver then
@@ -142,7 +143,6 @@ end
 
 --- 把收养的姿态按钮还给暴雪（外壳也放开）：玩家关掉自绘条时，原生姿态条要能照常显示。
 local function ReleaseStance(bar)
-    local shell = _G.StanceBar
     if bar then
         for i, btn in ipairs(bar.buttons) do
             -- 我们自己的边框子框体藏起来（按钮回到原生样子时不该多一圈）。
@@ -159,9 +159,7 @@ local function ReleaseStance(bar)
             end
         end
     end
-    if shell then
-        Widget:Unmute(shell, { depth = 0, combat = "write" })
-    end
+    -- 壳从来不再压 alpha（见 EnsureStanceAdoption 的头注），所以这里没有 Unmute 要补。
 end
 
 AB.SetupHoverOnly = SetupHoverOnly

@@ -569,6 +569,13 @@ local HOOK_DENY = {
     "^ActionButton", "^MultiBar", "^MainActionBar", "^MainMenuBar", "^PetActionButton",
     "^NamePlate", "^CompactUnitFrame", "^TargetFrame", "^FocusFrame",
     "^PartyMemberFrame", "^Raid", "^BuffButton", "^DebuffButton", "^AuraButton",
+    -- 暴雪的冷却管理器（Essential / Utility / BuffIcon / BuffBar CooldownViewer 及它们的
+    -- CooldownViewerItemFrame 池）。2026-12-06 实机判例：给这四块挂 OnShow/OnHide 之后，
+    -- 它们自己的 UNIT_AURA 回调全部以 MonetUI 的名义执行（红色原文：
+    -- `attempted to index a table that cannot be accessed while tainted (execution tainted by
+    -- 'MonetUI')` / `GetUnitAuras(): Auras cannot be accessed when secret`），3 分钟 10 条。
+    -- 它和姓名板驱动框是同一类：**自己 pool 出 itemFrame** 的引擎生产件，碰一次整族都脏。
+    "^%a*CooldownViewer",
 }
 
 --- 这个框的脚本槽能不能写我们的函数。整个判断包在 pcall 里：`GetName` 可能返回机密串，

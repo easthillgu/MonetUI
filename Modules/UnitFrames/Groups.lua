@@ -210,6 +210,11 @@ local function StyleHealthBars(button, inner, healthHeight)
     button.health:SetPoint("TOPLEFT", button, "TOPLEFT", BORDER, -BORDER)
     Widget:BarWeave(button.health, { height = healthHeight, alpha = 0.35 })
 
+    -- B1 血条刻度线（25/50/75%）：几何 = inner / healthHeight（配置数字），开关读配置总闸。
+    -- 本函数被 RestyleParty / RestyleRaid / 首领框 StyleButton 反复调用，所以配置开关改了
+    -- 走 RefreshGroups / BossFrames:Apply 就能跟着显隐；条高 <10px 时 helper 自己不建。
+    Widget:BarTicks(button.health, { width = inner, height = healthHeight })
+
     -- 治疗预估 / 吸收盾：两条 StatusBar 从血条填充的右缘往外叠，超出部分由血条裁掉（Pawprint modules/Frames.lua:811-822）。
     -- 值全程不做算术，秘密值直接进 SetValue；两条都常驻、用 0 表达"没有"（受保护按钮的子框不动显隐，战斗里也安全）。
     if not button.incoming then
@@ -913,6 +918,10 @@ local function Park(frame)
     ParkGeometry(frame)
 end
 
+--- 前向声明：`FlushShowPending` 在下面（归还时要把子框鼠标开回来），定义在 AlphaTree/MuteTree 之后。
+--- 写成 `local function` 放在后面会让这里的 `MuteChildren` 编译成**全局查找**（运行期 nil，`wuxian check` 报 unresolved 就是这个）。
+local MuteChildren
+
 --- 放开一个框：`Show` 是受保护项，受限窗口里被拒之后 parked 已清、没人再补，所以同样排进 `ns:AfterCombat`；alpha 不受保护，当场恢复。
 local showPending = setmetatable({}, { __mode = "k" })
 
@@ -970,17 +979,22 @@ local function Unstarve(frame)
     end
 end
 
---- alpha 0 的成员框仍然占着鼠标（点空地会被当成点单位）；EnableMouse 不受保护、也不写字段，只关鼠标最便宜。
---- 层级：团队 容器 → CompactRaidGroupN → CompactRaidGroupNMemberM，小队另有独立全局 PartyMemberFrameN / CompactPartyFrameMemberN；
---- 所以递归关（深度 4 够覆盖三代）+ 显式名单兜底；成员框是 LoD / 进组后才建，Repark 每次重扫（幂等）。
-local EXTRA_PARTY_MEMBERS = {}
-for i = 1, 5 do
-    EXTRA_PARTY_MEMBERS[#EXTRA_PARTY_MEMBERS + 1] = "PartyMemberFrame" .. i
-    EXTRA_PARTY_MEMBERS[#EXTRA_PARTY_MEMBERS + 1] = "CompactPartyFrameMember" .. i
+--- **成员框判据（1.60.1 / 71309 实机判据，两类成员框都要挡住）**
+--- ① 团队/紧凑框成员 = `CompactUnitFrame`，带 `optionTable`（`CompactUnitFrame.lua:319` 写的，容器没有）；
+--- ② 新式小队框成员 = `PartyMemberFrame`（`Mainline/PartyMemberFrame.lua`），**没有** `optionTable`，
+---    但 `UnitFrame_Initialize` 给它写了字符串单位令牌 `self.unit`（容器没有这个字段）。
+--- 判据只读字段、不比较、不进字符串（机密串的 `type()` 照样返回 "string"，这里只判类型，安全）。
+--- 放在 `MuteOne` / `AlphaWalk` 之前：它们是同一节内的后续使用者，声明晚一行就成了运行期全局 nil。
+local function IsMemberFrame(frame)
+    if type(frame) ~= "table" then return false end
+    if frame.optionTable ~= nil then return true end
+    return type(frame.unit) == "string"
 end
 
 local function MuteOne(frame, enable)
     if not frame then return end
+    -- 成员框不写（见 AlphaWalk 上方那条判据）：EnableMouse 同样是"写过这个框"。
+    if IsMemberFrame(frame) then return end
     -- 受限窗口里**不能**对受保护的成员框 EnableMouse / EnableMouseMotion —— 会被拦成 ADDON_ACTION_BLOCKED（实机 ×984）。
     -- 战斗里只靠 AlphaTree 的 alpha 0 + 移出屏幕挡视觉；鼠标由脱战后 1s ticker 补关。
     if Restricted() then return end
@@ -1000,9 +1014,16 @@ end
 --- 暴雪紧凑框对很多子件设了 `SetIgnoreParentAlpha(true)`，根框 `SetAlpha(0)` 挡不住（空心描边），必须逐件归零；
 --- 归还时统一拉回 1（简单、安全、幂等）。
 --- **战斗中整段跳过**：子件全是受保护框，SetAlpha 同样被拦；根框 alpha 已由 `Park()` 压好，剩下的等脱战后 ticker 脏标记补做。
+--- **成员框一个字节都不写**（2026-12-06 / 1.60.1 · 71309 实机判据）：写一次就把它标成 MonetUI 的，之后它自己的
+--- `CompactUnitFrame_UpdateStatusText`（:1112 算血量百分比）/ `_GetRangeAlpha`（:1065 出界布尔）/ `_UpdateHealthColor`
+--- （:698 比较 `oldR`）读到机密值就全变成 "blocked because of taint from MonetUI" 的 **Lua 错误**，一进副本刷两百条。
+--- 新式小队框成员（`PartyMemberFrame`，另一套 `UnitFrame` 血条）同理：被写过之后它自己的
+--- `UnitFrameHealthBar_Update`（`Mainline/UnitFrame.lua:814` 比较 `maxValue`、`:263` 治疗吸收）、`UnitFrameManaBar_Update`
+--- （`:964`）、`TextStatusBar.lua:110`、`PartyMemberFrame.lua:31` 在副本里逐条抛（11:42–11:43 实测 92 条 / 2 分钟）。
+--- 藏它们只靠 `Park()` 给容器的 alpha 0 + 整棵子树移出屏幕（几何），不动成员自己的 alpha / region / 鼠标。
 local AlphaWalk
 AlphaWalk = function(frame, alpha, depth)
-    if not frame then return end
+    if not frame or IsMemberFrame(frame) then return end
     if type(frame.SetAlpha) == "function" then pcall(frame.SetAlpha, frame, alpha) end
     -- **贴图 / 字体串也要压**（点小队成员后"原始队伍位置"会冒出一个空心金框）：暴雪的选中高亮是 region，
     -- 带 SetIgnoreParentAlpha，只走 GetChildren() 永远归零不到；与 AlphaTree 同性质，只在非受限窗口做。
@@ -1030,7 +1051,7 @@ end
 
 local MuteWalk
 MuteWalk = function(frame, enable, depth)
-    if not frame then return end
+    if not frame or IsMemberFrame(frame) then return end
     MuteOne(frame, enable)
     if depth >= 4 then return end
     local kids = ChildrenOf(frame)
@@ -1044,25 +1065,20 @@ local function MuteTree(frame, enable, depth)
     MuteWalk(frame, enable, depth or 0)
 end
 
-local function MuteChildren(frame, enable)
+MuteChildren = function(frame, enable)
     MuteTree(frame, enable, 0)
-    if not enable then return end
-    -- 归还时把独立全局成员框一起放开
-    for _, name in ipairs(EXTRA_PARTY_MEMBERS) do MuteOne(_G[name], true) end
 end
 
+--- 容器是 `UIParent` 的孩子，成员框全是它的池化子框（`Mainline/PartyFrame.lua:20`：
+--- `CreateFramePool("BUTTON", self, "PartyMemberFrameTemplate")`），`CompactPartyFrame` 本身也是
+--- `PartyFrame` 的孩子（`Shared/CompactPartyFrame.lua:5`）⇒ 搬容器即搬全部成员。
+--- 1.60 源码里**没有** `PartyMemberFrameN` / `CompactPartyFrameMemberN` 这类具名全局（`framexml-source` 核过），
+--- 旧的显式名单兜底已删：成员框一个字节都不写，只靠容器。
 local function ParkGroup(frame)
     Park(frame)            -- alpha 0 + 关鼠标（与 MainActionBar 同一套，不写字段、不 Hide）
     Starve(frame)          -- 饿事件：不再被暴雪自己拉起
-    AlphaTree(frame, 0)    -- 递归归零 alpha（绕过 IgnoreParentAlpha 漏网）
-    MuteTree(frame, false) -- 整棵子树关鼠标（成员按钮在第三层）
-    if frame == _G.CompactPartyFrame or frame == _G.PartyFrame then
-        -- 小队的独立成员框不一定是容器的子框
-        for _, name in ipairs(EXTRA_PARTY_MEMBERS) do
-            MuteOne(_G[name], false)
-            AlphaTree(_G[name], 0)
-        end
-    end
+    AlphaTree(frame, 0)    -- 递归归零 alpha（成员框由 IsMemberFrame 挡住，不写）
+    MuteTree(frame, false) -- 整棵子树关鼠标（成员框同样跳过）
 end
 
 local function UnparkGroup(frame)
@@ -1071,11 +1087,6 @@ local function UnparkGroup(frame)
     AlphaTree(frame, 1)    -- 归还：全树拉回 alpha 1
     MuteChildren(frame, true)
     Unpark(frame)
-    -- 独立成员框也恢复
-    for _, name in ipairs(EXTRA_PARTY_MEMBERS) do
-        MuteOne(_G[name], true)
-        AlphaTree(_G[name], 1)
-    end
 end
 
 --- 藏掉暴雪的团队/小队框（`groupFrames.hideBlizzard`）：只做 **饿事件 + alpha 0 + 关鼠标**，不 Hide()、不 SetParent、
@@ -1186,17 +1197,7 @@ local function StartMuteTicker()
                 MuteTree(f, false)
             end
         end
-        -- 小队的独立成员框不一定是容器的子框，整树扫不到，单独补一遍（战斗中跳过的那次也在这里补齐）。
-        local partyRoot = _G.CompactPartyFrame or _G.PartyFrame
-        if partyRoot and parked[partyRoot] then
-            for _, name in ipairs(EXTRA_PARTY_MEMBERS) do
-                local m = _G[name]
-                if m then
-                    MuteOne(m, false)
-                    AlphaTree(m, 0)
-                end
-            end
-        end
+        -- 成员框不再单独补扫：它们是容器的池化子框（见 ParkGroup 上方），整树扫已覆盖，且成员一个字节都不写。
     end, "团队框:暴雪压制轮询")
 end
 

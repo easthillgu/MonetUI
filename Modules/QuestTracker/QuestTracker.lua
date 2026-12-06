@@ -47,17 +47,25 @@ local renderPending = false
 local Render, QueueRender
 local SuppressBlizzard          -- 前置声明：Render 每次刷新都要补一刀（定义在下面）
 
+--- 记位置：存**相对 UIParent 左上角**的单个 `TOPLEFT` 锚，而不是 `GetPoint()` 的原样锚点。
+--- 本客户端会在拖拽结束时把「RIGHT + TOP」双锚折叠成单锚 `TOP`(x=0) —— 横坐标随之丢掉，
+--- 下一次登录追踪框就落在屏幕水平正中（2026-12-06 / 1.60.1 · 71309 实机判例，存档里 `point="TOP" x=0`）。
+--- 用屏幕矩形（GetLeft/GetTop）换算才是唯一可靠的记法：客户端怎么折锚点，位置都落在同一个点上。
 local function SavePosition()
     if not tracker then return end
     if tracker.StopMovingOrSizing then tracker:StopMovingOrSizing() end
-    local point, _, _, x, y = tracker:GetPoint()
-    if not point then return end
+    local left, top = tracker:GetLeft(), tracker:GetTop()
+    local uLeft, uTop = UIParent:GetLeft(), UIParent:GetTop()
+    if not left or not top or not uLeft or not uTop then return end
+    local scale = tracker:GetEffectiveScale()
+    if not scale or scale <= 0 then scale = 1 end
     local db = ns:DB()
     db.questTracker = db.questTracker or {}
     local qt = db.questTracker
-    qt.point = point
-    qt.x = Math:Round(x, 0)
-    qt.y = Math:Round(y, 0)
+    qt.point = "TOPLEFT"
+    qt.x = Math:Round((left - uLeft) / scale, 0)
+    qt.y = Math:Round((top - uTop) / scale, 0)
+    qt.anchorFixed = true
 end
 
 -- Where the tracker sits until the player drags it: top-right, its right edge on the minimap panel's
@@ -85,13 +93,63 @@ local function ApplyDefaultPosition()
         tracker:SetPoint("RIGHT", UIParent, "RIGHT", -PANEL_EDGE, 0)
     end
     tracker:SetPoint("TOP", UIParent, "TOP", 0, -AURA_TOP)
+
+    -- **写入可能被静默丢弃**（受保护的锚点家族 / 受限窗口）：只落下 TOP 时追踪框就落在屏幕
+    -- 水平正中，而且下一次存档把"单锚 TOP"固化下来，从此每次登录都居中（2026-12-06 判例）。
+    -- 判据只有点数：缺了就用屏幕矩形算一个 TOPLEFT 兜底，几何等价、不依赖锚点家族。
+    local n = (type(tracker.GetNumPoints) == "function" and tracker:GetNumPoints()) or 0
+    if n < 2 and type(tracker.GetWidth) == "function" then
+        local w = tracker:GetWidth() or 0
+        local edgePx = PANEL_EDGE
+        local rightUnits = nil
+        if usable and type(panel.GetRight) == "function" then
+            local okP, pr = pcall(panel.GetRight, panel)
+            local okU, ur = pcall(UIParent.GetRight, UIParent)
+            local okL, ul = pcall(UIParent.GetLeft, UIParent)
+            if okP and okU and okL and pr and ur and ul then
+                local s = tracker:GetEffectiveScale()
+                if not s or s <= 0 then s = 1 end
+                edgePx = (ur - pr) / s      -- 面板右缘离屏幕右缘多少 UI 单位
+                rightUnits = (ur - ul) / s  -- 屏幕宽度（UI 单位）
+            end
+        end
+        if not rightUnits then
+            local okU, ur = pcall(UIParent.GetRight, UIParent)
+            local okL, ul = pcall(UIParent.GetLeft, UIParent)
+            if okU and okL and ur and ul then
+                local s = tracker:GetEffectiveScale()
+                if not s or s <= 0 then s = 1 end
+                rightUnits = (ur - ul) / s
+            end
+        end
+        if rightUnits then
+            tracker:ClearAllPoints()
+            tracker:SetPoint("TOPLEFT", UIParent, "TOPLEFT", rightUnits - edgePx - w, -AURA_TOP)
+        end
+    end
 end
 
+--- 旧存档修复（一次性）：`TOP`/`BOTTOM` 且 x=0、`LEFT`/`RIGHT` 且 y=0、或 `CENTER`，
+--- 说明某个轴的偏移已经被折叠丢了 —— 位置回不去，直接丢回默认锚（小地图右缘），
+--- 并把存档清成"没拖过"，让默认锚继续跟着小地图面板走。玩家自己拖过的（有明确偏移）一律不碰。
 local function RestorePosition()
     local stored = ns:DB().questTracker
-    if stored and stored.point then
+    local pn = stored and stored.point
+    if pn and not stored.anchorFixed then
+        local lostAxis =
+            ((pn == "TOP" or pn == "BOTTOM") and (stored.x or 0) == 0)
+            or ((pn == "LEFT" or pn == "RIGHT") and (stored.y or 0) == 0)
+            or (pn == "CENTER")
+        if lostAxis then
+            stored.point, stored.x, stored.y = nil, nil, nil
+            stored.anchorFixed = true
+            ApplyDefaultPosition()
+            return
+        end
+    end
+    if pn then
         tracker:ClearAllPoints()
-        tracker:SetPoint(stored.point, UIParent, stored.point, stored.x, stored.y)
+        tracker:SetPoint(pn, UIParent, pn, stored.x, stored.y)
     else
         ApplyDefaultPosition()
     end

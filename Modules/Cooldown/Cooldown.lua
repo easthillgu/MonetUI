@@ -512,10 +512,18 @@ end
 -- 12.x 的冷却管理器（编辑模式里那一项）会在玩家框附近自己画一排技能图标 + 冷却扫描 ——
 -- 实机就是"player 框架下面一堆带冷却的技能图标，查不到来源"。它是 Blizzard_CooldownViewer
 -- 这个 **LoD 包**里的独立帧（不是动作按钮、也不是动作条），既不在我们的条上，也不受我们的
--- 冷却接管影响，所以看起来像幽灵。这里把这几块收掉（模块关掉时再放回来）。
+-- 冷却接管影响，所以看起来像幽灵。这里把这四块压掉（模块关掉时再放回来）。
 --
--- 它们在登录时还不一定存在（LoD），所以：先轮询等包加载（最多 12 秒），
--- 出现后用 ShowWatch 盯着"又被显示"（编辑模式应用布局时会 Show 一次）。
+-- **只压 alpha + 关鼠标（`Widget:Mute`），绝不 `Hide()`、绝不挂脚本钩子。**
+-- 2026-12-06 实机判例（只有 MonetUI + WoWBridge + WuxianWorkshop 在场，3 分钟 10 条红字）：
+-- 这一段原来写的是 `frame:Hide()` + `Widget:ShowWatch(frame, ParkViewer)`。两条都是污染源 ——
+--   · `ShowWatch` 会走 `InstallVisHook` ⇒ 给框 `HookScript("OnShow"/"OnHide")`；
+--   · `Hide()` 让框自己的 `OnHide` 在**我们的执行环境**里跑（它内部要 `UnregisterEvent` / 改状态）。
+-- 之后它自己的 `UNIT_AURA → CooldownViewer.lua:1873` 就以 MonetUI 的名义执行，读机密光环表时直接抛：
+--   `attempted to index a table that cannot be accessed while tainted (execution tainted by 'MonetUI')`
+--   `GetUnitAuras(): Auras cannot be accessed when secret while tainted by 'MonetUI'`
+-- 它还是引擎生产件（自己的 `itemFramePool` 生 itemFrame）⇒ 该族已一并记进 `Widget` 的 `HOOK_DENY`。
+-- 判据同 AGENTS「收暴雪 HUD 帧」那条：alpha 0 的框一直算显示着，暴雪 Show 一次也顶不回来。
 local VIEWER_FRAMES = {
     "EssentialCooldownViewer",   -- 主要技能
     "UtilityCooldownViewer",     -- 功能技能
@@ -525,42 +533,57 @@ local VIEWER_FRAMES = {
 
 local function ParkViewer(frame)
     if not frame then return end
-    if not Marked(frame, "viewerParked") then return end
-    if InCombatLockdown and InCombatLockdown() then return end
-    pcall(frame.Hide, frame)
+    Mark(frame, "viewerParked", true)
+    -- alpha / 鼠标开关都不是受保护写入，战斗里照做（Mute 自带"写完读回证"，没落地就返回 false）。
+    -- `depth = math.huge`：itemFrame 是池化出来的子按钮，只压根框照样能点、照样画。
+    Widget:Mute(frame, { depth = math.huge, combat = "write" })
 end
 
+local function UnparkViewer(frame)
+    if not frame or not Marked(frame, "viewerParked") then return end
+    Mark(frame, "viewerParked", nil)
+    Widget:Unmute(frame, { depth = math.huge, combat = "write" })
+end
+
+--- 把这几块压下去。**幂等**：每拍重写一次 alpha，编辑模式应用布局后又被显出来也能压回去。
 function M:HideBlizzardViewer()
     for i = 1, #VIEWER_FRAMES do
-        local frame = _G[VIEWER_FRAMES[i]]
-        if frame and not Marked(frame, "viewerParked") then
-            Mark(frame, "viewerParked", true)
-            Widget:ShowWatch(frame, ParkViewer)
-            ParkViewer(frame)
-        end
+        ParkViewer(_G[VIEWER_FRAMES[i]])
     end
 end
 
 local function RestoreBlizzardViewer()
     for i = 1, #VIEWER_FRAMES do
-        local frame = _G[VIEWER_FRAMES[i]]
-        if frame and Marked(frame, "viewerParked") then
-            Mark(frame, "viewerParked", nil)
-            pcall(frame.Show, frame)
-        end
+        UnparkViewer(_G[VIEWER_FRAMES[i]])
     end
+end
+
+-- LoD 补扫：登录时这个包多半还没加载，得等它出现（也可能玩家第一次进副本才加载，所以不设放弃期限）。
+-- 用 Scheduler 而不是 `Widget:PollWatch(UIParent, ...)` —— 后者会给 UIParent 挂 OnShow/OnHide，
+-- 等于为了等四个框去污染最不该碰的那个框。
+-- 2 秒一拍的全部成本：4 次 `_G` 查表（包没加载时到此为止）+ 包加载后 4 次幂等 Mute。
+local viewerScanId
+
+local function StopViewerScan()
+    if viewerScanId then
+        Scheduler:Unregister(viewerScanId)
+        viewerScanId = nil
+    end
+end
+
+local function StartViewerScan()
+    if viewerScanId then return end
+    viewerScanId = Scheduler:Every(2000, function()
+        if not ns:IsModuleEnabled("Cooldown") then StopViewerScan(); return end
+        M:HideBlizzardViewer()
+    end, "Cooldown:冷却管理器压制")
 end
 
 function M:Initialize()
     self:CollectButtons()
 
     self:HideBlizzardViewer()
-    local tries = 0
-    Widget:PollWatch(_G.UIParent, function()
-        tries = tries + 1
-        if tries > 60 then return end   -- 12 秒还没出现：这个客户端没有这套东西
-        self:HideBlizzardViewer()
-    end)
+    StartViewerScan()
 
     EventBus:Register("ACTIONBAR_UPDATE_COOLDOWN", RefreshAll)
     EventBus:Register("ACTIONBAR_UPDATE_USABLE", RefreshAll)
@@ -578,10 +601,12 @@ end
 function M:SetEnabled(enabled)
     if enabled then
         self:HideBlizzardViewer()
+        StartViewerScan()
         self:CollectButtons()
         RefreshAll()
     else
         RestoreBlizzardViewer()
+        StopViewerScan()
         -- 图标染色（TINT）已随空转的 UpdateState 一并删除：自建按钮没有 `.action` 字段，
         -- 那条路径从来没生效过，也就没有"还原染色"这回事。
         buttons = {}

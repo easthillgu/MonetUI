@@ -195,7 +195,7 @@ function M:Apply(entry, fromShow)
             end
             if not anyVisible then
                 if not entry.__showApply then
-                    entry.__showApply = function()
+                    entry.__showApply = function() -- TAINT-OK: entry 是 M:Panel 自建注册表记录（纯 Lua table，非暴雪对象），裸字段写无按键污染；与 :219 __appliedOnce 同款口径
                         if entry.__appliedOnce then return end
                         -- 不在这里置位：`__appliedOnce` 的含义是"这档真的美化过了"，由下面
                         -- apply 跑成功之后写。以前先置位再 Apply，中途任何一次提前返回都会让
