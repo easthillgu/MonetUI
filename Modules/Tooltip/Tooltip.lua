@@ -26,6 +26,7 @@ local Color   = ns.Color
 local Media   = ns.Media
 local Mark    = function(o, k, v) return ns:Mark(o, k, v) end
 local Marked  = function(o, k) return ns:Marked(o, k) end
+local Math    = ns.Math
 
 local M = { name = "Tooltip" }
 ns.Tooltip = M
@@ -43,6 +44,7 @@ local EDGE_H = 320
 local CONTENT_INTERVAL_MS = 250
 
 local mode, enrich, idsByAlt, neutralText   -- 设置缓存（每帧要读，别去翻 DB）：mode = cursor / minimap / off
+local colorUnits                            -- 单位 / 标签行语义配色（Andromeda 口径），模块开就开
 local hideInCombat                 -- 战斗中禁用全部提示（默认 true）；每帧 PlaceTick 读缓存
 local cursorKey, mmKey
 --- 我们上一次写给提示框的锚点（point / rel / relPoint / x / y）。去重键记的是"输入"，
@@ -695,6 +697,161 @@ local function RecolorStaticText(tip)
     return changed, seen
 end
 
+-- ---- 单位提示的语义配色（Andromeda 口径，2026-12-07）------------------------
+--
+-- Andromeda 不给正文做"统一滤镜"，它只在**构造那一行**的时候内嵌颜色码，条目如下
+-- （andromeda/src/modules/tooltip/tooltip.lua + core/functions.lua:104）：
+--   · 单位名：玩家 = 职业色（C_ClassColor/RAID_CLASS_COLORS）；被抢怪的怪 = 灰 0.6；
+--            NPC = 声望反应色（FACTION_BAR_COLORS[UnitReaction]）
+--   · 公会行：本会 (0.25,1,0.25) 绿 / 外会 (0.6,0.8,1) 淡蓝（比对 GetGuildInfo 的名字+服务器）
+--   · 阵营行：整行 "联盟"/"部落" → |cff4080ff / |cffff5040
+--   · 标签行："目标：" 这类标签统一沙金 |cffe9c55d (0.9,0.78,0.37)，值仍用单位色
+--   · 状态 [暂离]/[忙碌]/[离线] 黄、死亡灰、等级难度色：暴雪本来就给，不碰
+--   · 正文：Andromeda 完全不动（字体只换字面与描边）——我们这边保留主题 neutral 归一
+--
+-- 我们拿不到"构造时刻"，只能事后走行，所以判据放在行上：能整行一色的走 SetTextColor，
+-- 只有"标签 + 值"要两种颜色的目标行才重写文本内嵌色码。**重写前逐段过 Plain**：
+-- 机密串进 concat 会抛 `invalid value (secret)`（1.60 实机踩过，见 AGENTS 机密串一节）。
+local INFO_HUE = "|cffe6c75e"                 -- 沙金，≈ Andromeda 的 |cffe9c55d
+local GUILD_SELF_R,  GUILD_SELF_G,  GUILD_SELF_B  = 0.25, 1.00, 0.25
+local GUILD_OTHER_R, GUILD_OTHER_G, GUILD_OTHER_B = 0.60, 0.80, 1.00
+local ALLIANCE_WORD = _G.FACTION_ALLIANCE or "Alliance"
+local HORDE_WORD    = _G.FACTION_HORDE or "Horde"
+
+--- 行文本（已去色码的判断交给调用点）。机密 / 读不出 → nil。
+local function LineText(fs)
+    if not fs or type(fs.GetText) ~= "function" then return nil end
+    local ok, text = pcall(fs.GetText, fs)
+    if not ok or type(text) ~= "string" then return nil end
+    if Secrets.IsSecret(text) then return nil end
+    return text
+end
+
+--- 整行一色。已经是我们那份就不写（这是每拍都会跑的路径）。返回 true = 真的改了。
+local function PaintLine(fs, r, g, b)
+    if not r or type(fs.SetTextColor) ~= "function"
+       or type(fs.GetTextColor) ~= "function" then return false end
+    local ok, cr, cg, cb, ca = pcall(fs.GetTextColor, fs)
+    if not ok then return false end
+    cr, cg, cb = Secrets.Number(cr), Secrets.Number(cg), Secrets.Number(cb)
+    if not (cr and cg and cb) then return false end
+    local a = Secrets.Number(ca) or 1
+    if math.abs(cr - r) < 0.01 and math.abs(cg - g) < 0.01
+       and math.abs(cb - b) < 0.01 then
+        return false
+    end
+    pcall(fs.SetTextColor, fs, r, g, b, a)
+    return true
+end
+
+--- Andromeda 的 F:UnitColor：玩家职业色 / 被抢怪灰 / NPC 声望反应色。
+local function UnitColorOf(unit)
+    if type(unit) ~= "string" or Secrets.IsSecret(unit) then return nil end
+    local okP, isPlayer = pcall(_G.UnitIsPlayer, unit)
+    if okP and Secrets.Bool(isPlayer, false) then
+        local okC, _, classFile = pcall(_G.UnitClass, unit)
+        local cf = okC and Plain(classFile) or nil
+        if type(cf) == "string" then
+            local r, g, b = Color:ClassColor(cf)
+            if r then return r, g, b end
+        end
+        return nil
+    end
+    local okT, tap = pcall(_G.UnitIsTapDenied, unit)
+    if okT and Secrets.Bool(tap, false) then return 0.60, 0.60, 0.60 end
+    local okR, reaction = pcall(_G.UnitReaction, unit, "player")
+    local idx = okR and Secrets.Number(reaction) or nil
+    local palette = _G.FACTION_BAR_COLORS
+    local c = idx and palette and palette[idx]
+    if type(c) == "table" then return c.r, c.g, c.b end
+end
+
+--- 本会判定（名字 + 服务器，同 Andromeda）：只算一次，结果按提示框缓存到本趟结束。
+local function SameGuild(unit)
+    local okA, myName, _, _, myRealm = pcall(_G.GetGuildInfo, "player")
+    local okB, theirName, _, _, theirRealm = pcall(_G.GetGuildInfo, unit)
+    local a, b = okA and Plain(myName), okB and Plain(theirName)
+    if type(a) ~= "string" or a == "" or type(b) ~= "string" or b == "" then return nil end
+    if a ~= b then return false end
+    local ra, rb = okA and Plain(myRealm), okB and Plain(theirRealm)
+    if type(ra) == "string" and type(rb) == "string" and ra ~= rb then return false end
+    return true
+end
+
+local unitPaintChanged = 0
+
+local function PaintUnitSections(tip)
+    if not colorUnits then return 0 end
+    local unit = TooltipUnit(tip)
+    if not unit then return 0 end
+
+    local sameGuild          -- nil = 还没判过 / 判不出来
+    local changed = 0
+
+    EachTooltipLine(tip, function(fs, index, side)
+        if not fs or side ~= "Left" then return end
+        local text = LineText(fs)
+        if not text or text == "" then return end
+
+        -- 标题：单位名 → 身份色（玩家职业色 / NPC 反应色 / 被抢怪灰）
+        if index == 1 then
+            local r, g, b = UnitColorOf(unit)
+            if PaintLine(fs, r, g, b) then changed = changed + 1 end
+            return
+        end
+
+        -- 公会行："<公会名> 军衔"，Andromeda 认第 2 行（我们放宽到前 3 行，有的客户端先插一行）
+        if index <= 3 and text:sub(1, 1) == "<" then
+            if sameGuild == nil then sameGuild = SameGuild(unit) end
+            if sameGuild then
+                if PaintLine(fs, GUILD_SELF_R, GUILD_SELF_G, GUILD_SELF_B) then changed = changed + 1 end
+            else
+                if PaintLine(fs, GUILD_OTHER_R, GUILD_OTHER_G, GUILD_OTHER_B) then changed = changed + 1 end
+            end
+            return
+        end
+
+        -- 阵营行：整行恰好是"联盟"/"部落"
+        if text == ALLIANCE_WORD then
+            if PaintLine(fs, 0.25, 0.50, 1.00) then changed = changed + 1 end
+            return
+        elseif text == HORDE_WORD then
+            if PaintLine(fs, 1.00, 0.31, 0.25) then changed = changed + 1 end
+            return
+        end
+
+        -- "目标：xxx"：标签沙金 + 值用目标单位色。只有这行要两种颜色 → 重写文本。
+        local labelCN = TARGET_LABEL .. "："
+        local labelEN = TARGET_LABEL .. ":"
+        local prefix, value
+        if text:sub(1, #labelCN) == labelCN then
+            prefix, value = labelCN, text:sub(#labelCN + 1)
+        elseif text:sub(1, #labelEN) == labelEN then
+            prefix, value = labelEN, text:sub(#labelEN + 1)
+        end
+        if prefix then
+            value = value:gsub("^%s+", "")
+            if value ~= "" and not value:find("|c", 1, true) then
+                local tr, tg, tb = UnitColorOf(unit .. "target")
+                local rebuilt
+                if tr then
+                    rebuilt = INFO_HUE .. prefix .. "|r |cff" .. Math:RGBToHex(tr, tg, tb) .. value .. "|r"
+                else
+                    rebuilt = INFO_HUE .. prefix .. "|r " .. value
+                end
+                if Marked(fs, "unitPaint") ~= rebuilt then
+                    Mark(fs, "unitPaint", rebuilt)
+                    pcall(fs.SetText, fs, rebuilt)
+                    changed = changed + 1
+                end
+            end
+        end
+    end, 1)
+
+    unitPaintChanged = unitPaintChanged + changed
+    return changed
+end
+
 --- 补一次内容：算签名，没变就只对齐小框；变了（换目标 / 按 Alt / 换物品）才重写文字。
 --- payload 来自暴雪的 post-call（见文件头）；兜底扫描那一路传的是上次缓存的那份。
 local function Enrich(tip, payload)
@@ -705,6 +862,9 @@ local function Enrich(tip, payload)
     if okR and changed then
         recolorChanged, recolorSeen = changed, seen or recolorSeen
     end
+    -- 单位 / 标签行的语义配色放在正文归一**之后**：归一可能把白字的公会行先拉成 neutral，
+    -- 这一趟再把身份色盖上去，同一拍里净结果就是身份色。
+    pcall(PaintUnitSections, tip)
 
     if not enrich and not idsByAlt then
         UpdateBox(tip, {}, nil)
@@ -904,9 +1064,10 @@ end
 --- 订阅起停（和姓名板的 `SyncGuard` 同一条规矩：无事可做就整条停，
 --- 不给调度器留一条空转订阅；模块关掉了 frame 也一并摘掉）。
 local function SyncJobs()
-    local needFrame   = (mode ~= "off") or enrich or idsByAlt
-    -- 正文染色也算"要内容"：暴雪每次重填都会把颜色画回去，靠 post-call + 这一拍兜底重刷。
-    local needContent = enrich or idsByAlt or neutralText
+    local needFrame   = (mode ~= "off") or enrich or idsByAlt or neutralText
+    -- 正文染色 / 单位语义配色也算"要内容"：暴雪每次重填都会把颜色画回去，
+    -- 靠 post-call + 这一拍兜底重刷（单位名 / 公会 / 阵营 / 目标行的身份色属于美化本身）。
+    local needContent = enrich or idsByAlt or neutralText or colorUnits
 
     if needFrame then
         if not placeJob then placeJob = ns.Scheduler:EveryFrame(PlaceTick, "提示框:跟随") end
@@ -1071,6 +1232,7 @@ local function ReadSettings(self)
     idsByAlt    = self:GetSetting("idsByAlt") and true or false
     neutralText = self:GetSetting("neutralText") and true or false
     hideInCombat = self:GetSetting("hideInCombat") ~= false   -- 缺省/旧存档都当 true（战斗中禁用）
+    colorUnits  = true     -- 单位 / 标签行的语义配色：属于外观本身，跟着模块开关走
 end
 
 function M:Apply()
@@ -1096,6 +1258,7 @@ function M:SetEnabled(value)
         Install()
     else
         mode, enrich, idsByAlt, neutralText = "off", false, false, false
+        colorUnits = false
         SuppressHealthBar(false)
         SyncJobs()          -- 订阅整条摘掉 + 我们的小框收掉（Reset 在里面）
     end

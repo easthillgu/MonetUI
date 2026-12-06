@@ -1617,6 +1617,36 @@ function ApiStub.New(config)
     KIND_METHODS.Texture.CreateMaskTexture = nil
     KIND_METHODS.FontString.CreateMaskTexture = nil
 
+    -- AnimGroup：`Utils/Scheduler` 在没有每帧订阅时用 AnimationGroup 的 OnLoop 每 0.05s 驱动一次
+    -- （Scheduler.lua:170 `masterFrame:CreateAnimationGroup()`）。以前替身缺这一类，
+    -- 只要有一条 `Every` 订阅在登录阶段建起来就抛红（2026-12-07：「提示框:内容重绘」撞上）。
+    -- 客户端本身有这个 API，补桩是为了让替身和客户端一致，不是放过缺陷。
+    local ANIM = {
+        CreateAnimation = function() return { SetDuration = function() end } end,
+        SetLooping = function() end,
+        SetScript = function() end,
+        GetScript = function() return nil end,
+        HookScript = function() end,
+        Play = function() end,
+        Stop = function() end,
+        Finish = function() end,
+        Pause = function() end,
+        Restart = function() end,
+        IsPlaying = function() return false end,
+        SetPlaying = function() end,
+        GetLooping = function() return "REPEAT" end,
+    }
+    KIND_METHODS.AnimationGroup = extend(ANIM, BASE)
+    for _, kind in ipairs({ "Frame", "Button", "CheckButton", "StatusBar", "EditBox", "Slider", "ScrollFrame", "Minimap", "ScrollMessage" }) do
+        local m = KIND_METHODS[kind]
+        if m then
+            m.CreateAnimationGroup = function(o)
+                need(o, "CreateAnimationGroup")
+                return api.NewObject("AnimationGroup", nil, o, {})
+            end
+        end
+    end
+
     ---------------------------------------------------------------- 保护闸门（断言二的执行面）
     -- 上面每个方法各自记得不记得调 need()，是这条断言最脆的地方：漏一个（CD.SetCooldown、
     -- BTN.SetEnabled、SF.SetVerticalScroll 这类文档标了 fl.pm 的），受限窗口里真会被拦的写入
