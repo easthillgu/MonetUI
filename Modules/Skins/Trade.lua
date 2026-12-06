@@ -308,14 +308,111 @@ local function SkinTrainer()
     })
 end
 
--- 拍卖行整块移除（转储定案）：`AuctionFrame` / `AuctionFrameTab1..3` /
--- `AuctionFrameBrowse|Auctions|Bid` / `Browse*Button` / `Browse*EditBox` 在 1.60
--- （framexml-source 1.60.1.70707）**全部零命中** —— 1.60 的拍卖行是 `AuctionHouseFrame`
--- （`Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseFrame.xml:4`，PortraitFrameTemplate）
--- 加一套 AuctionHouse* 模板实例，老名单一颗都接不上，这个面板从登录起就是静默空转。
--- 整组摘掉（按"名字全不存在 ⇒ 整组删"的口径），配置面板的「拍卖行」勾选项随
--- M:Panel 注册消失。按新系统重做换皮 = 新功能，要实机开着拍卖行调研模板实例的真名，
--- 留给下一轮，不在缺口清理范围。
+-- 拍卖行（1.60 真身）：老 `AuctionFrame` / `AuctionFrameTab1..3` / `AuctionFrameBrowse|Auctions|Bid` /
+-- `Browse*Button` / `Browse*EditBox` 在 1.60（framexml-source 1.60.1.70707）**全部零命中**，已整组删。
+-- 真身是 `AuctionHouseFrame`（Shared/Blizzard_AuctionHouseFrame.xml:4，PortraitFrameTemplate 800×538）：
+-- 三个显示模式页签 BuyTab / SellTab / AuctionsTab 挂在根框上，浏览 / 出售 / 我的拍卖三套内容区是
+-- parentKey **匿名子帧**（统一继承 `AuctionHouseBackgroundTemplate`：Background 贴图 + NineSlice 金框），
+-- 列表 = InsetFrameTemplate + ScrollBox + WowClassicScrollBar。⇒ 全部按点路径登记，不猜全局名。
+local AUCTION_TABS = {
+    "AuctionHouseFrame.BuyTab", "AuctionHouseFrame.SellTab", "AuctionHouseFrame.AuctionsTab",
+    -- "我的拍卖"页自己的子页签：AuctionsFrame 是根框里唯一带全局名的子帧
+    -- （name="$parentAuctionsFrame" ⇒ AuctionHouseFrameAuctionsFrame），子按钮同前缀。
+    "AuctionHouseFrame.AuctionsFrame.AuctionsTab", "AuctionHouseFrame.AuctionsFrame.BidsTab",
+}
+
+-- 内容区（parentKey 匿名帧）：只剥不铺板（底色交给 wells 的凹槽语言）。列表帧自己还有一层
+-- `backgroundAtlas`（auctionhouse-background-*），Strip 的 `Background` / NineSlice 两路都收得到。
+local AUCTION_PANELS = {
+    "AuctionHouseFrame.MoneyFrameInset",
+    "AuctionHouseFrame.MoneyFrameBorder",
+    -- 搜索栏自己没有底图，列进来只为让模板层接走 SearchBox / 过滤下拉 / 搜索钮
+    "AuctionHouseFrame.SearchBar",
+    "AuctionHouseFrame.CategoriesList",
+    "AuctionHouseFrame.BrowseResultsFrame",
+    -- 列表帧是"面板里再包一层 Background/NineSlice"的结构（AuctionHouseItemListTemplate 继承
+    -- AuctionHouseBackgroundTemplate），root 的 Strip 不递归 ⇒ 逐条点名。
+    "AuctionHouseFrame.BrowseResultsFrame.ItemList",
+    "AuctionHouseFrame.CommoditiesBuyFrame",
+    "AuctionHouseFrame.CommoditiesBuyFrame.BuyDisplay",
+    "AuctionHouseFrame.CommoditiesBuyFrame.BuyDisplay.ItemDisplay",
+    "AuctionHouseFrame.CommoditiesBuyFrame.ItemList",
+    "AuctionHouseFrame.ItemBuyFrame",
+    "AuctionHouseFrame.ItemBuyFrame.ItemDisplay",
+    "AuctionHouseFrame.ItemBuyFrame.ItemList",
+    "AuctionHouseFrame.ItemSellFrame",
+    "AuctionHouseFrame.ItemSellFrame.ItemDisplay",
+    "AuctionHouseFrame.ItemSellList",
+    "AuctionHouseFrame.CommoditiesSellFrame",
+    "AuctionHouseFrame.CommoditiesSellFrame.ItemDisplay",
+    "AuctionHouseFrame.CommoditiesSellList",
+    "AuctionHouseFrame.AuctionsFrame",
+    "AuctionHouseFrame.AuctionsFrame.ItemDisplay",
+    "AuctionHouseFrame.AuctionsFrame.AllAuctionsList",
+    "AuctionHouseFrame.AuctionsFrame.BidsList",
+    "AuctionHouseFrame.AuctionsFrame.ItemList",
+    "AuctionHouseFrame.AuctionsFrame.CommoditiesList",
+    "AuctionHouseFrame.WoWTokenResults",
+    "AuctionHouseFrame.WoWTokenResults.TokenDisplay",
+    "AuctionHouseFrame.WoWTokenSellFrame",
+    "AuctionHouseFrame.WoWTokenSellFrame.ItemDisplay",
+    -- 买入确认对话框的暴雪深色边框（DialogBorderDarkTemplate）
+    "AuctionHouseFrame.BuyDialog.Border",
+}
+
+-- 嵌套列表的凹槽：Skin:Well 只按"宿主 frame[suffix]"解析，所以得先拿到父帧再喂后缀。
+local AUCTION_NESTED_WELLS = {
+    { parent = "AuctionHouseFrame.BrowseResultsFrame", suffix = "ItemList" },
+    { parent = "AuctionHouseFrame.CommoditiesBuyFrame", suffix = "BuyDisplay" },
+    { parent = "AuctionHouseFrame.CommoditiesBuyFrame", suffix = "ItemList" },
+    { parent = "AuctionHouseFrame.CommoditiesBuyFrame.BuyDisplay", suffix = "ItemDisplay" },
+    { parent = "AuctionHouseFrame.ItemBuyFrame", suffix = "ItemDisplay" },
+    { parent = "AuctionHouseFrame.ItemBuyFrame", suffix = "ItemList" },
+    { parent = "AuctionHouseFrame.ItemSellFrame", suffix = "ItemDisplay" },
+    { parent = "AuctionHouseFrame.CommoditiesSellFrame", suffix = "ItemDisplay" },
+    { parent = "AuctionHouseFrame.AuctionsFrame", suffix = "AllAuctionsList" },
+    { parent = "AuctionHouseFrame.AuctionsFrame", suffix = "BidsList" },
+    { parent = "AuctionHouseFrame.AuctionsFrame", suffix = "CommoditiesList" },
+    { parent = "AuctionHouseFrame.AuctionsFrame", suffix = "ItemList" },
+    { parent = "AuctionHouseFrame.AuctionsFrame", suffix = "ItemDisplay" },
+    { parent = "AuctionHouseFrame.AuctionsFrame", suffix = "SummaryList" },
+    { parent = "AuctionHouseFrame.WoWTokenResults", suffix = "TokenDisplay" },
+    { parent = "AuctionHouseFrame.WoWTokenSellFrame", suffix = "ItemDisplay" },
+}
+
+-- 深扫要**跳过**的四颗：`DialogOverlay` 是整窗透明按钮（买窗弹窗期才显示，铺了板等于给全窗盖一层，
+-- 还会被点成"取消"）；`ItemSellFrame.Overlay` 是出售页那个"把物品拖进来"的透明交互层（带自己的
+-- 空态美术），`DisabledOverlay` 是禁用期的同一层；`DummyMoneyDisplayFrame` 是恒隐的量宽帧。
+-- `ExemptWalk` 只摘子树、不碰原框。
+local AUCTION_EXEMPT = {
+    "AuctionHouseFrame.DialogOverlay",
+    "AuctionHouseFrame.ItemSellFrame.Overlay",
+    "AuctionHouseFrame.ItemSellFrame.DisabledOverlay",
+    "AuctionHouseFrame.DummyMoneyDisplayFrame",
+}
+
+-- wells 只吃"根框 parentKey 后缀"（Skin:Well 自己解析 frame[suffix] 并等懒建）。
+-- **只列真正带背景/NineSlice 的帧**：BrowseResultsFrame / CommoditiesBuyFrame / ItemBuyFrame /
+-- AuctionsFrame 是无底图的纯容器（它们的 ItemList / BuyDisplay 各自有底图，走 AUCTION_NESTED_WELLS），
+-- 给容器也铺一块板只会在列表外多套一圈框。
+local AUCTION_WELLS = {
+    MoneyFrameInset = true,
+    CategoriesList = true,
+    ItemSellFrame = true,
+    ItemSellList = true,
+    CommoditiesSellFrame = true,
+    CommoditiesSellList = true,
+    -- 时光徽章两帧都继承 AuctionHouseBackgroundTemplate（各自一层背景）
+    WoWTokenResults = true,
+    WoWTokenSellFrame = true,
+}
+
+-- 下拉按钮走专门那条路（通用 Button 档只压图，不放我们的箭头）：
+-- 搜索栏的过滤钮（WowStyle1FilterDropdownTemplate）与出售页的时长下拉（WowStyle1DropdownTemplate）。
+local AUCTION_DROPDOWNS = {
+    "AuctionHouseFrame.SearchBar.FilterButton",
+    "AuctionHouseFrame.ItemSellFrame.Duration.Dropdown",
+}
 
 -- **专业窗的暴雪装饰件（11-05 作者选 B：剥水印 + 选中条换我们的颜色）**。
 -- layers 实测这些 atlas 挂在 ScrollBox 回收行的匿名子帧上，deep 够不到：
@@ -589,7 +686,43 @@ M:Panel("trainer", { label = "训练师", group = "交易", apply = SkinTrainer,
         "ClassTrainerTrainButton", "ClassTrainerCancelButton",
     } })
 
--- 拍卖行面板已随死名整组移除（见上文注；1.60 真身 AuctionHouseFrame，重做留待下一轮）。
+-- 拍卖行换皮（2026-12-05）：先摘掉几颗"不能铺"的透明交互层，再走窗口 → 页签 → 内容区凹槽 → 深扫。
+local function SkinAuctionHouse()
+    -- 豁免必须排在 deep 第一趟之前（M:Dress 会当场跑一遍 SweepDeep）。
+    for i = 1, #AUCTION_EXEMPT do
+        local obj = Skin:Need(AUCTION_EXEMPT[i])
+        if obj then Widget:ExemptWalk(obj) end
+    end
+
+    M:Dress("AuctionHouseFrame", {
+        window = true,
+        panel = { bgAlpha = 0.96 },
+        -- 四层才够到 ScrollBox 回收行里的按钮：根 → 内容区 → ScrollBox → 行。
+        deep = true,
+        deepRows = 4,
+        wells = AUCTION_WELLS,
+    })
+    M:Dress(AUCTION_TABS, { as = "tab" })
+    M:Dress(AUCTION_DROPDOWNS, { as = "dropdown" })
+    -- 内容区只剥不铺板：NineSlice 金框 + auctionhouse-background-* 一起收掉，底色由 wells 给。
+    -- `templates = false`：金币 / 输入框 / 复选框由根框那条 deep 的 ExtrasIn（递归 3 层）统一接走，
+    -- 否则每个面板各挂一条 2 秒补扫。
+    M:Dress(AUCTION_PANELS, { noPanel = true, templates = false })
+
+    -- "我的拍卖" / 浏览列表这些是面板里再包一层的列表帧，不在根框的 wells 后缀表里。
+    for i = 1, #AUCTION_NESTED_WELLS do
+        local e = AUCTION_NESTED_WELLS[i]
+        local parent = Skin:Need(e.parent)
+        if parent then Skin:Well(parent, e.suffix) end
+    end
+end
+
+M:Panel("auctionhouse", { label = "拍卖行", group = "交易", apply = SkinAuctionHouse,
+    addons = { Blizzard_AuctionHouseUI = true },
+    frames = {
+        "AuctionHouseFrame", "AuctionHouseFrameCloseButton",
+        AUCTION_TABS, AUCTION_PANELS, AUCTION_EXEMPT, AUCTION_DROPDOWNS,
+    } })
 
 M:Panel("professions", { label = "专业 / 制造", group = "交易", apply = SkinProfessions,
     frames = { "ProfessionsFrame" } })

@@ -200,8 +200,11 @@ local function StyleButton(button, cfg)
         button.health = widget:Bar(button, inner, healthH)
         button.health:SetPoint("TOPLEFT", button, "TOPLEFT", BORDER, BORDER)
     end
-    if button.health then
+    if button.health and widget then
         button.health:SetSize(inner, healthH)
+        -- B1 血条刻度线（25/50/75%）：降级路径自己的接入点；GroupFrames 在场时上面 StyleReady()
+        -- 已经把样式整个交给 gf.StyleButton → StyleHealthBars，那条路里已接，这里不会重复跑。
+        widget:BarTicks(button.health, { width = inner, height = healthH })
     end
 
     local powerH = cfg.power or 0

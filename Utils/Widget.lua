@@ -1494,6 +1494,71 @@ function Widget:LostBarBG(bar, r, g, b, subLevel)
     return lost
 end
 
+-- B1 血条刻度线（docs/DESIGN-LANGUAGE.md §10.1）：25/50/75 三道 1px hairline，色取 Color:GetEdge()
+-- 的低 alpha —— 只给"读数"用的结构线，不抢填充和血量数字（同层打架时数字赢，血量文字层级天然更高）。
+-- 门控：**条高 ≥10px** 才画（默认单位框 4px 不画、姓名板不接，小队 18 / 团队 24 / 首领 16 画）。
+-- 几何一律取调用点传进来的**配置里的普通数字**，一次都不读帧几何：受保护框的 GetWidth / GetHeight 是
+-- 机密数（BarWeave 的判例），而且三个建条点本来就有这些数（BuildUnitBars / StyleHealthBars 的参数）。
+-- 幂等 + 零每帧写入：只在建条 / 样式重排 / 配置刷新 / 主题重涂四条路径上跑，从不挂 OnUpdate。
+-- opts.width / opts.height 缺省时沿用旁表存的上次几何（"只改开关"的刷新路径不用重算几何）；
+-- opts.enabled 缺省时读配置总开关（unitFrames.healthTicks，默认开）。刻度**建好即建**（建条期建，
+-- 免得开关后第一次打开要 CreateTexture 撞上受限窗口），开关只管 Show / Hide。
+local TICK_POS = { 0.25, 0.5, 0.75 }
+
+function Widget:BarTicks(bar, opts)
+    if not bar or type(bar.CreateTexture) ~= "function" then return nil end
+    opts = opts or {}
+
+    local st = Marked(bar, "tickState")
+    if opts.width or opts.height then
+        if not st then
+            st = {}
+            Mark(bar, "tickState", st)
+        end
+        if opts.width then st.w = opts.width end
+        if opts.height then st.h = opts.height end
+    end
+
+    local w, h = st and st.w, st and st.h
+    local ticks = Marked(bar, "ticks")
+    -- 建：只看几何门（≥10px），不看开关 —— 开关关着也建好藏起来，之后打开才不用现场 CreateTexture。
+    if not ticks and type(w) == "number" and type(h) == "number" and h >= 10 and w > 0 then
+        ticks = {}
+        for i = 1, #TICK_POS do
+            -- OVERLAY：压过填充（ARTWORK）；吸收盾 / 治疗预估是条的子框、层级更高，盖过来时半透明不碍读。
+            ticks[i] = bar:CreateTexture(nil, "OVERLAY")
+        end
+        Mark(bar, "ticks", ticks)
+    end
+    if not ticks then return nil end
+
+    local on = opts.enabled
+    if on == nil then
+        local db = ns.DB and ns:DB()
+        on = not db or not db.unitFrames or db.unitFrames.healthTicks ~= false
+    end
+    if not on then
+        for i = 1, #ticks do ticks[i]:Hide() end
+        return nil
+    end
+
+    -- edge 低 alpha；主题重涂从 Refresh 的 kind=="bar" 分支回来重上色（见下）。
+    local r, g, b, a = Color:GetEdge()
+    local alpha = math.min(1, (a or 1) * 0.5)
+    for i = 1, #TICK_POS do
+        local t = ticks[i]
+        t:ClearAllPoints()
+        t:SetWidth(1)
+        -- 三个锚点：LEFT 定 x（比例 × 宽度），TOP + BOTTOM 让竖线自己吃满条高 —— 条高变了不用重算。
+        t:SetPoint("LEFT", bar, "LEFT", w * TICK_POS[i], 0)
+        t:SetPoint("TOP", bar, "TOP", 0, 0)
+        t:SetPoint("BOTTOM", bar, "BOTTOM", 0, 0)
+        t:SetColorTexture(r, g, b, alpha)
+        t:Show()
+    end
+    return ticks
+end
+
 -- The bar ground texture: 64x64, one-direction 45° hairlines on an 8px period (2026-10-31: 4 → 8, at 4 it read
 -- as fog at 50% duty; the reference bars measure 27%).  The number is the texture's, not a taste call -- the
 -- texcoord window below is measured in it.
@@ -1874,6 +1939,11 @@ function Widget:Refresh(frame, opts)
         -- The woven ground follows the theme like the flat background does, and its texcoord window follows the UI scale.
         if opts.weave then
             Widget:BarWeave(frame, { alpha = opts.weaveAlpha })
+        end
+        -- B1 刻度线跟主题重涂（edge 色变了）：只刷**已建过**的（Marked 为 nil 的一根都不跑，
+        -- 主题事件因此永远不会在受限窗口里现场 CreateTexture）。
+        if Marked(frame, "ticks") then
+            Widget:BarTicks(frame)
         end
     elseif opts.kind == "text" then
         Widget:ColorText(frame, opts.colorKey)

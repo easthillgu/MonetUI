@@ -755,6 +755,10 @@ local function BuildUnitBars(frame, border, width, healthHeight, powerHeight, sh
     -- The ground the bar sits on: the Monet canvas weave (created after `lost`, so over it but under the fill).
     Widget:BarWeave(health, { alpha = 0.35 })
 
+    -- B1 血条刻度线（25/50/75%）：几何取建条参数（配置里的普通数字，零帧几何读取），开关读配置总闸。
+    -- 默认单位框血条 4px < 10px 门控，这里传了也不会画；配置把条高调到 ≥10px 才出现。
+    Widget:BarTicks(health, { width = width - border * 2, height = healthHeight })
+
     -- 1px separator between health and power, tinted with the border colour: a black line vanishes on near-black
     -- background. （目标的目标没有能量条：这一行整个跳过，frame.power 保持 nil，后面的调用都有 nil 守卫。）
     local separator, power
@@ -977,6 +981,9 @@ function M:Apply()
     for _, frame in pairs(frames) do
         UpdateHealthColor(frame)
         UpdatePowerColor(frame)
+        -- B1 刻度线开关：只 Show / Hide 既有刻度（几何沿用建条时存下的配置数字，零帧几何读取；
+        -- 刻度是 region 不是 frame，region 的显隐不受战斗受限窗口管）。
+        if frame.health then Widget:BarTicks(frame.health) end
     end
     -- 宠物框的"悬停 / 选中才显示"也在这里落地：配置面板改勾立刻生效，不用 /reload。
     ApplyPetHover(frames.pet, Shared("petHover") ~= false)

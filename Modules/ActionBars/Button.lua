@@ -88,16 +88,35 @@ end
 --- 把 ButtonTextColor() 上到字体串。Widget:Font 只在创建时上一次色，没有主题重染链路，
 --- 所以主题事件里走 M:UpdateHotkeys 重新上一遍。
 
+--- 文字底衬（§10.1 B3，2026-12-05 作者点名「材质细节增进」）：堆叠数 / 热键这类小字压在亮图标上
+--- 偶尔读不出。文字后垫一块**中性黑 α0.45** 直角底衬，锚在 FontString 本体 ±2px —— 文本变化时
+--- 贴图跟着锚走。**显隐必须显式同步**（审查员 P1 判例）：FontString 不能当 parent，底衬是挂在
+--- button 上的独立贴图，fs Hide 时它不会跟着藏 —— 空文本路径若不同步 SetShown，按钮角上会留一个
+--- 失控的黑点（空文本恰是动作条按钮的多数状态）。创建一次、零每帧写入、零新材质。
+--- 冷却倒计时是引擎 Cooldown 自绘的文字，垫不进它的绘制层，不在范围（§10.1 B3 裁剪口径）。
+local function TextPill(button, fs)
+    local pill = button:CreateTexture(nil, "OVERLAY")
+    -- 同层压半档：FontString 是 OVERLAY/0，底衬 OVERLAY/-1 垫在文字之下、图标之上。
+    pill:SetDrawLayer("OVERLAY", -1)
+    pill:SetPoint("TOPLEFT", fs, "TOPLEFT", -2, 2)
+    pill:SetPoint("BOTTOMRIGHT", fs, "BOTTOMRIGHT", 2, -2)
+    pill:SetColorTexture(0, 0, 0, 0.45)
+    pill:Hide() -- 初始按"无文本"处理，等第一次显隐同步给真值
+    return pill
+end
+
 local function BuildButtonFonts(button)
     -- 热键
     local hotkey = Widget:Font(button, HOTKEY_SIZE, "pixel", ButtonTextColor(), "LEFT")
     hotkey:SetPoint("TOPLEFT", button, "TOPLEFT", 2, -1)
     button.hotkey = hotkey
+    button.hotkeyPill = TextPill(button, hotkey)
 
     -- 堆叠数量
     local count = Widget:Font(button, COUNT_SIZE, "pixel", ButtonTextColor(), "RIGHT")
     count:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 1)
     button.count = count
+    button.countPill = TextPill(button, count)
 
     -- 宏名
     local macro = Widget:Font(button, MACRO_SIZE, "pixel", ButtonTextColor(), "CENTER")
@@ -177,9 +196,12 @@ local function UpdateButtonContent(button, slot)
     if type(count) == "string" and not Secrets.IsSecret(count) and count ~= "" and count ~= "1" then
         pcall(button.count.SetText, button.count, count)
         pcall(button.count.Show, button.count)
+        -- 底衬显隐与文字同步（审查员 P1）；nil 前置是仓内不变量：实参求值在 pcall 之外。
+        if button.countPill then pcall(button.countPill.SetShown, button.countPill, true) end
     else
         pcall(button.count.SetText, button.count, "")
         pcall(button.count.Hide, button.count)
+        if button.countPill then pcall(button.countPill.SetShown, button.countPill, false) end
     end
 
     -- 宏名

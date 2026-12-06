@@ -130,6 +130,15 @@ SimpleConfig:AddPage({ key = "unitFrames", title = "单位框架", build = funct
     MakeCheckbox(content, "血条数值平滑过渡", row(T.rowH),
         Bind("unitFrames.smoothBars", { apply = RefreshUnitFrames }))
 
+    MakeCheckbox(content, "血条刻度线（25 / 50 / 75% 三道细线）", row(T.rowH),
+        Bind("unitFrames.healthTicks", { apply = function()
+            RefreshUnitFrames()
+            RefreshGroups()
+            local boss = ns:GetModule("BossFrames")
+            if boss and type(boss.Apply) == "function" then boss:Apply() end
+        end }))
+    Hint(content, row, "只画在高度 ≥10px 的血条上：小队 / 团队 / 首领框默认就有；玩家 / 目标框默认 4px 血条不画；姓名板不画。")
+
     MakeCheckbox(content, "宠物框平时透明（悬停 / 选中才显现）", row(T.rowH),
         Bind("unitFrames.petHover", { apply = RefreshUnitFrames }))
 

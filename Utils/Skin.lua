@@ -441,6 +441,11 @@ local CONTENT_ICON_ATLAS = {
     "^coin%-", "^class%-icon", "^pet%-", "^icons\\", "^interface\\icons\\",
     -- 外观页部位导航钮（WardrobeSlotButtonTemplate）：图标就是 NormalTexture，引擎设成 `transmog-nav-slot-<部位>`（Blizzard_Wardrobe.lua:337），不在名单里就被当装饰压成 α0。
     "^transmog%-nav%-slot%-",
+    -- 拍卖行的功能图标（1.60 实装文案）：收藏星 NormalTexture 是 `auctionhouse-icon-favorite(-off)`，
+    -- 表头勾选是 `auctionhouse-icon-checkmark`，排序方向是 `auctionhouse-ui-sortarrow`。
+    -- 它们不在 `.Icon` 字段上（`IsOwnIconField` 豁免不到），压掉等于删掉"已收藏 / 已选中 / 升序降序"。
+    "^auctionhouse%-icon%-",
+    "^auctionhouse%-ui%-sortarrow",
 }
 
 --- 排除项：带 `-selected` 的是状态美术（`transmog-nav-slot-selected` 会撞上面的前缀），照旧压掉、不跟内容图标豁免。
@@ -1588,6 +1593,10 @@ local ROW_ART_PATTERNS = {
     "friends%-card%-",
     "common%-button%-list",
     "common%-button%-tertiary",
+    -- 拍卖行（AuctionHouseFrame）的列表行与左侧分类行：条纹 / 底图是装饰，`-highlight` / `-select`
+    -- 是悬停和选中态（画在 OVERLAY + ADD 混合上，不是 HIGHLIGHT 层 —— 判层会漏掉它们）。
+    "auctionhouse%-ui%-row%-",
+    "auctionhouse%-nav%-button%-",
 }
 
 --- 只压**认得出来的那几个** region：行里还有职业图标与名字，整框 `regions = true` 会把图标一起压掉；
@@ -1604,15 +1613,22 @@ function Skin:FadeRowArt(button)
             for i = 1, #ROW_ART_PATTERNS do
                 if low:find(ROW_ART_PATTERNS[i]) then
                     local isHighlight = false
+                    local tintAlpha = 0.45
                     if type(reg.GetDrawLayer) == "function" then
                         local okL, layer = pcall(reg.GetDrawLayer, reg)
                         isHighlight = okL and layer == "HIGHLIGHT"
+                    end
+                    -- 拍卖行把状态图放在 OVERLAY（ADD）上：按图名收口，否则"选中 / 悬停"会被当装饰压掉。
+                    if low:find("%-select$") then
+                        isHighlight, tintAlpha = true, 0.5
+                    elseif low:find("%-highlight$") then
+                        isHighlight, tintAlpha = true, 0.28
                     end
                     if isHighlight then
                         if self:SwapArt(reg, "monet_barfill") then
                             local okC, r, g, b = pcall(Color.GetBorder, Color)
                             if okC and r and type(reg.SetVertexColor) == "function" then
-                                reg:SetVertexColor(r, g, b, 0.45)
+                                reg:SetVertexColor(r, g, b, tintAlpha)
                             end
                             touched = touched + 1
                         end

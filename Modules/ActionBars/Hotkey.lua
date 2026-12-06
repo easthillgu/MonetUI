@@ -58,9 +58,12 @@ local function SetHotkey(button)
     if key then
         pcall(button.hotkey.SetText, button.hotkey, ShortenKey(key))
         pcall(button.hotkey.Show, button.hotkey)
+        -- 底衬显隐与文字同步（审查员 P1 判例）；nil 前置：实参求值在 pcall 之外。
+        if button.hotkeyPill then pcall(button.hotkeyPill.SetShown, button.hotkeyPill, true) end
     else
         pcall(button.hotkey.SetText, button.hotkey, "")
         pcall(button.hotkey.Hide, button.hotkey)
+        if button.hotkeyPill then pcall(button.hotkeyPill.SetShown, button.hotkeyPill, false) end
     end
 end
 

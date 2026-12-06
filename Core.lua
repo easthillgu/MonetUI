@@ -117,6 +117,10 @@ local DEFAULTS = {
         hoverGlow  = true,
         textColorByPercent = true,
         smoothBars = true,
+        -- 血条刻度线（B1，DESIGN-LANGUAGE.md §10.1）：25/50/75 三道 1px hairline（edge 低 alpha）。
+        -- 只画在条高 ≥10px 的血条上 —— 默认单位框 4px 不画，小队 18 / 团队 24 / 首领 16 画；
+        -- 姓名板不接（4px 条，Nameplates 不调 Widget:BarTicks）。开关同时管单位 / 小队 / 团队 / 首领框。
+        healthTicks = true,
         powerColor = "class",
         classPower       = true,
         classPowerHeight = 3,
