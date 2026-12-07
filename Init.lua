@@ -75,69 +75,19 @@ local LEGACY_COMBAT_CVARS = {
     floatingCombatTextCombatState = true,
 }
 
-local function CanRead(value)
-    local S = ns.Secrets
-    return not (S and S.IsSecret and S.IsSecret(value))
-        and not (S and S.CanRead and not S.CanRead(value))
-end
-
-local function CVarText(value)
-    if not CanRead(value) then return nil end
-    if type(value) == "string" or type(value) == "number" then return tostring(value) end
-    return nil
-end
-
-local function SameCVar(a, b)
-    a, b = CVarText(a), CVarText(b)
-    if not a or not b then return false end
-    local na, nb = tonumber(a), tonumber(b)
-    if na and nb then return na == nb end
-    return a == b
-end
-
-local function ReadCVar(name)
-    return ns.Compat:ReadCVar(name)
-end
-
-local function CVarInfo(name)
-    local api = _G.C_CVar
-    if not api or type(api.GetCVarInfo) ~= "function" then return nil end
-    local ok, value, default, _, _, locked, secure, readonly = pcall(api.GetCVarInfo, name)
-    if not ok then return nil end
-    return { value = value, default = default, locked = locked, secure = secure, readonly = readonly }
-end
-
-local function CurrentCVar(name)
-    local value, ok = ReadCVar(name)
-    if ok then return value, true end
-    local info = CVarInfo(name)
-    if info and CanRead(info.value) and type(info.value) ~= "nil" then return info.value, true end
-    return nil, false
-end
-
-local function CVarExists(name)
-    local info = CVarInfo(name)
-    return info ~= nil and (type(info.value) ~= "nil" or type(info.default) ~= "nil")
-end
-
-local function WriteCVar(name, value)
-    value = CVarText(value)
-    if not value then return false, "原值不可读" end
-    local info = CVarInfo(name)
-    local S = ns.Secrets
-    if info and (S.Bool(info.locked, false) or S.Bool(info.secure, false) or S.Bool(info.readonly, false)) then
-        return false, "客户端禁止写入"
-    end
-    local api = _G.C_CVar
-    local setter = api and api.SetCVar or _G.SetCVar
-    if type(setter) ~= "function" then return false, "SetCVar 不可用" end
-    local ok = pcall(setter, name, value)
-    if not ok then return false, "写入被拒" end
-    local after, known = ReadCVar(name)
-    if not known or not CanRead(after) then return false, "复验值不可读" end
-    if not SameCVar(after, value) then return false, "写入未生效" end
-    return true
-end
+-- CVar 读写只有一份实现（Utils/CVar.lua，加载在本文件之前）。这里保留旧局部名，
+-- 调用点一个都不用改 —— 以前这些函数在本文件与 Core.lua 各抄过一遍，两处语义会分叉。
+local C = ns.CVar
+-- 一行一个：`local A, B, C = ...` 这种多目标声明，离线闸门（api-audit 的未声明全局扫描）认不出来，
+-- 会把它们报成"未定义全局"。拆开写对工具更友好，读起来也一样。
+local CanRead = C.CanRead
+local CVarText = C.Text
+local SameCVar = C.Same
+local ReadCVar = C.Read
+local CVarInfo = C.Info
+local CurrentCVar = C.Current
+local CVarExists = C.Exists
+local WriteCVar = C.Write
 
 --- 数值漏斗：机密值 / 非数字一律不采信（12.x 判例）。
 local function Num(v)
@@ -722,4 +672,5 @@ function Init:Status()
         tostring(self.SETUP.chatLayoutName), tostring(HasAlignedLayout(self.SETUP.chatLayoutName)),
         tostring(self.lastAlign)))
     ns:Print("  旧 CVar 清理：" .. tostring(self.lastCleanup))
+    if type(ns.PrintBootStats) == "function" then ns:PrintBootStats() end
 end

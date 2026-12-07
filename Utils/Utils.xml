@@ -22,6 +22,9 @@
     <!-- 公共门面只依赖已加载的 Skin / Widget，运行期再访问 Core。 -->
     <Script file="PublicAPI.lua"/>
     <Script file="Compat.lua"/>
+    <!-- CVar 读写唯一实现（Init.lua 与 Core.lua 共用）。加载期不碰任何接口，运行期才用
+         ns.Compat:ReadCVar / ns.Secrets，所以必须排在 Compat.lua 之后。 -->
+    <Script file="CVar.lua"/>
     <!-- Coexist / Async 只在运行期被调用（加载期一个接口都不碰），放最后。
          Async 用 Scheduler:EveryFrame 做帧驱动，必须排在 Scheduler.lua 之后（已满足）。 -->
     <Script file="Coexist.lua"/>

@@ -945,6 +945,23 @@ function ns:SetModuleEnabled(name, value)
     ns.EventBus:Fire("MONETUI_MODULE_STATE_CHANGED", name, value)
 end
 
+-- 启动耗时账本（`/mui init status` 打的那张表）。
+-- 计时源用 `debugprofilestop`：返回**毫秒**且带四位小数。`GetTime()` 在这台客户端的粒度量不到
+-- 单次模块初始化的差值（判例见 Utils/Scheduler.lua:68，18083 次调用全归零），所以只当兜底乘 1000。
+-- 两个都读不到就整段不记 —— 仪表绝不能让启动抛错。
+local HaveProfileStop = type(_G.debugprofilestop) == "function"
+local function BootMs()
+    if HaveProfileStop then
+        local ok, v = pcall(_G.debugprofilestop)
+        if ok and type(v) == "number" then return v end
+    end
+    if type(GetTime) == "function" then
+        local ok, v = pcall(GetTime)
+        if ok and type(v) == "number" then return v * 1000 end
+    end
+    return nil
+end
+
 function ns:StartModules()
     if started then return end
     started = true
@@ -954,14 +971,27 @@ function ns:StartModules()
         return
     end
 
+    -- 账本：逐模块耗时 + 本函数总耗时。`ok = false` 的那条就是"初始化没跑起来"的模块。
+    local stats = { modules = {}, at = BootMs() }
+    self.BootStats = stats
+
     for _, name in ipairs(moduleOrder) do
         if self:IsModuleEnabled(name) then
-            self:InitializeModule(name)
+            local before = BootMs()
+            local ok = self:InitializeModule(name)
+            local after = BootMs()
+            if before and after then
+                stats.modules[#stats.modules + 1] = { name = name, ms = after - before, ok = ok and true or false }
+            end
             if self.Async and type(self.Async.Checkpoint) == "function" then
                 self.Async.Checkpoint()
             end
         end
     end
+
+    local done = BootMs()
+    if stats.at and done then stats.total = done - stats.at end
+    stats.mem = collectgarbage and collectgarbage("count") or nil
 
     local count, off = 0, 0
     for _, name in ipairs(moduleOrder) do
@@ -971,10 +1001,54 @@ function ns:StartModules()
             off = off + 1
         end
     end
+    stats.loaded, stats.disabled = count, off
     -- 分母只算"开着要加载"的模块，否则玩家关掉一个模块时显示「已加载 19/20」像出故障；
     -- 真没初始化起来的模块仍会让两数不等，那才是故障。
     local tail = off > 0 and string.format("（另 %d 个已在设置中关闭）", off) or ""
-    self:DevPrint(string.format("已加载 %d/%d 个模块%s。", count, #moduleOrder - off, tail))
+    local time = stats.total and string.format("，模块初始化 %.1fms", stats.total) or ""
+    self:DevPrint(string.format("已加载 %d/%d 个模块%s%s。", count, #moduleOrder - off, time, tail))
+end
+
+--- `/mui init status` 的启动耗时段：总耗时 + 最贵的几个模块。
+--- 没有账本（本体被禁用 / 还没跑到这里）或读不到计时源时只说明原因，不猜数字。
+function ns:PrintBootStats()
+    local stats = self.BootStats
+    if not stats then
+        self:Print("  启动耗时：本次会话还没跑到模块初始化（本体被禁用或已重载过设置）。")
+        return
+    end
+    if not stats.total then
+        self:Print("  启动耗时：本客户端读不到计时源（debugprofilestop / GetTime 都不可用）。")
+        return
+    end
+
+    self:Print(string.format("  启动耗时：模块初始化 %.1fms（%d 个%s）%s，启动内存 %.0f KB",
+        stats.total, stats.loaded or #stats.modules,
+        (stats.disabled or 0) > 0 and string.format("，另 %d 个已关闭", stats.disabled) or "",
+        stats.boot and string.format("，整段 boot %.1fms", stats.boot) or "",
+        stats.mem or 0))
+
+    local ranked = {}
+    for i, entry in ipairs(stats.modules) do ranked[i] = entry end
+    table.sort(ranked, function(a, b) return a.ms > b.ms end)
+    local shown = {}
+    for i = 1, math.min(#ranked, 5) do
+        local entry = ranked[i]
+        if entry.ms >= 0.05 then
+            shown[#shown + 1] = string.format("%s %.1fms", entry.name, entry.ms)
+        end
+    end
+    if #shown > 0 then
+        self:Print("    最贵：" .. table.concat(shown, " · "))
+    end
+
+    local failed = {}
+    for _, entry in ipairs(stats.modules) do
+        if entry.ok == false then failed[#failed + 1] = entry.name end
+    end
+    if #failed > 0 then
+        self:Print("    初始化失败：" .. table.concat(failed, " / ") .. "（红字原因见加载时的打印）")
+    end
 end
 
 local function RefreshTheme(reason)
@@ -1087,15 +1161,15 @@ end
 --
 -- The value we push is remembered: if the player then moves the game's own slider, the CVar
 -- no longer matches what we wrote, and MonetUI hands the scale back instead of fighting them.
+-- CVar 读写走 Utils/CVar.lua 的唯一实现（以前本文件另抄了一份简版，与 Init.lua 那份行为不同）。
 local function ReadCVar(name)
     return (ns.Compat:ReadCVar(name))
 end
 
+-- verify=false：uiScale 会被客户端按自己的精度量化，写后逐字复验必然误报「写入未生效」，
+-- 把一次成功的写入报成失败。复验只对"写什么读回什么"的枚举/开关类 CVar 有意义。
 local function WriteCVar(name, value)
-    local setter = _G.C_CVar and _G.C_CVar.SetCVar or _G.SetCVar
-    if not setter then return false end
-    local ok = pcall(setter, name, tostring(value))
-    return ok and true or false
+    return (ns.CVar.Write(name, value, { verify = false }))
 end
 
 -- Set while we are writing the CVar, so the UI_SCALE_CHANGED the client fires for our own
@@ -1420,9 +1494,13 @@ ns.EventBus:Register("PLAYER_LOGIN", function()
     -- 启动前置层（Init.lua）先恢复旧 CVar 账目，再把模块初始化放进 Async 协程；
     -- StartModules 在模块之间让出帧预算，避免登录当拍连续跑完所有重模块。
     local function Boot()
+        local bootAt = BootMs()
         -- Before the modules: every size they build is computed from the scale.
         ApplyAutoScale()
         ns:StartModules()
+        -- StartModules 只量了模块初始化，这里补上"整段 boot"（含 ApplyAutoScale 与首帧让出）。
+        local bootDone = BootMs()
+        if ns.BootStats and bootAt and bootDone then ns.BootStats.boot = bootDone - bootAt end
 
         ns:Print(string.format("v%s%s 已加载。MonetColor: %s。输入 |cffffd100/mui|r 打开配置。",
             ns.version, ns.dev and " |cffffa940[DEV]|r" or "",
