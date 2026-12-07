@@ -41,6 +41,9 @@ node_modules/
 !package-lock.json
 # 色源补区取点清单（MCP trip 产出，等渲染能力到位后接着提色；不是运行时数据）
 !tools/trip-pending.json
+# 区域色护照 manifest（A 地基 2026-12-07）：tools/zone-hue-audit.js 的三方对拍基准，
+# 属验证链的一部分（不进发行包），丢了闸门就只剩"不知道跟谁比"。
+!tools/zone-hue-passport.json
 .opencode/
 
 # ---- 开发记录与过程文档 ----
