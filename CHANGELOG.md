@@ -3,6 +3,20 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.14.0 (2026-12-07)
+
+- Init: first-run confirmation gate. On first use MonetUI now shows a self-built welcome
+  dialog; the layout seeding (save an EditMode layout, align the chat frame and action bar
+  bottoms) only runs after the player clicks "Apply layout". "Later" skips this session and
+  prompts again on the next login; `/mui init run` applies it manually. Existing saves that
+  already aligned are treated as confirmed and are not prompted again.
+- Cooldown viewer: the four viewer frames are no longer forcibly muted. When the player enables
+  the cooldown viewer from Blizzard's own settings (CVar `cooldownViewerEnabled`, or the EditMode
+  "show cooldown viewer" account setting), they are left visible; otherwise they stay muted.
+- Quest tracker: saved position no longer divides UI coordinates by `GetEffectiveScale()` a
+  second time (which had magnified the offset and dragged the frame to the right screen edge).
+  Old saves are migrated once by scaling the stored offset back; new saves store UI units directly.
+
 ## 0.13.23 (2026-12-06)
 
 - Fix (instances): party/raid frames that were faded off-screen could end up "invisible but
