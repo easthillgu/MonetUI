@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](#-协议)
 ![Interface](https://img.shields.io/badge/Interface-16001-orange.svg)
-![Version](https://img.shields.io/badge/version-0.13.0-informational.svg)
+![Version](https://img.shields.io/badge/version-0.14.0-informational.svg)
 ![Lua](https://img.shields.io/badge/Lua-5.1-2C2D72.svg)
 ![Status](https://img.shields.io/badge/status-1.60_实机已验-brightgreen.svg)
 [![CurseForge](https://img.shields.io/badge/CurseForge-MonetUI-F16436.svg)](https://www.curseforge.com/wow/addons/monetui)
@@ -32,7 +32,7 @@
 | **UnitFrames** | 玩家 / 目标 / 焦点 / 宠物单位框架：血条、能量、名字、等级、提示，连击点小格；可拖动并保存位置。 |
 | **GroupFrames** | 小队（自己 + 1–4）/ 团队（8 组 × 5 人）框架：暴雪安全头 + Monet 皮肤，职业色血条、能量、名字、职责图标、距离淡出、当前目标高亮边框、点击选中 / 右键菜单；可拖动并保存位置，默认接管暴雪自带的小队 / 团队框。 |
 | **BossFrames** | 首领框架：压制暴雪 Boss1–5 目标框，自建按钮由 visibility 驱动显隐，样式与小队 / 团队同源（血条、能量、名字、选中边框）。 |
-| **Cooldown** | 冷却数字 / 充能 / 快捷键字体美化，技能可用状态着色。 |
+| **Cooldown** | 冷却数字 / 充能 / 快捷键字体美化，技能可用状态着色；暴雪冷却查看器仅在玩家主动开启时保留显示，否则静音压制。 |
 | **BuffFrame** | 自绘增益 / 减益网格，按时长排序。 |
 | **Minimap** | 小地图矩形化（256×190），去掉坐标与时钟，配主题面板；右键弹微菜单（自有动作 4 行 + 原生微按钮的两击代点坞）。 |
 | **Bags** | 分类背包（含账号银行页切片）：全自绘，接管暴雪背包框（开背包时把我们的窗口顶上来），支持搜索 / 分类 / 整理。 |
@@ -50,7 +50,7 @@
 
 ## 📦 安装
 
-**CurseForge（推荐）**：<https://www.curseforge.com/wow/addons/monetui> —— 当前 `0.13.19`，
+**CurseForge（推荐）**：<https://www.curseforge.com/wow/addons/monetui> —— 当前 `0.14.0`，
 Forever `1.60.1` / Release；首版 `0.12.0` 的文件 ID 是 `9506208`。用 CurseForge 客户端可直接订阅更新。
 自动发版走 GitHub tag：纯数字 tag 触发 Actions 打包上传，见 `docs/HANDOFF.md` §8.69.4；
 新版本上传后通常要过 CF 审核才会在公开文件页出现，期间可从
