@@ -1121,16 +1121,17 @@ end
 --- 为什么值得挂：列表行是**复用**的（滚动 / 翻页 / 拍卖换页 / roll 滚动），暴雪在复用那一刻重设内容，
 --- 以前要等下一拍 `SweepDeep` 轮询才补，肉眼就是"行闪一下旧的"。挂上之后当场补，轮询只管
 --- "新出生、还没见过的格子"，节拍因此可以放宽（见 `SweepDeep` / `IconPass`）。
-local rowHooked = setmetatable({}, { __mode = "k" })
-local rowBusy   = setmetatable({}, { __mode = "k" })
+local rowHooked  = setmetatable({}, { __mode = "k" })
+local rowBusy    = setmetatable({}, { __mode = "k" })
+local rowPending = setmetatable({}, { __mode = "k" })
 
 local ROW_SET_METHODS = {
     "SetItemButtonTexture", "SetItemButtonQuality", "SetItemButtonCount",
     "SetItemButtonStock", "SetItemButtonDesaturated", "SetButtonTexture",
 }
 
---- 钩子回调：稳定引用（hooksecurefunc 把原调用的实参原样透传，第一个就是按钮本身）。
-local function RowRepaint(btn)
+--- 真正的重涂体（在**我们自己的**执行环境里跑，见 RepaintSoon）。
+local function RowRepaintNow(btn)
     if not M.active or not btn or rowBusy[btn] then return end
     if ns:IsRestricted() then return end
     rowBusy[btn] = true
@@ -1146,6 +1147,29 @@ local function RowRepaint(btn)
     if not ok then
         Skin:WarnOnce("rowRepaint:" .. Widget:FrameLabel(btn),
             ("行重涂 %s 失败: %s"):format(Widget:FrameLabel(btn), tostring(err)))
+    end
+end
+
+--- 钩子回调：稳定引用（hooksecurefunc 把原调用的实参原样透传，第一个就是按钮本身）。
+---
+--- **必须挪出这个栈再干活**（2026-12-08 实机判例）：钩子体跑在暴雪自己那次 `Set*` 的调用栈里，
+--- 那一刻执行环境可能已被标成"机密来源"（行内容本身就是机密值）。此时去读尺寸 / 建背板，
+--- Backdrop 的 `SetupTextureCoordinates` 会在 `width / edgeSize` 上抛
+--- `attempt to perform arithmetic on local 'width' (a secret number value, while execution tainted by 'MonetUI')`
+--- —— 也就是我们**没碰**机密值，却因为站在机密栈里做了尺寸算术而被拦。
+--- 做法：钩子里只排一个 `C_Timer.After(0, …)`，重涂在下一拍、以我们自己的环境跑；顺带把
+--- 「一次更新连发好几个 Set*」合并成一次（`rowPending` 去重）。
+local function RowRepaint(btn)
+    if not M.active or not btn or rowPending[btn] or rowBusy[btn] then return end
+    if ns:IsRestricted() then return end
+    if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+        rowPending[btn] = true
+        C_Timer.After(0, function()
+            rowPending[btn] = nil
+            RowRepaintNow(btn)
+        end)
+    else
+        RowRepaintNow(btn)
     end
 end
 
@@ -1591,6 +1615,14 @@ function M:HandleCommand(rest)
         end
         ns:Print(("行钩子：%d 颗（`Set*` 内容变更即当场重涂）"):format(n))
         if n > 0 then ns:Print("  " .. table.concat(names, " · ") .. (n > 12 and " …" or "")) end
+        return true
+    end
+    -- 机密尺寸自查：Backdrop 的尺寸算术只会在"宽/高读不出普通数字"的框上抛，这里点名。
+    if sub == "secret" or sub == "secrets" then
+        local bad, total = Widget:AuditSecretSizes()
+        ns:Print(("机密尺寸自查：%d / %d 个主题框当前读不出尺寸"):format(#bad, total))
+        for i = 1, math.min(#bad, 20) do ns:Print("  ! " .. bad[i]) end
+        if #bad > 20 then ns:Print("  … 其余 " .. (#bad - 20) .. " 个未列出") end
         return true
     end
     return false

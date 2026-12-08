@@ -79,11 +79,36 @@ local function JunkInfo()
     return Secrets.Number(n) or 0
 end
 
---- 商人货品前 MAX_ITEMS 条（`MerchantItemInfo`：name / texture / price / numAvailable …）。
+--- 商人货品前 MAX_ITEMS 条。两条读法都试：
+---   ① 暴雪 FrameXML 自己走的老全局 `GetMerchantNumItems()` + `GetMerchantItemInfo(i)`
+---      （多返回值：name, texture, price, stackCount, numAvailable, …；**不在 API 快照里**，先探存在）；
+---   ② `C_MerchantFrame.GetItemInfo(i)`（快照里有，返回 `MerchantItemInfo` 表；商人窗没开时返回 nil）。
+--- 原来只走 ②，而且只认"表"这一种形态 —— 实测点开商人后仍列出 0 条，所以补上 ①。
 local function MerchantItems()
+    local out = {}
+
+    local numFn  = Fn("GetMerchantNumItems")
+    local itemFn = Fn("GetMerchantItemInfo")
+    if numFn and itemFn then
+        local okN, count = pcall(numFn)
+        count = okN and Secrets.Number(count) or nil
+        if count and count > 0 then
+            for i = 1, math.min(count, 64) do
+                local ok, name, _, price, _, available = pcall(itemFn, i)
+                if ok and type(name) == "string" and name ~= "" then
+                    out[#out + 1] = {
+                        index = i,
+                        info = { name = name, price = Secrets.Number(price), numAvailable = Secrets.Number(available) },
+                    }
+                    if #out >= MAX_ITEMS then break end
+                end
+            end
+            if #out > 0 then return out end
+        end
+    end
+
     local api = C_MerchantFrame
     if type(api) ~= "table" or type(api.GetItemInfo) ~= "function" then return nil end
-    local out = {}
     for i = 1, 64 do
         local ok, info = pcall(api.GetItemInfo, i)
         if not ok or type(info) ~= "table" then break end
@@ -373,7 +398,17 @@ function M:Initialize()
     if not EventBus then return end
     EventBus:Register("MERCHANT_SHOW", function() M:Show() end)
     EventBus:Register("MERCHANT_CLOSED", function() M:Hide() end)
-    EventBus:Register("MERCHANT_UPDATE", function() M:Refresh() end)
+    -- `MERCHANT_UPDATE` 兼作"面板还没建就直接补建"：万一 SHOW 那一拍我们还没初始化
+    -- （登录落在商人窗已开的状态 / 模块是运行期才被打开），这里能接住。
+    EventBus:Register("MERCHANT_UPDATE", function()
+        if not panel then
+            local host = _G.MerchantFrame
+            if not host or not host:IsShown() then return end
+            M:Show()
+            return
+        end
+        M:Refresh()
+    end)
     EventBus:Register("BAG_UPDATE", function() M:Refresh() end)
     EventBus:Register("PLAYER_MONEY", function() M:Refresh() end)
     EventBus:Register("PLAYER_ENTERING_WORLD", function() M:Refresh() end)
@@ -397,8 +432,17 @@ function M:HandleCommand(rest)
     if sub ~= "" and sub ~= "probe" and sub ~= "diag" then return false end
 
     local host = _G.MerchantFrame
+    local shown = false
+    if host and type(host.IsShown) == "function" then
+        local okS, v = pcall(host.IsShown, host)
+        shown = okS and v and true or false
+    end
     ns:Print("商人窗：" .. (host and "已加载" or "不存在")
+        .. " | 当前显示=" .. (shown and "是" or "**否**")
         .. " | 我们的面板=" .. (panel and (panel:IsShown() and "打开" or "已建未开") or "未建"))
+    if not shown then
+        ns:Print("  ⇒ 窗没开：下面几行读到空是**正常的**。先把商人点开，再跑一次这条。")
+    end
     ns:Print("API：RepairAllItems=" .. SafeText(Fn("RepairAllItems"))
         .. " | CanMerchantRepair=" .. SafeText(Fn("CanMerchantRepair"))
         .. " | GetRepairAllCost=" .. SafeText(Fn("GetRepairAllCost"))
@@ -410,8 +454,19 @@ function M:HandleCommand(rest)
         .. " | GetItemInfo=" .. SafeText(api and api.GetItemInfo))
 
     local cost, can = RepairInfo()
-    ns:Print("修理：可修=" .. tostring(can) .. " | 花费=" .. SafeText(cost))
+    local rcOk, rcCost, rcCan
+    local rcFn = Fn("GetRepairAllCost")
+    if rcFn then rcOk, rcCost, rcCan = pcall(rcFn) end
+    ns:Print("修理：可修=" .. tostring(can) .. " | 花费=" .. SafeText(cost)
+        .. " | GetRepairAllCost 原始=(ok=" .. tostring(rcOk) .. ", cost=" .. SafeText(rcCost)
+        .. ", can=" .. SafeText(rcCan) .. ")")
     ns:Print("垃圾件数=" .. SafeText(JunkInfo()))
+    local numFn = Fn("GetMerchantNumItems")
+    local numOk, numCount
+    if numFn then numOk, numCount = pcall(numFn) end
+    ns:Print("老全局：GetMerchantNumItems=" .. SafeText(numFn)
+        .. "（" .. (numOk and SafeText(numCount) or "抛错") .. " 条）"
+        .. " | GetMerchantItemInfo=" .. SafeText(Fn("GetMerchantItemInfo")))
     local items = MerchantItems()
     ns:Print("货品：" .. (items and (#items .. " 条（上限 " .. MAX_ITEMS .. "）") or "读不到"))
     if items then
@@ -421,6 +476,11 @@ function M:HandleCommand(rest)
                 .. " · 单价=" .. SafeText(info.price)
                 .. " · 库存=" .. SafeText(info.numAvailable))
         end
+    end
+    if (not items or #items == 0) and type(api) == "table" and type(api.GetItemInfo) == "function" then
+        local ok1, i1 = pcall(api.GetItemInfo, 1)
+        ns:Print("  C_MerchantFrame.GetItemInfo(1) 原始=(ok=" .. tostring(ok1)
+            .. ", type=" .. type(i1) .. ", " .. SafeText(i1) .. ")")
     end
     return true
 end

@@ -1905,6 +1905,29 @@ function Widget:ApplyBackdrop(frame, opts)
     frame:SetBackdrop(bd)
 end
 
+--- 账本自查：主题过的框里，谁的宽 / 高**此刻**读不出普通数字。
+--- 这些框正是 Backdrop `SetupTextureCoordinates` 会抛
+--- "... arithmetic on local 'width' (a secret number value, while execution tainted by 'MonetUI')" 的候选
+--- —— `pcall` 包不住（那是客户端 C 侧回调），只能从源头不去给它们建九宫格 / 等脱战再建。
+--- 返回 (名单, 总数)。
+function Widget:AuditSecretSizes()
+    local bad, total = {}, 0
+    for frame in pairs(themed) do
+        total = total + 1
+        local okW, w = pcall(frame.GetWidth, frame)
+        local okH, h = pcall(frame.GetHeight, frame)
+        local badNow = not okW or not okH
+        if not badNow and Secrets then
+            badNow = Secrets.Number(w) == nil or Secrets.Number(h) == nil
+        end
+        if badNow then
+            bad[#bad + 1] = self:FrameLabel(frame)
+                .. (Marked(frame, "backdropPending") and "（pending）" or "（已建背板！）")
+        end
+    end
+    return bad, total
+end
+
 --- Register a frame for themed background + border. @param opts table { thickness=, bgAlpha=, borderAlpha=, bgTexture=, borderKey= }
 function Widget:Theme(frame, opts)
     if not frame then return frame end
