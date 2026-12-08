@@ -333,6 +333,9 @@ local DEFAULTS = {
             guild      = true,   -- 在线/总数（没公会时自动整块留空）
             quest      = true,
             stats      = true,
+            -- 伤害统计（DPS）：条上常显自己的每秒伤害（C_DamageMeter 本场会话），
+            -- 左键展开/收起"队伍 DPS"小面板（同一份数据，引擎排好的顺序）。
+            dps        = true,
         },
     },
     -- 鼠标提示 (Modules/Tooltip)：位置是全局行为，和美化分开开关。三种摆法：
