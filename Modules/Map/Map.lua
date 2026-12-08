@@ -1,7 +1,8 @@
 -- Modules/Map/Map.lua
 -- 世界地图增强（1.60 实机基线）：
 --   ① 窗口缩放：拖右下角小把手把地图整体缩放 50%–150%（步进 5%），右键把手复位 100%；
---   ② 任务区域强化：把任务目标区域（QuestBlobPin）的填充 / 描边透明度与描边粗细调亮加粗。
+--   ② 任务区域强化：把任务目标区域（QuestBlobPin）的填充 / 描边透明度与描边粗细调亮加粗；
+--   ③ 区域等级悬停：鼠标停在地图上任何一处，提示条给出「所属区域名 + 等级范围 + 是否已探索」。
 --
 -- 明确**不做**的两件，理由写在这里免得下一个人重开：
 --   · 任务区域**换色**：`QuestPOIFrame`（QuestBlobPinTemplate）只有
@@ -9,8 +10,11 @@
 --     framexml-source/.../FrameAPIBlobDocumentation.lua），**没有颜色 API** ——
 --     颜色完全由贴图决定。换色必须自带彩色贴图（Naowh 就是这么做的，`Media/QuestArea/*_fill.blp`），
 --     而本仓"资源全部自绘"不搬外部贴图 ⇒ 只做透明度 / 描边强度，不改色。
---   · 区域等级：本客户端**原生已有**（`AreaLabelDataProviderMixin` 的悬停标签会调
---     `C_Map.GetMapLevels` 把 "区域名 (10-20)" 按难度染色印出来），不需要我们再补一层。
+--   · 未探索区域**变暗**：客户端只给"已探索"那套 `C_MapExplorationInfo.GetExploredMapTextures`
+--     的**正向**贴图（暴雪 MapExplorationPin 把它们当美术层画出来），拿不到反向遮罩；
+--     用 MOD 混合硬凑会把地图美术一起压黑 ⇒ 只在悬停提示里标「未探索」，不动画面。
+--   · 区域等级的原生实现：`AreaLabelDataProviderMixin` 会调 `C_Map.GetMapLevels` 把
+--     "区域名 (10-20)" 按难度染色印在**区域名标签**上；③ 补的是"鼠标指着哪儿就说哪儿"。
 --
 -- 与 OpenMap 插件共存：它整套接管世界地图（窗口化 + 缩放 + 拖动）。检测到它加载就整个特性让位，
 -- 只打印一行说明，不跟它抢 SetScale。
@@ -47,6 +51,7 @@ local function DB()
     if m.percent < MIN_PCT then m.percent = MIN_PCT end
     if m.percent > MAX_PCT then m.percent = MAX_PCT end
     if m.questBlob == nil then m.questBlob = true end
+    if m.hover == nil then m.hover = true end
     return m
 end
 
@@ -241,6 +246,149 @@ local function RefreshBlobs()
     if want or blobApplied then ApplyQuestBlobs(want and true or false) end
 end
 
+-- ---------------------------------------------------------------- ③ 区域等级悬停
+--
+-- 鼠标在画布上任何位置 → 提示条写「区域名（等级范围）+ 探索状态」。
+-- 三个口径：
+--   ① 覆盖层是**我们自己的框**（EnableMouse false），只 SetAllPoints 到暴雪画布上做几何跟随，
+--      不往画布里塞子框、不改它的脚本（暴雪画布的 OnUpdate 是它自己的生产路径）。
+--   ② 位置用 `WorldMapFrame:GetNormalizedCursorPosition()`（本客户端有），区域用
+--      `C_Map.GetMapInfoAtPosition`（比扫 pin 便宜，也不受 pin 是否加载影响）。
+--   ③ 每 0.15 秒才查一次；区域没变就一个字节都不写，避免提示条每帧重建（会闪、也费）。
+
+local hover   -- 覆盖层
+local hoverAreaId, hoverHidden
+local hoverAcc = 0
+local HOVER_INTERVAL = 0.15
+
+local function GetLevelRange(mapID)
+    local levels = _G.C_Map and _G.C_Map.GetMapLevels
+    if type(levels) ~= "function" or type(mapID) ~= "number" then return nil end
+    local ok, lo, hi = pcall(levels, mapID)
+    if not ok then return nil end
+    local loN = tonumber(lo)
+    local hiN = tonumber(hi)
+    if not loN and not hiN then return nil end
+    if loN and hiN and hiN > 0 then return ("%d-%d"):format(loN, hiN) end
+    return nil
+end
+
+--- 这个位置算不算"已探索"：拿区域的 areaID 去问探索接口；读不到就不下结论（nil）。
+local function IsExplored(areaID)
+    local api = _G.C_MapExplorationInfo
+    if type(api) ~= "table" or type(api.GetExploredAreaIDsAtPosition) ~= "function" then return nil end
+    local wm = MapFrame()
+    if not wm or type(wm.GetMapID) ~= "function" then return nil end
+    local okID, mapID = pcall(wm.GetMapID, wm)
+    if not okID or type(mapID) ~= "number" then return nil end
+    local okPos, x, y = pcall(wm.GetNormalizedCursorPosition, wm)
+    if not okPos or type(x) ~= "number" or type(y) ~= "number" then return nil end
+    -- 客户端要的是 vector2，不是两个数
+    local ok, ids = pcall(api.GetExploredAreaIDsAtPosition, mapID, { x = x, y = y })
+    if not ok or type(ids) ~= "table" then return nil end
+    for _, id in ipairs(ids) do
+        if id == areaID then return true end
+    end
+    return false
+end
+
+local function HideHoverTip()
+    local tip = _G.GameTooltip
+    if not tip then return end
+    pcall(tip.Hide, tip)
+end
+
+--- OnUpdate 的实参是 (self, elapsed)：节流放在函数里，别指望驱动帮我们限频。
+local function HoverTick(_, elapsed)
+    hoverAcc = hoverAcc + (tonumber(elapsed) or 0)
+    if hoverAcc < HOVER_INTERVAL then return end
+    hoverAcc = 0
+    if not hover or not M.active or not DB().hover then return end
+    local wm = MapFrame()
+    if not wm then return end
+    local okShow, shown = pcall(wm.IsShown, wm)
+    if not okShow or not shown then
+        if not hoverHidden then
+            hoverHidden = true
+            hoverAreaId = nil
+            HideHoverTip()
+        end
+        return
+    end
+
+    -- 别人（任务 pin / 暴雪自己的区域标签）正占着提示条时让位，下个 tick 再看。
+    local tip = _G.GameTooltip
+    if tip and tip.GetOwner then
+        local okOwn, owner = pcall(tip.GetOwner, tip)
+        local okShown, tipShown = pcall(tip.IsShown, tip)
+        if okOwn and okShown and tipShown and owner and owner ~= hover then return end
+    end
+
+    local okOver, over = pcall(hover.IsMouseOver, hover)
+    if not okOver or not over then
+        if not hoverHidden then
+            hoverHidden = true
+            hoverAreaId = nil
+            HideHoverTip()
+        end
+        return
+    end
+
+    local okPos, x, y = pcall(wm.GetNormalizedCursorPosition, wm)
+    if not okPos or type(x) ~= "number" or type(y) ~= "number" then return end
+    local okID, mapID = pcall(wm.GetMapID, wm)
+    if not okID or type(mapID) ~= "number" then return end
+
+    local get = _G.C_Map and _G.C_Map.GetMapInfoAtPosition
+    if type(get) ~= "function" then return end
+    local okInfo, info = pcall(get, mapID, x, y)
+    local areaID = okInfo and type(info) == "table" and info.mapID or nil
+    if areaID == hoverAreaId and not hoverHidden then return end   -- 还在同一块区域，什么都不做
+
+    hoverAreaId, hoverHidden = areaID, false
+    local tip = _G.GameTooltip
+    if not tip then return end
+    pcall(tip.SetOwner, tip, hover, "ANCHOR_CURSOR")
+    if type(areaID) ~= "number" then
+        pcall(tip.AddLine, tip, "未知区域", 0.7, 0.7, 0.7)
+        pcall(tip.Show, tip)
+        return
+    end
+
+    local name = (type(info.name) == "string" and info.name ~= "") and info.name or "未命名区域"
+    pcall(tip.AddLine, tip, name)
+    local range = GetLevelRange(areaID)
+    if range then pcall(tip.AddLine, tip, "等级 " .. range, 0.85, 0.85, 0.85) end
+    local explored = IsExplored(areaID)
+    if explored == false then
+        pcall(tip.AddLine, tip, "未探索", 0.75, 0.65, 0.45)
+    elseif explored then
+        pcall(tip.AddLine, tip, "已探索", 0.65, 0.8, 0.65)
+    end
+    pcall(tip.Show, tip)
+end
+
+--- 覆盖层只建一次：铺在画布上、不吃鼠标（IsMouseOver 仍可用）。
+local function MakeHover(wm)
+    if hover then return hover end
+    local canvas
+    if type(wm.GetCanvasContainer) == "function" then
+        local ok, c = pcall(wm.GetCanvasContainer, wm)
+        if ok then canvas = c end
+    end
+    hover = CreateFrame("Frame", "MonetUIMapHover", wm)
+    if canvas then
+        hover:SetAllPoints(canvas)
+    else
+        hover:SetAllPoints(wm)
+    end
+    hover:SetFrameLevel((wm:GetFrameLevel() or 1) + 30)
+    pcall(hover.EnableMouse, hover, false)
+    local track = ns.Scheduler and ns.Scheduler:Profile("map:hover", "世界地图悬停取区", HoverTick) or HoverTick
+    hover:SetScript("OnUpdate", track)   -- 我们自己的框，脚本槽随便用
+    return hover
+end
+
 -- ---------------------------------------------------------------- 生命周期
 
 --- 地图显示 / 更新 / 最大化切换后统一收一次（事件都延后一帧：暴雪自己的布局还在事件之后）。
@@ -265,8 +413,14 @@ local function MapTick()
     local wm = MapFrame()
     if not wm then return end
     local okShown, shown = pcall(wm.IsShown, wm)
-    if not okShown or not shown then return end
-    ApplyScale()
+    if not okShown or not shown then
+        if hover and not hoverHidden then
+            hoverHidden = true
+            hoverAreaId = nil
+            HideHoverTip()
+        end
+        return
+    end
     RefreshBlobs()
     SyncGrip()
 end
@@ -280,6 +434,7 @@ local function Ensure()
     if not wm then return end
     viewReady = true
     MakeGrip(wm)
+    MakeHover(wm)
     -- 记下原生 scale 作为 100% 基准（只记一次，之后再改都是相对它算）
     local ok, s = pcall(wm.GetScale, wm)
     if ok and type(s) == "number" and s > 0 then baseScale = s end
@@ -333,6 +488,8 @@ function M:HandleCommand(rest)
         .. " | 当前 scale=" .. Safe(wm and select(2, pcall(wm.GetScale, wm))))
     ns:Print("特性：缩放=" .. tostring(On()) .. "（" .. DB().percent .. "%）"
         .. " | 任务区域强化=" .. tostring(DB().questBlob)
+        .. " | 区域等级悬停=" .. tostring(DB().hover)
+        .. " | 悬停层=" .. (hover and "已建" or "未建")
         .. " | 把手=" .. (grip and (grip:IsShown() and "显示" or "隐藏") or "未建"))
     ns:Print("与 OpenMap 冲突：" .. tostring(Conflicting()))
     ns:Print("画布 API：EnumeratePinsByTemplate=" .. Safe(wm and wm.EnumeratePinsByTemplate)

@@ -311,10 +311,12 @@ local DEFAULTS = {
         hideMicroMenu   = true,
     },
     -- 世界地图增强 (Modules/Map)：percent = 窗口缩放百分比（50–150，步进 5，100 = 原生），
-    -- questBlob = 任务目标区域描边 / 填充强化（不改色 —— 客户端没有颜色 API，见 Map.lua 头注）。
+    -- questBlob = 任务目标区域描边 / 填充强化（不改色 —— 客户端没有颜色 API，见 Map.lua 头注），
+    -- hover = 鼠标所指区域的名字 / 等级范围 / 探索状态提示条。
     map = {
         percent   = 100,
         questBlob = true,
+        hover     = true,
     },
     -- Info bar (信息栏, Modules/InfoBar): 屏幕边缘一条全宽数据带。anchorTop 贴顶（避开底部动作条），
     -- height 带高（14 容 12px 字），mouseover 悬停才显（系统块 position="CENTER" + always=true 常亮），

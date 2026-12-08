@@ -18,6 +18,7 @@ local defs = {
     { key = "BuffFrame",    label = "增益光环",   default = true, group = "战斗与动作" },
     -- 地图与信息
     { key = "Minimap",      label = "小地图",     default = true, group = "地图与信息" },
+    { key = "MinimapDrawer", label = "插件图标抽屉", default = true, group = "地图与信息" },
     { key = "InfoBar",      label = "信息栏",     default = true, group = "地图与信息" },
     { key = "Bags",         label = "分类背包",   default = true, group = "地图与信息" },
     { key = "QuestTracker", label = "任务追踪",   default = true, group = "地图与信息" },

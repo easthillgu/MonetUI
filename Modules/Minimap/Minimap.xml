@@ -8,4 +8,5 @@
     <Script file="Pins.lua"/>
     <Script file="MicroMenu.lua"/>
     <Script file="MicroMenuSecure.lua"/>
+    <Script file="Drawer.lua"/>
 </Ui>
