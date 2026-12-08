@@ -103,6 +103,17 @@ local function Snapshot(list)
     for i = 1, #list do out[i] = list[i] end
     return out
 end
+-- 监听列表在登记/注销时才变化。缓存副本避免 hover 的 10Hz 热路径和同一
+-- 框体的按键路径重复分配临时表；回调仍可安全地注销自己，dispatch 继续
+-- 遍历旧快照，语义与 Snapshot 完全一致。
+local function SnapshotState(st)
+    local version = st.listVersion or 0
+    if st.snapshotVersion ~= version then
+        st.snapshot = Snapshot(st.list)
+        st.snapshotVersion = version
+    end
+    return st.snapshot
+end
 local function Live(e)
     if e == nil then return false end
     if type(e) ~= "table" then return true end   -- ShowWatch 的列表存的是**函数**，没有 dead 标记
@@ -657,7 +668,7 @@ end
 local function SettleInside(st, frame, inside, readable)
     local list
     if inside or inside ~= st.inside then
-        list = Snapshot(readable and st.list or idleList)
+        list = readable and SnapshotState(st) or idleList
     end
     if inside == st.inside then return list end
     st.inside = inside
@@ -684,7 +695,7 @@ end
 
 --- 鼠标按下 / 抬起（只是"在框上"这个状态下的附属监听，只有 inside 的框才跑）。
 local function DrivePress(st, frame, down, readable)
-    local list = Snapshot(readable and st.list or idleList)
+    local list = readable and SnapshotState(st) or idleList
     local wantsDown = false
     for i = 1, #list do
         local e = list[i]
@@ -793,7 +804,7 @@ function Widget:HoverWatch(frame, onEnter, onLeave, onDown, onUp)
     if not frame then return end
     local st = hoverWatch[frame]
     if not st then
-        st = { list = {}, inside = false, pressed = false }
+        st = { list = {}, inside = false, pressed = false, listVersion = 0 }
         hoverWatch[frame] = st
         InstallVisHook(frame)
         InstallHoverHook(frame)
@@ -811,6 +822,7 @@ function Widget:HoverWatch(frame, onEnter, onLeave, onDown, onUp)
     end
     local entry = { enter = onEnter, leave = onLeave, down = onDown, up = onUp }
     st.list[#st.list + 1] = entry
+    st.listVersion = st.listVersion + 1
     return entry
 end
 
@@ -827,7 +839,7 @@ local function ShowPass(now)
             if readable then
                 if shown and not st.shown then
                     -- 快照：回调里可能自己 Unwatch（见 `Snapshot`）
-                    local snap = Snapshot(st.list)
+                    local snap = SnapshotState(st)
                     for i = 1, #snap do
                         if Live(snap[i]) then pcall(snap[i], frame) end
                     end
@@ -844,7 +856,7 @@ function Widget:ShowWatch(frame, fn)
     if not st then
         labelOf(frame)              -- 名字趁现在还能读记下来
         Origin("show", frame)       -- 登记点也要趁还能拿到栈时记下（Visible 的告警会用到）
-        st = { list = {}, shown = VisibilityOf(frame, "show") }
+        st = { list = {}, shown = VisibilityOf(frame, "show"), listVersion = 0 }
         showWatch[frame] = st
         InstallVisHook(frame)
         EnsureWatchDriver()
@@ -853,6 +865,7 @@ function Widget:ShowWatch(frame, fn)
         if st.list[i] == fn then return fn end
     end
     st.list[#st.list + 1] = fn
+    st.listVersion = st.listVersion + 1
     return fn
 end
 
@@ -1040,7 +1053,7 @@ function Widget:Unwatch(frame, fn)
         else
             for i = #show.list, 1, -1 do
                 -- 这一条存的是**函数**：摘掉即可；驱动那边的快照可能还会跑一次，那些回调都是幂等的重涂。
-                if show.list[i] == fn then table.remove(show.list, i) end
+                if show.list[i] == fn then table.remove(show.list, i); show.listVersion = (show.listVersion or 0) + 1 end
             end
             if #show.list == 0 then showWatch[frame] = nil end
         end
@@ -1057,6 +1070,7 @@ function Widget:Unwatch(frame, fn)
                 if e.enter == fn or e.leave == fn or e.down == fn or e.up == fn then
                     e.dead = true
                     table.remove(hover.list, i)
+                    hover.listVersion = (hover.listVersion or 0) + 1
                 end
             end
             if #hover.list == 0 then hoverWatch[frame] = nil end

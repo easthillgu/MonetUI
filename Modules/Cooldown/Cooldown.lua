@@ -65,6 +65,7 @@ local attached = setmetatable({}, { __mode = "k" })
 local selfWrite = false
 
 local function Options()
+    if M._options then return unpack(M._options) end
     local db = ns:DB()
     local saved = type(db.cooldown) == "table" and db.cooldown or {}
     local defaults = ns.DEFAULTS.cooldown or {}
@@ -81,7 +82,15 @@ local function Options()
     local mmssTH = tonumber(saved.mmssTH)
         or tonumber(defaults.mmssTH) or 60
 
-    return scale ~= false, alert ~= false, alertSeconds, tenthsTH, mmssTH
+    M._options = { scale ~= false, alert ~= false, alertSeconds, tenthsTH, mmssTH }
+    return unpack(M._options)
+end
+
+-- Config changes call ApplyDisplay, so the hot scan path does not need to walk
+-- SavedVariables or coerce the same five values once per attached cooldown.
+local function RefreshOptions()
+    M._options = nil
+    Options()
 end
 
 local function SetNumbers(cd, hidden)
@@ -462,6 +471,7 @@ end
 
 --- Re-render everything after a settings change (config panel).
 function M:ApplyDisplay()
+    RefreshOptions()
     for cd in pairs(attached) do
         local state = attached[cd]
         if state then
