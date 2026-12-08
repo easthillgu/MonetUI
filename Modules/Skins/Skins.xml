@@ -2,9 +2,11 @@
     <!-- MonetUI · Modules/Skins — 暴雪窗口美化
          顺序：Skins.lua 先建引擎（Skins:Panel 注册表 + apply / rollback / 加载时机），
          其余文件随后逐个注册面板 —— 注册顺序就是设置面板里的排列顺序：
-         任务 → 世界地图 → 角色 → 收藏 → 社交 → 交易 → 系统 → 伤害统计 → Forever 专属窗口。
-         每个文件只用 Skins:Panel 登记；`HookScript` 一概不用，`hooksecurefunc` 只准 DamageMeter.lua
-         那种受控 post-hook（只钩 Set* / 幂等 / 只写外观，见 AGENTS「美化钩子只准受控 post-hook」）。 -->
+         任务 → 世界地图 → 角色 → 收藏 → 社交 → 交易 → 系统 → Forever 专属窗口。
+         每个文件只用 Skins:Panel 登记；`HookScript` 一概不用，`hooksecurefunc` 只准
+         Skins.lua 的列表行那种受控 post-hook（只钩 Set* / 幂等 / 只写外观 / 挪出原栈执行，
+         见 AGENTS「美化钩子只准受控 post-hook」）。
+         （2026-12-08：DamageMeter.lua 随 DPS 功能一并移除。） -->
     <Script file="Skins.lua"/>
     <Script file="Quest.lua"/>
     <Script file="WorldMap.lua"/>
@@ -13,6 +15,5 @@
     <Script file="Social.lua"/>
     <Script file="Trade.lua"/>
     <Script file="System.lua"/>
-    <Script file="DamageMeter.lua"/>
     <Script file="Forever.lua"/>
 </Ui>

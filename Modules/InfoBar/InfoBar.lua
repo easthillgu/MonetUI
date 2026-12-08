@@ -968,16 +968,6 @@ function M:HandleCommand(rest)
         return true
     end
 
-    -- DPS 格的自查（实现在 Modules/InfoBar/Damage.lua）：`/mui infobar dps`。
-    if sub == "dps" then
-        if type(self.DpsReport) == "function" then
-            pcall(self.DpsReport, self)
-        else
-            ns:Print("DPS 模块未加载（检查 InfoBar.xml 是否挂了 Damage.lua）。")
-        end
-        return true
-    end
-
     -- 小工具三块的自查（实现在 Modules/InfoBar/Utility.lua）：`/mui infobar util`。
     if sub == "util" or sub == "utility" then
         if type(self.UtilReport) == "function" then

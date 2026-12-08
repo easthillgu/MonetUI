@@ -339,9 +339,6 @@ local DEFAULTS = {
             guild      = true,   -- 在线/总数（没公会时自动整块留空）
             quest      = true,
             stats      = true,
-            -- 伤害统计（DPS）：条上常显自己的每秒伤害（C_DamageMeter 本场会话），
-            -- 左键展开/收起"队伍 DPS"小面板（同一份数据，引擎排好的顺序）。
-            dps        = true,
             -- 小工具三块（Utility.lua）：炉石冷却 / 专业等级默认开；副本锁定默认关 ——
             -- 本客户端没有副本列表 API，只有"当前实例的锁定剩余"一个数，实测确认语义前不占位。
             hearth     = true,
