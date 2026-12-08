@@ -1016,10 +1016,9 @@ end
 
 local function MuteOne(frame, enable)
     if not frame then return end
-    -- 成员框不写（见 AlphaWalk 上方那条判据）：EnableMouse 同样是"写过这个框"。
-    if IsMemberFrame(frame) then return end
-    -- 受限窗口里**不能**对受保护的成员框 EnableMouse / EnableMouseMotion —— 会被拦成 ADDON_ACTION_BLOCKED（实机 ×984）。
-    -- 战斗里只靠 AlphaTree 的 alpha 0 + 移出屏幕挡视觉；鼠标由脱战后 1s ticker 补关。
+    -- 成员框只处理鼠标，不碰 alpha/region。受限窗口里对受保护成员框
+    -- EnableMouse 会被拒，因此仍由 ParkGeometry 把整棵原生框移出屏幕，
+    -- 脱离限制后再由 ticker 补关鼠标。
     if Restricted() then return end
     if type(frame.EnableMouse) == "function" then pcall(frame.EnableMouse, frame, enable) end
     if type(frame.EnableMouseMotion) == "function" then pcall(frame.EnableMouseMotion, frame, enable) end
@@ -1074,7 +1073,7 @@ end
 
 local MuteWalk
 MuteWalk = function(frame, enable, depth)
-    if not frame or IsMemberFrame(frame) then return end
+    if not frame then return end
     MuteOne(frame, enable)
     if depth >= 4 then return end
     local kids = ChildrenOf(frame)

@@ -1037,6 +1037,10 @@ local buffSubId = nil
 local function QueueUpdate()
     local frame = buffContainer
     if not ns:IsModuleEnabled("BuffFrame") or not frame or pending then return end
+    -- Blizzard creates/reuses aura buttons lazily.  Reapply the native-frame
+    -- mute after each aura burst so newly created children cannot keep
+    -- receiving hover tooltips or right-click cancel input.
+    SuppressBlizzard()
     pending = true
     buffSubId = Scheduler:Every(250, function()
         if buffSubId then Scheduler:Unregister(buffSubId); buffSubId = nil end
@@ -1053,15 +1057,16 @@ function SuppressBlizzard()
         local blizzard = _G[name]
         if blizzard then
             found = found + 1
-            -- **不 Hide()、不 UnregisterAllEvents、不写脚本槽**，只用根框 alpha + 鼠标
-            -- （depth 0：子节点是光环按钮，关鼠标会把暴雪自己的提示也关掉）：
+            -- **不 Hide()、不 UnregisterAllEvents、不写脚本槽**，只用根框 alpha
+            -- 和整棵子树的鼠标静音。根框 alpha=0 本身不会阻止子按钮接收
+            -- 鼠标，因此必须覆盖到所有后代，否则仍会弹原生提示或右键取消。
             -- Hide() 会被暴雪 Show() 顶回来（一闪一闪）；写脚本槽/注销事件会让它的代码算成我们的污染。
             -- 战斗中优先让引擎 AuraContainer 顶班；不可用时才退回暴雪原生框（alpha 1 + 可鼠标）。
             local useNative = combatMode and not EngineCombatReady()
             if useNative then
-                Widget:Unmute(blizzard, { depth = 0, combat = "write" })
+                Widget:Unmute(blizzard, { depth = math.huge, combat = "write" })
             else
-                Widget:Mute(blizzard, { depth = 0, combat = "write" })
+                Widget:Mute(blizzard, { depth = math.huge, combat = "write" })
             end
         end
     end
