@@ -381,7 +381,12 @@ local function MakeCatcher()
     if catcher then return catcher end
     catcher = CreateFrame("Frame", nil, UIParent)
     catcher:SetAllPoints(UIParent)
-    catcher:SetFrameStrata("FULLSCREEN")
+    -- 2026-12-08 实机判例：这里原来是 FULLSCREEN，而面板是 DIALOG —— 客户端的分层是
+    -- BACKGROUND < LOW < MEDIUM < HIGH < DIALOG < **FULLSCREEN** < TOOLTIP，
+    -- 于是"点面板外关闭"的接住器盖在面板**上面**，点图标只会把抽屉关掉，
+    -- 一颗插件都点不开（而且零报错）。两层放进同一 strata、靠 frame level 分先后。
+    catcher:SetFrameStrata("DIALOG")
+    catcher:SetFrameLevel(1)
     catcher:EnableMouse(true)
     catcher:SetScript("OnMouseDown", function() M:Hide() end)
     catcher:Hide()
@@ -391,6 +396,7 @@ end
 local function MakeRow(parent, index)
     local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
     btn:SetSize(CELL, CELL)
+    btn:RegisterForClicks("AnyUp")   -- 左键开面板、右键调试窗这类条目都要接得到
     Widget:Theme(btn, { thickness = 1, bgAlpha = 0.28, borderAlpha = 0.9 })
     btn.icon = btn:CreateTexture(nil, "ARTWORK")
     btn.icon:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -2)
@@ -412,6 +418,7 @@ local function EnsurePanel()
     panel = CreateFrame("Frame", "MonetUIMinimapDrawer", UIParent, "BackdropTemplate")
     Widget:Theme(panel, { thickness = 1, bgAlpha = 0.96, borderAlpha = 1 })
     panel:SetFrameStrata("DIALOG")
+    panel:SetFrameLevel(50)   -- 高出接住器（level 1），否则点击全被"点外面关闭"吞掉
     panel:EnableMouse(true)
     panel:SetClampedToScreen(true)
 
@@ -640,6 +647,23 @@ end
 
 function M:HandleCommand(rest)
     local sub = string.lower((rest or ""):match("^%s*(%S*)") or "")
+    -- `click <序号>`：不开面板直接触发第 n 条（查"点了没反应"用，成功/失败都会印）。
+    if sub == "click" then
+        local index = tonumber(((rest or ""):match("^%s*%S+%s+(%d+)")) or "")
+        if not index then
+            ns:Print("用法：/mui minimapdrawer click <序号>（序号见 probe 的列表）")
+            return true
+        end
+        local list = Collect()
+        local entry = list[index]
+        if not entry then
+            ns:Print(("没有第 %d 条（当前共 %d 条）"):format(index, #list))
+            return true
+        end
+        local ok, err = pcall(entry.call, entry.host or panel, "LeftButton")
+        ns:Print(("触发 #%d %s：%s"):format(index, tostring(entry.label), ok and "已调用" or tostring(err)))
+        return true
+    end
     if sub ~= "" and sub ~= "probe" and sub ~= "diag" and sub ~= "scan" then return false end
     local lib = LibDBIcon()
     local count = 0
