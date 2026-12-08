@@ -14,6 +14,7 @@
     8. WhatsNew.lua - 版本更新后一次性的"本版要点"提示（/mui whatsnew 可重看）
     9. Tweaks.lua - 控制台优化（逐条 CVar 开关）
     10. KeyFeeder.lua - 施法成功后的技能图标反馈（屏幕中央 0.3s 渐隐）
+    11. Merchant.lua - 商人三件套（全部修理 / 一键卖垃圾 / 补货清单）
 -->
 <Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/
 ..\FrameXML\UI.xsd">
@@ -27,4 +28,5 @@
     <Script file="WhatsNew.lua"/>
     <Script file="Tweaks.lua"/>
     <Script file="KeyFeeder.lua"/>
+    <Script file="Merchant.lua"/>
 </Ui>

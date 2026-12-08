@@ -27,6 +27,7 @@ local defs = {
     { key = "Tweaks",       label = "控制台优化", default = true, group = "提醒与系统" },
     { key = "WhatsNew",     label = "更新提示",   default = true, group = "提醒与系统" },
     { key = "KeyFeeder",    label = "按键反馈",   default = true, group = "提醒与系统" },
+    { key = "Merchant",     label = "商人助手",   default = true, group = "提醒与系统" },
     -- 面板上有自己的设置键（不走通用的 ns:SetModuleEnabled 开关）
     { key = "GroupFrames",  default = true },
     { key = "BossFrames",   default = true },
