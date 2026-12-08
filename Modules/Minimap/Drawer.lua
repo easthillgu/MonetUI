@@ -44,7 +44,11 @@ local PAD       = 8
 local HEADER    = 20
 local MAX_ROWS  = 8
 
-local button      -- 小地图边上的入口
+local button      -- 兜底入口（没有暴雪收纳按钮时才用；有收纳按钮时被透明覆盖层取代）
+local overlay     -- 盖在暴雪「插件收纳」按钮上的透明入口（2026-12-08 合并：不再并排多一颗 ▦）
+local compartmentMousePrior
+local Anchor      -- 前向声明：Layout 在它定义之前就要用（写成全局 nil 会静默掉锚点）
+local AnchorTick  -- 同上：2 秒轮询在它定义之前就已经在跑
 local panel
 local catcher
 local rows = {}   -- 复用的行按钮
@@ -235,7 +239,10 @@ local function ScatterOn()
 end
 
 local function SuppressTick()
-    if not On() or not ScatterOn() then return end
+    if not On() then return end
+    -- 入口（把自己盖到暴雪收纳按钮上）也要在这里纠一次：那个框可能被换对象/搬位置。
+    if AnchorTick then AnchorTick() end
+    if not ScatterOn() then return end
     local list = ScanScattered(false)
     for i = 1, #list do SuppressScattered(list[i].frame) end
 end
@@ -448,9 +455,14 @@ local function Layout()
         end
     end
 
-    -- 面板挂在入口按钮左上方：小地图在右上角，飞出方向朝内，不会顶出屏幕。
+    -- 面板挂在入口左上方：小地图在右上角，飞出方向朝内，不会顶出屏幕。
+    local anchor = Anchor()
     panel:ClearAllPoints()
-    panel:SetPoint("BOTTOMRIGHT", button, "TOPRIGHT", 0, 6)
+    if anchor then
+        panel:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 0, 6)
+    else
+        panel:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -200, 200)
+    end
 end
 
 function M:Show()
@@ -482,19 +494,16 @@ end
 
 -- ---------------------------------------------------------------- 入口按钮
 
+--- 兜底入口：没有暴雪收纳按钮时才画一颗独立的小按钮。
 local function MakeButton()
     if button then return button end
-    local anchor = _G.AddonCompartmentFrame or _G.Minimap
+    local anchor = _G.Minimap
     if not anchor then return nil end
 
     button = CreateFrame("Button", "MonetUIMinimapDrawerButton", UIParent, "BackdropTemplate")
     button:SetSize(18, 18)
     Widget:Theme(button, { thickness = 1, bgAlpha = 0.55, borderAlpha = 1 })
-    if anchor == _G.AddonCompartmentFrame then
-        button:SetPoint("RIGHT", anchor, "LEFT", -4, 0)
-    else
-        button:SetPoint("TOPLEFT", anchor, "TOPLEFT", -4, 4)
-    end
+    button:SetPoint("TOPLEFT", anchor, "TOPLEFT", -4, 4)
     button:SetFrameStrata("MEDIUM")
 
     local text = Widget:Font(button, 10, "pixel", "edge", "CENTER")
@@ -506,22 +515,107 @@ local function MakeButton()
         local tip = _G.GameTooltip
         if not tip then return end
         pcall(tip.SetOwner, tip, self, "ANCHOR_RIGHT")
-        pcall(tip.AddLine, tip, "插件抽屉（客户端隔间 + LibDBIcon）")
+        pcall(tip.AddLine, tip, "插件收纳（点开插件图标）")
         pcall(tip.Show, tip)
     end)
     button:SetScript("OnLeave", HideTip)
     return button
 end
 
-local function Sync()
-    local want = On()
-    if want then
+--- 把暴雪收纳按钮的鼠标收掉（它自己那张列表我们不用了，改由抽屉出图）。
+--- 只动 EnableMouse，不碰 alpha/尺寸/badge —— Buttons.lua 那颗徽章还挂在这个框上，得留着。
+local function CompartmentMouse(enabled)
+    local frame = _G.AddonCompartmentFrame
+    if not frame or type(frame.EnableMouse) ~= "function" then return end
+    if compartmentMousePrior == nil then
+        local ok, mouse = pcall(frame.IsMouseEnabled, frame)
+        compartmentMousePrior = ok and Secrets.Bool(mouse, true) or true
+    end
+    pcall(frame.EnableMouse, frame, enabled)
+end
+
+local overlayFor  -- 覆盖层当前跟的是哪个框（框被换成新对象时才重挂）
+
+--- 盖在收纳按钮上的透明入口：位置/尺寸每次同步都跟它对齐（别的模块会搬它）。
+local function EnsureOverlay(anchor)
+    if not overlay then
+        overlay = CreateFrame("Button", "MonetUIMinimapDrawerEntry", UIParent)
+        overlay:SetFrameStrata("MEDIUM")
+        overlay:SetScript("OnClick", function() M:Toggle() end)
+        overlay:SetScript("OnEnter", function(self)
+            local tip = _G.GameTooltip
+            if not tip then return end
+            pcall(tip.SetOwner, tip, self, "ANCHOR_RIGHT")
+            pcall(tip.AddLine, tip, "插件收纳")
+            pcall(tip.AddLine, tip, "左键展开插件图标（6 列）", 0.75, 0.75, 0.75)
+            pcall(tip.Show, tip)
+        end)
+        overlay:SetScript("OnLeave", HideTip)
+    end
+    if overlayFor == anchor and overlay:IsShown() then return overlay end
+    overlay:ClearAllPoints()
+    overlay:SetAllPoints(anchor)
+    local ok, level = pcall(anchor.GetFrameLevel, anchor)
+    if ok and type(level) == "number" then overlay:SetFrameLevel(level + 5) end
+    overlayFor = anchor
+    return overlay
+end
+
+--- 低频纠偏：收纳按钮被换成新对象、或者它的显隐变了，这里补一次（不动别的状态）。
+AnchorTick = function()
+    if not On() then return end
+    local compartment = _G.AddonCompartmentFrame
+    if not compartment or not CompartmentShown() then
+        if overlay and overlay:IsShown() then overlay:Hide() end
+        if compartment and compartmentMousePrior ~= nil then CompartmentMouse(compartmentMousePrior) end
         if not button then MakeButton() end
         if button and not button:IsShown() then button:Show() end
+        return
+    end
+    if button and button:IsShown() then button:Hide() end
+    EnsureOverlay(compartment)
+    if not overlay:IsShown() then overlay:Show() end
+    CompartmentMouse(false)
+end
+
+Anchor = function()
+    local compartment = _G.AddonCompartmentFrame
+    if overlay and overlay:IsShown() and compartment then return overlay end
+    if button and button:IsShown() then return button end
+    if compartment then return compartment end
+    return button
+end
+
+--- 收纳按钮现在显示着没有（Minimap 模块可以把它整颗关掉，那时覆盖层也不能留在原地吃点击）。
+local function CompartmentShown()
+    local frame = _G.AddonCompartmentFrame
+    if not frame then return false end
+    local ok, shown = pcall(frame.IsShown, frame)
+    if not ok then return false end
+    return Secrets.Bool(shown, false)
+end
+
+local function Sync()
+    local want = On()
+    local compartment = _G.AddonCompartmentFrame
+    if want then
+        if compartment and CompartmentShown() then
+            -- 合并模式：入口就是收纳那颗按钮本身，不再并排多一颗 ▦。
+            if button and button:IsShown() then button:Hide() end
+            EnsureOverlay(compartment):Show()
+            CompartmentMouse(false)
+        else
+            if overlay then overlay:Hide() end
+            if compartment and compartmentMousePrior ~= nil then CompartmentMouse(compartmentMousePrior) end
+            if not button then MakeButton() end
+            if button and not button:IsShown() then button:Show() end
+        end
         StartSuppress()
     else
         M:Hide()
         StopSuppress()
+        if overlay then overlay:Hide() end
+        if compartment and compartmentMousePrior ~= nil then CompartmentMouse(compartmentMousePrior) end
         if button and button:IsShown() then button:Hide() end
     end
 end
@@ -556,9 +650,18 @@ function M:HandleCommand(rest)
     local regs = frame and frame.registeredAddons
     local regCount = type(regs) == "table" and #regs or 0
     local scatter = ScanScattered(false)
+    local entryState
+    if overlay and overlay:IsShown() then
+        entryState = "收纳按钮上（合并）"
+    elseif button and button:IsShown() then
+        entryState = "独立 ▦（兜底）"
+    else
+        entryState = "未建/隐藏"
+    end
     ns:Print("抽屉：开关=" .. tostring(DB().drawer)
         .. " | 生效=" .. tostring(On())
-        .. " | 入口=" .. (button and (button:IsShown() and "显示" or "隐藏") or "未建")
+        .. " | 入口=" .. entryState
+        .. " | 收纳按钮鼠标=" .. tostring(_G.AddonCompartmentFrame and compartmentMousePrior)
         .. " | 面板=" .. (panel and (panel:IsShown() and "打开" or "已建") or "未建"))
     ns:Print("LibDBIcon=" .. (lib and "有" or "**没有**")
         .. " | objects=" .. count
