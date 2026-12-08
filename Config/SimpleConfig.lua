@@ -362,6 +362,44 @@ local function MakeDropdown(parent, y, caption, items, getter, setter, swatch)
     return button
 end
 
+--- 页面共用按钮：主题底衬 + 居中像素字 + 悬停抬升。
+--- 页面文件不要再手搓一套（配置档 / CVar 两页都用它）。
+local function MakeButton(parent, x, y, width, label, onClick)
+    local btn = Widget:CreateFrame(nil, parent, width, T.ctrlH, "BackdropTemplate", "Button")
+    Widget:Theme(btn, { thickness = 1, bgAlpha = 0.9 })
+    Widget:ButtonMaterial(btn, { alpha = 0, weaveAlpha = 0.25 })
+    btn:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    btn:EnableMouse(true)
+    local fs = Widget:Font(btn, 12, "pixel", "edge", "CENTER")
+    fs:SetPoint("CENTER", btn, "CENTER", 0, 1)
+    fs:SetWordWrap(false)
+    fs:SetText(label)
+    btn:SetScript("OnClick", onClick)
+    btn:SetScript("OnEnter", function() Widget:SetHoverLift(btn, true) end)
+    btn:SetScript("OnLeave", function() Widget:SetHoverLift(btn, false) end)
+    return btn
+end
+
+--- 页面共用输入框：主题底衬 + 像素字 + Esc 取消焦点。multiline 不加滚动条。
+local function MakeEdit(parent, x, y, width, height, multiline)
+    local eb = Widget:CreateFrame(nil, parent, width, height, "BackdropTemplate", "EditBox")
+    Widget:Theme(eb, { thickness = 1, bgAlpha = 0.92 })
+    eb:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    eb:SetAutoFocus(false)
+    eb:SetMaxLetters(0)
+    eb:SetMultiLine(multiline and true or false)
+    if multiline then
+        eb:SetTextInsets(6, 6, 4, 4)
+    else
+        eb:SetTextInsets(6, 6, 0, 0)
+    end
+    eb:SetFont(Media:FontFor("pixel", 12), 12, Media:EffectiveFlags(nil, 12))
+    local r, g, b = Widget:PaletteColor("neutral")
+    if r then eb:SetTextColor(r, g, b) end
+    eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    return eb
+end
+
 local function RefreshUnitFrames()
     local unitFrames = ns:GetModule("UnitFrames")
     if not unitFrames then return end
@@ -594,6 +632,8 @@ function SimpleConfig:Build()
         T = T, Bind = Bind, Widget = Widget, Media = Media, Color = Color, SkinOwn = SkinOwn,
         Group = Group, Hint = Hint, HLine = HLine,
         MakeCheckbox = MakeCheckbox, MakeDropdown = MakeDropdown,
+        MakeButton = MakeButton, MakeEdit = MakeEdit,
+        SelectPage = SelectPage,
         LayoutCursor = LayoutCursor, EndPage = EndPage,
         BeginPage = function(key, caption)
             local page = BeginPage(key, caption)

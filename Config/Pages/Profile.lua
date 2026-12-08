@@ -12,7 +12,8 @@ local SimpleConfig = ns.Config
 SimpleConfig:AddPage({ key = "profile", title = "配置档", build = function()
     local ctx = ns.Config.UI
     local T, Widget, Media, Color = ctx.T, ctx.Widget, ctx.Media, ctx.Color
-    local Group, Hint, MakeCheckbox = ctx.Group, ctx.Hint, ctx.MakeCheckbox
+    local Group, Hint = ctx.Group, ctx.Hint
+    local MakeButton, MakeEdit = ctx.MakeButton, ctx.MakeEdit
     local BeginPage, EndPage = ctx.BeginPage, ctx.EndPage
     local P = ns.Profiles
 
@@ -21,43 +22,6 @@ SimpleConfig:AddPage({ key = "profile", title = "配置档", build = function()
     sec, content, row = BeginPage("profile", "配置档")
 
     local COL_W = math.floor((T.contentW - 8) / 2)
-
-    local function MakeButton(parent, x, y, width, label, onClick)
-        local btn = Widget:CreateFrame(nil, parent, width, T.ctrlH, "BackdropTemplate", "Button")
-        Widget:Theme(btn, { thickness = 1, bgAlpha = 0.9 })
-        Widget:ButtonMaterial(btn, { alpha = 0, weaveAlpha = 0.25 })
-        btn:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-        btn:EnableMouse(true)
-        local fs = Widget:Font(btn, 12, "pixel", "edge", "CENTER")
-        fs:SetPoint("CENTER", btn, "CENTER", 0, 1)
-        fs:SetWordWrap(false)
-        fs:SetText(label)
-        btn:SetScript("OnClick", onClick)
-        btn:SetScript("OnEnter", function() Widget:SetHoverLift(btn, true) end)
-        btn:SetScript("OnLeave", function() Widget:SetHoverLift(btn, false) end)
-        return btn
-    end
-
-    --- 自建输入框：主题底衬 + 像素字 + Esc 取消焦点。
-    --- multiline 的多行框不加滚动条（容量够用），全选复制仍走 Ctrl+A / Ctrl+C。
-    local function MakeEdit(parent, x, y, width, height, multiline)
-        local eb = Widget:CreateFrame(nil, parent, width, height, "BackdropTemplate", "EditBox")
-        Widget:Theme(eb, { thickness = 1, bgAlpha = 0.92 })
-        eb:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-        eb:SetAutoFocus(false)
-        eb:SetMaxLetters(0)
-        eb:SetMultiLine(multiline and true or false)
-        if multiline then
-            eb:SetTextInsets(6, 6, 4, 4)
-        else
-            eb:SetTextInsets(6, 6, 0, 0)
-        end
-        eb:SetFont(Media:FontFor("pixel", 12), 12, Media:EffectiveFlags(nil, 12))
-        local r, g, b = Widget:PaletteColor("neutral")
-        if r then eb:SetTextColor(r, g, b) end
-        eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-        return eb
-    end
 
     local function ReloadAfter(message)
         ns:Print(message .. "，正在重载界面…")
