@@ -48,6 +48,8 @@ Modules\Tooltip\Tooltip.xml
 Modules\Chat\Chat.xml
 # 工具模块：鼠标发光、耐久度、提示条
 Modules\Tools\Tools.xml
+# 世界地图增强：窗口缩放 + 任务区域描边强化
+Modules\Map\Map.xml
 Modules\InfoBar\InfoBar.xml
 # 模板数据库必须在皮肤引擎之前加载（TemplateDB -> TemplateRecognizer -> Skin:Recognize 查询）
 Modules\Skins\Templates\Templates.xml

@@ -21,6 +21,7 @@ local defs = {
     { key = "InfoBar",      label = "信息栏",     default = true, group = "地图与信息" },
     { key = "Bags",         label = "分类背包",   default = true, group = "地图与信息" },
     { key = "QuestTracker", label = "任务追踪",   default = true, group = "地图与信息" },
+    { key = "Map",          label = "世界地图增强", default = true, group = "地图与信息" },
     -- 提醒与系统
     { key = "Toast",        label = "通知横幅",   default = true, group = "提醒与系统" },
     { key = "Durability",   label = "耐久警告",   default = true, group = "提醒与系统" },

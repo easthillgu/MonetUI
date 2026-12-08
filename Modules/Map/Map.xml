@@ -1,0 +1,8 @@
+<!-- Modules/Map/Map.xml -->
+<!-- 世界地图增强加载清单 -->
+<!-- 
+    1. Map.lua - 地图窗口缩放（右下角把手 50%–150%）+ 任务区域描边强化 + /mui map 自查
+-->
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+    <Script file="Map.lua"/>
+</Ui>
