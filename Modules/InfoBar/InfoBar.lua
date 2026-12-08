@@ -978,6 +978,16 @@ function M:HandleCommand(rest)
         return true
     end
 
+    -- 小工具三块的自查（实现在 Modules/InfoBar/Utility.lua）：`/mui infobar util`。
+    if sub == "util" or sub == "utility" then
+        if type(self.UtilReport) == "function" then
+            pcall(self.UtilReport, self)
+        else
+            ns:Print("小工具模块未加载（检查 InfoBar.xml 是否挂了 Utility.lua）。")
+        end
+        return true
+    end
+
     return false
 end
 
