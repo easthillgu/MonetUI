@@ -56,18 +56,34 @@ local function Coin(copper)
     return string.format("%dc", c)
 end
 
---- 修理读数：返回 (花费, 是否可修)。此商人不能修 / 函数缺失 ⇒ (nil, false)。
+--- 库存/数量后缀：`-1` 是无限库存，`0` 是售罄，`1` 不印。
+--- 返回 (后缀, 还能不能买)。
+local function StockNote(stock)
+    local n = Secrets.Number(stock)
+    if not n then return "", true end
+    if n < 0 then return "无限", true end
+    if n == 0 then return "售罄", false end
+    if n > 1 then return "×" .. n, true end
+    return "", true
+end
+
+--- 修理读数：返回 (花费, 可修标记, 商人能修, 有没有 API)。
+--- `GetRepairAllCost()` 的第二返回值就是暴雪自己拿来 Enable/Disable 修理按钮的那个标志
+--- （Mainline/MerchantFrame.lua `MerchantFrame_UpdateCanRepairAll`）；它**不区分**"没坏"和
+--- "这商人不修"，所以再单独读一次 `CanMerchantRepair()`，UI 才能把两种灰掉的理由分开写。
+--- 1.60 实测：满耐久站在武器商那里读到 `(cost=0, can=false)`，两个标志必须一起看。
 local function RepairInfo()
-    local canRepair = Fn("CanMerchantRepair")
-    local getCost   = Fn("GetRepairAllCost")
-    if not getCost then return nil, false end
-    if canRepair then
-        local ok, can = pcall(canRepair)
-        if ok and not can then return nil, false end
-    end
+    local getCost = Fn("GetRepairAllCost")
+    if not getCost then return nil, false, false, false end
     local ok, cost, can = pcall(getCost)
-    if not ok or not can then return nil, false end
-    return Secrets.Number(cost) or 0, true
+    if not ok then return nil, false, false, false end
+    local merchant = false
+    local merchantFn = Fn("CanMerchantRepair")
+    if merchantFn then
+        local okM, v = pcall(merchantFn)
+        merchant = (okM and v) and true or false
+    end
+    return Secrets.Number(cost), (can and true or false), merchant, true
 end
 
 --- 背包里的垃圾件数（暴雪自己的"卖垃圾"判定：物品品质被标成 poor）。
@@ -79,41 +95,46 @@ local function JunkInfo()
     return Secrets.Number(n) or 0
 end
 
---- 商人货品前 MAX_ITEMS 条。两条读法都试：
----   ① 暴雪 FrameXML 自己走的老全局 `GetMerchantNumItems()` + `GetMerchantItemInfo(i)`
----      （多返回值：name, texture, price, stackCount, numAvailable, …；**不在 API 快照里**，先探存在）；
----   ② `C_MerchantFrame.GetItemInfo(i)`（快照里有，返回 `MerchantItemInfo` 表；商人窗没开时返回 nil）。
---- 原来只走 ②，而且只认"表"这一种形态 —— 实测点开商人后仍列出 0 条，所以补上 ①。
+--- 商人货品前 MAX_ITEMS 条。读法按"谁能用用谁"排：
+---   ① `C_MerchantFrame.GetItemInfo(i)`（文档化，返回 `MerchantItemInfo` 表：name / texture / price /
+---      stackCount / numAvailable / isPurchasable / isUsable；`numAvailable = -1` 表示无限库存）。
+---      1.60 实测这条**可用**（商人窗一开就 8 条带名字价格）。
+---   ② 暴雪 FrameXML 老全局 `GetMerchantNumItems()` + `GetMerchantItemInfo(i)`（多返回值形态）。
+---      1.60 实测 **`GetMerchantItemInfo` 是 nil**，这条路在本客户端是死的，只留作别的版本兜底。
 local function MerchantItems()
     local out = {}
+    local api = C_MerchantFrame
+    if type(api) == "table" and type(api.GetItemInfo) == "function" then
+        for i = 1, 64 do
+            local ok, info = pcall(api.GetItemInfo, i)
+            if not ok or type(info) ~= "table" then break end
+            if type(info.name) == "string" and info.name ~= "" then
+                out[#out + 1] = { index = i, info = info, source = "C_MerchantFrame" }
+                if #out >= MAX_ITEMS then break end
+            end
+        end
+        if #out > 0 then return out end
+    end
 
     local numFn  = Fn("GetMerchantNumItems")
     local itemFn = Fn("GetMerchantItemInfo")
-    if numFn and itemFn then
-        local okN, count = pcall(numFn)
-        count = okN and Secrets.Number(count) or nil
-        if count and count > 0 then
-            for i = 1, math.min(count, 64) do
-                local ok, name, _, price, _, available = pcall(itemFn, i)
-                if ok and type(name) == "string" and name ~= "" then
-                    out[#out + 1] = {
-                        index = i,
-                        info = { name = name, price = Secrets.Number(price), numAvailable = Secrets.Number(available) },
-                    }
-                    if #out >= MAX_ITEMS then break end
-                end
-            end
-            if #out > 0 then return out end
-        end
-    end
-
-    local api = C_MerchantFrame
-    if type(api) ~= "table" or type(api.GetItemInfo) ~= "function" then return nil end
-    for i = 1, 64 do
-        local ok, info = pcall(api.GetItemInfo, i)
-        if not ok or type(info) ~= "table" then break end
-        if type(info.name) == "string" and info.name ~= "" then
-            out[#out + 1] = { index = i, info = info }
+    if not (numFn and itemFn) then return (#out > 0) and out or nil end
+    local okN, count = pcall(numFn)
+    count = okN and Secrets.Number(count) or nil
+    if not count or count <= 0 then return (#out > 0) and out or nil end
+    for i = 1, math.min(count, 64) do
+        local ok, name, _, price, stackCount, available = pcall(itemFn, i)
+        if ok and type(name) == "string" and name ~= "" then
+            out[#out + 1] = {
+                index = i,
+                source = "old-global",
+                info = {
+                    name = name,
+                    price = Secrets.Number(price),
+                    stackCount = Secrets.Number(stackCount),
+                    numAvailable = Secrets.Number(available),
+                },
+            }
             if #out >= MAX_ITEMS then break end
         end
     end
@@ -216,20 +237,23 @@ local function EnsurePanel()
         M:Refresh()
     end)
     repairRow:SetScript("OnEnter", function(self)
-        local cost, can = RepairInfo()
+        local cost, can, merchant = RepairInfo()
         local lines = { { "全部修理" } }
-        if can then
+        if can and cost and cost > 0 then
             lines[#lines + 1] = { "花费 " .. Coin(cost), 0.9, 0.9, 0.9 }
             local money = Fn("GetMoney")
             if money then
                 local ok, now = pcall(money)
                 local own = ok and Secrets.Number(now) or nil
-                if own and cost and own < cost then
+                if own and own < cost then
                     lines[#lines + 1] = { "钱不够（身上 " .. Coin(own) .. "）", 1, 0.35, 0.3 }
                 end
             end
+        elseif merchant then
+            lines[#lines + 1] = { "身上装备已是最佳耐久，没有可修的部位。", 0.8, 0.8, 0.8 }
         else
-            lines[#lines + 1] = { "这个商人不能修，或客户端没有修理 API", 0.8, 0.8, 0.8 }
+            lines[#lines + 1] = { "这个商人不提供修理服务。", 0.8, 0.8, 0.8 }
+            lines[#lines + 1] = { "（有修理服务的商人会把这个按钮点亮）", 0.7, 0.7, 0.7 }
         end
         Tip(self, lines)
     end)
@@ -283,18 +307,34 @@ local function EnsurePanel()
             if not item then return end
             local buy = Fn("BuyMerchantItem")
             if not buy then return end
-            pcall(buy, item.index, button == "RightButton" and 5 or 1)
+            local info = item.info
+            if Secrets.Bool(info.isPurchasable, true) == false then
+                ns:Print("这件不卖给你（声望 / 任务 / 货币条件没满足）。")
+                return
+            end
+            local stock = Secrets.Number(info.numAvailable)
+            if stock and stock == 0 then return end
+            local qty = (button == "RightButton") and 5 or 1
+            if stock and stock > 0 and qty > stock then qty = stock end
+            pcall(buy, item.index, qty)
             M:Refresh()
         end)
         row:SetScript("OnEnter", function(self)
             local item = self.item
             if not item then return end
             local info = item.info
-            Tip(self, {
+            local note, buyable = StockNote(info.numAvailable)
+            local lines = {
                 { tostring(info.name) },
                 { "单价 " .. Coin(info.price), 0.9, 0.9, 0.9 },
-                { "库存 " .. tostring(info.numAvailable or "?"), 0.8, 0.8, 0.8 },
-            })
+                { "库存 " .. (note ~= "" and note or "1"), 0.8, 0.8, 0.8 },
+            }
+            if buyable then
+                lines[#lines + 1] = { "左键买 1，右键买 5（库存不足按库存给）。", 0.8, 0.8, 0.8 }
+            else
+                lines[#lines + 1] = { "当前买不到（售罄 / 条件不满足）。", 1, 0.5, 0.4 }
+            end
+            Tip(self, lines)
         end)
         row:SetScript("OnLeave", HideTip)
         itemRows[i] = row
@@ -317,19 +357,23 @@ end
 function M:Refresh()
     if not panel or not panel:IsShown() then return end
 
-    -- 修理
-    local cost, canRepair = RepairInfo()
-    if not Fn("RepairAllItems") then
+    -- 修理：四种状态分开说，不把"没坏"写成"不能修"
+    local cost, canRepair, merchantCan, hasRepairApi = RepairInfo()
+    if not hasRepairApi then
+        SetRowText(repairRow, "修理：客户端没有 GetRepairAllCost", false)
+    elseif not Fn("RepairAllItems") then
         SetRowText(repairRow, "修理：客户端没有 RepairAllItems", false)
-    elseif canRepair then
+    elseif canRepair and cost and cost > 0 then
         local money = Fn("GetMoney")
         local own
         if money then
             local ok, now = pcall(money)
             own = ok and Secrets.Number(now) or nil
         end
-        local poor = own and cost and own < cost
+        local poor = own and own < cost
         SetRowText(repairRow, "修理全部 · " .. Coin(cost) .. (poor and "（钱不够）" or ""), not poor)
+    elseif canRepair or merchantCan then
+        SetRowText(repairRow, "修理全部（已是最佳耐久）", false)
     else
         SetRowText(repairRow, "修理全部（此商人不能修）", false)
     end
@@ -369,11 +413,12 @@ function M:Refresh()
             row.item = entry
             if entry then
                 local info = entry.info
-                local stock = info.numAvailable
+                local note, buyable = StockNote(info.numAvailable)
+                if Secrets.Bool(info.isPurchasable, true) == false then buyable = false end
                 local label = tostring(info.name)
-                if stock then label = label .. "  ×" .. tostring(stock) end
+                if note ~= "" then label = label .. "  " .. note end
                 row.text:SetText(label)
-                Widget:ColorText(row.text, (Secrets.Number(stock) or 1) > 0 and "neutral" or "muted")
+                Widget:ColorText(row.text, buyable and "neutral" or "muted")
                 row:Show()
             else
                 row:Hide()
@@ -453,13 +498,22 @@ function M:HandleCommand(rest)
         .. " | SellAllJunkItems=" .. SafeText(api and api.SellAllJunkItems)
         .. " | GetItemInfo=" .. SafeText(api and api.GetItemInfo))
 
-    local cost, can = RepairInfo()
+    local cost, can, merchantCan, hasApi = RepairInfo()
     local rcOk, rcCost, rcCan
     local rcFn = Fn("GetRepairAllCost")
     if rcFn then rcOk, rcCost, rcCan = pcall(rcFn) end
     ns:Print("修理：可修=" .. tostring(can) .. " | 花费=" .. SafeText(cost)
-        .. " | GetRepairAllCost 原始=(ok=" .. tostring(rcOk) .. ", cost=" .. SafeText(rcCost)
+        .. " | 商人能修=" .. tostring(merchantCan) .. " | 有API=" .. tostring(hasApi))
+    ns:Print("  GetRepairAllCost 原始=(ok=" .. tostring(rcOk) .. ", cost=" .. SafeText(rcCost)
         .. ", can=" .. SafeText(rcCan) .. ")")
+    local cmFn = Fn("CanMerchantRepair")
+    if cmFn then
+        local okM, vM = pcall(cmFn)
+        ns:Print("  CanMerchantRepair 原始=(ok=" .. tostring(okM) .. ", " .. SafeText(vM) .. ")")
+    else
+        ns:Print("  CanMerchantRepair=nil")
+    end
+    ns:Print("  ⇒ 判读：can=true 才可点；can=false + 商人能修=true ⇒ 身上没坏；两个都 false ⇒ 这商人不修。")
     ns:Print("垃圾件数=" .. SafeText(JunkInfo()))
     local numFn = Fn("GetMerchantNumItems")
     local numOk, numCount
@@ -468,13 +522,15 @@ function M:HandleCommand(rest)
         .. "（" .. (numOk and SafeText(numCount) or "抛错") .. " 条）"
         .. " | GetMerchantItemInfo=" .. SafeText(Fn("GetMerchantItemInfo")))
     local items = MerchantItems()
-    ns:Print("货品：" .. (items and (#items .. " 条（上限 " .. MAX_ITEMS .. "）") or "读不到"))
+    ns:Print("货品：" .. (items and (#items .. " 条（上限 " .. MAX_ITEMS .. "，来源 " .. tostring(items[1] and items[1].source) .. "）") or "读不到"))
     if items then
         for i = 1, math.min(#items, 3) do
             local info = items[i].info
             ns:Print("  #" .. items[i].index .. " " .. SafeText(info.name)
                 .. " · 单价=" .. SafeText(info.price)
-                .. " · 库存=" .. SafeText(info.numAvailable))
+                .. " · 库存=" .. SafeText(info.numAvailable)
+                .. " · 每组=" .. SafeText(info.stackCount)
+                .. " · 可买=" .. SafeText(info.isPurchasable))
         end
     end
     if (not items or #items == 0) and type(api) == "table" and type(api.GetItemInfo) == "function" then
