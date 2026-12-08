@@ -433,6 +433,7 @@ local HELP_LINES = {
     "  |cffffd100/mui skins diagnose bad|r 只看「命中但不是框体」那一类（全量几百行，聊天框装不下）",
     "  |cffffd100/mui skins layers <窗口名> [片段]|r 这个窗口的底有几层、每层谁能碰（region / 字段可剥 / 要点名；全量存 MonetUIDB.layerReport）",
     "  |cffffd100/mui skins templates [片段]|r 模板库账本：多少个模板 / 映射到 skinAs / Camelot 覆盖；带片段查「这个控件被认成什么」",
+    "  |cffffd100/mui skins rows|r 列表行钩子账本：商人 / 邮箱 / 拍卖 / roll 的行有几颗挂了「内容一变就当场重涂」",
     "  |cffffd100/mui dev|r        元素探测面板（256×256）：列出目标窗体包含的框体/贴图，点行复制名字去接线",
     "  |cffffd100/mui dig|r        枚举指针下的窗体：先把鼠标指到目标窗口上，再输入这条命令（全量存 MonetUIDB.devProbeReport）",
     "  |cffffd100/mui chat status|r 聊天条状态：当前频道 / 自定义频道数 / 发送锁定状态（不打印输入内容）",

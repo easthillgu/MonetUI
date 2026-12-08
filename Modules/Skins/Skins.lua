@@ -269,7 +269,8 @@ end
 --- 物品图标的"显示期补扫"（稳定引用，ShowWatch 与 PollWatch 共用同一个函数）。
 --- **LoD 图标裁切失效的主因就是缺这一条**：`M:Dress` 的 Apply 只在登录那拍扫一次图标，
 --- 而 LoD 包的格子那时还没出生 / 还没排版；只有 `deep + lazy` 的窗口有 `SweepDeep` 轮询兜着，
---- 其余窗口此后再没人进来看一眼。这里按"可见期每秒一趟"补，窗口藏着时驱动自己停。
+--- 其余窗口此后再没人进来看一眼。这里按"可见期每 3 秒一趟"补，窗口藏着时驱动自己停。
+--- 行**内容**换了不再靠它（`M:HookRowButton` 当场补），它只管"新格子穿上皮肤"。
 local function IconPass(frame)
     if not M.active or not frame then return end
     local fd = GetFFD(frame)
@@ -508,6 +509,8 @@ local function SweepNode(child, kind, isButton, depth, controlOpts, withInfo, bt
         elseif isButton then
             local okItem, isItem = pcall(LooksLikeItemButton, child)
             if not okItem or not isItem then pcall(Skin.Button, Skin, child, controlOpts) end
+            -- 行按钮：挂"内容变了就当场补皮"的钩子，之后复用（滚动 / 翻页 / 换页）不必等下一拍轮询。
+            M:HookRowButton(child)
         end
     end
 
@@ -530,6 +533,7 @@ local function SweepNode(child, kind, isButton, depth, controlOpts, withInfo, bt
     -- ④ 图标铺平：原版只认精确 "Button"（EventButton 之类不进），只沿 Frame 下潜
     if depth <= ICON_MAX_DEPTH and kind == "Button" then
         pcall(SkinIconButton, child, withInfo)
+        M:HookRowButton(child)
     end
 end
 
@@ -595,9 +599,11 @@ function M:SweepDeep(frame, controlOpts, withInfo, rowDepth)
     -- 是美化侧最贵的一条（旧账本「控件:自定轮询 14.21s」的大头）。2026-12-04 起这趟是**单趟合并遍历**
     -- （`SweepTree`：按钮 / 滚动条 / 滑块 / 图标一趟走完，节点访问量从四份相加降到取最大），
     -- 再加上豁免 / 归属摘子树 —— 同样的一趟，做的事比改前少一个量级。
-    -- 2026-12-04 账本（`SweepDeep` 单次 1.2ms、1.12ms/s）再把节拍从 0.5 提到 1 秒：
-    -- 它只管"显示着的时候懒建出来的行"，晚 1 秒穿上皮肤肉眼看不出来（窗口第一次显示有 ShowWatch 立即补）。
-    Widget:PollWatch(frame, sweep, 1)
+    -- 2026-12-08：行内容变化改由 `M:HookRowButton` 的 `Set*` post-hook 当场补
+    -- （商人 / 邮箱 / 拍卖 / roll 这些**复用行**不再等这一拍），所以这趟轮询只剩一个职责：
+    -- "新出生、还没见过的格子"。节拍因此从 1 秒放宽到 3 秒 —— 新格子晚 3 秒穿上皮肤肉眼看不出来
+    -- （窗口第一次显示还有 `WindowShowPass` 立即补一趟）。
+    Widget:PollWatch(frame, sweep, 3)
 
     -- 清单#4：深扫补上下拉 chevron 与输入框（以前只有三处窗口显式补扫，其余一直是暴雪原样箭头）。
     --   * 下拉走 `Skin:DropdownsIn`（atlas 认脸，自带幂等 + Readable 守卫），只扫直接子层；
@@ -826,7 +832,9 @@ function M:Dress(spec, opts)
                     fd.iconInfo = opts.slotInfo
                     M:IconWidgetsIn(frame, nil, opts.slotInfo)
                     if Widget and Widget.PollWatch and Widget:Readable(frame) then
-                        Widget:PollWatch(frame, IconPass, 1)
+                        -- 3 秒（原 1 秒）：行**内容**重设已由 `M:HookRowButton` 的 `Set*` 钩子当场补，
+                        -- 这一趟只剩"新出生的格子第一次穿皮肤"，晚两秒看不出来。
+                        Widget:PollWatch(frame, IconPass, 3)
                     end
                 end
             end)
@@ -1046,6 +1054,7 @@ function M:IconWidgetsIn(frame, depth, withInfo)
             local kind = SubKind(child)
             if kind == "Button" then
                 pcall(SkinIconButton, child, withInfo)
+                M:HookRowButton(child)
             elseif kind == "Frame" then
                 M:IconWidgetsIn(child, depth + 1, withInfo)
             end
@@ -1096,6 +1105,65 @@ function M:SkinSlidersIn(frame)
             pcall(Skin.Slider, Skin, child)
         end
     end
+end
+
+--- 列表行"内容一变就当场补皮"（受控 post-hook，六个条件逐条对齐 AGENTS「污染模型」那一节）：
+---   ① 只钩 `Set*`（换图标 / 品质 / 数量 / 库存 / 普通贴图），**不钩** `Update*` / `Setup*` / 驱动 / 池；
+---   ② 钩子不可摘 ⇒ 回调首行守 `M.active`（模块关掉就纯 no-op）；
+---   ③ 自己的写入立 `rowBusy` 标志防递归；
+---   ④ 只写外观，受限期（`ns:IsRestricted()`）直接跳过，钩子里不比任何数值；
+---   ⑤ 弱键表按按钮去重，同一颗只挂一次；
+---   ⑥ 不裸调暴雪方法，回调体整段 pcall（失败只记一行账）。
+---
+--- 挂在这里（`SkinIconButton` 与 `LooksLikeItemButton` 都声明之后）是有意的：Lua 5.1 不提升 local，
+--- 写在它们前面就变成"全局 nil"，只在真正触发那一刻才炸（AGENTS 有这条判例）。
+---
+--- 为什么值得挂：列表行是**复用**的（滚动 / 翻页 / 拍卖换页 / roll 滚动），暴雪在复用那一刻重设内容，
+--- 以前要等下一拍 `SweepDeep` 轮询才补，肉眼就是"行闪一下旧的"。挂上之后当场补，轮询只管
+--- "新出生、还没见过的格子"，节拍因此可以放宽（见 `SweepDeep` / `IconPass`）。
+local rowHooked = setmetatable({}, { __mode = "k" })
+local rowBusy   = setmetatable({}, { __mode = "k" })
+
+local ROW_SET_METHODS = {
+    "SetItemButtonTexture", "SetItemButtonQuality", "SetItemButtonCount",
+    "SetItemButtonStock", "SetItemButtonDesaturated", "SetButtonTexture",
+}
+
+--- 钩子回调：稳定引用（hooksecurefunc 把原调用的实参原样透传，第一个就是按钮本身）。
+local function RowRepaint(btn)
+    if not M.active or not btn or rowBusy[btn] then return end
+    if ns:IsRestricted() then return end
+    rowBusy[btn] = true
+    local ok, err = pcall(function()
+        if LooksLikeItemButton(btn) then
+            pcall(SkinIconButton, btn)
+        else
+            pcall(Skin.Button, Skin, btn)
+            pcall(SkinIconButton, btn)
+        end
+    end)
+    rowBusy[btn] = nil
+    if not ok then
+        Skin:WarnOnce("rowRepaint:" .. Widget:FrameLabel(btn),
+            ("行重涂 %s 失败: %s"):format(Widget:FrameLabel(btn), tostring(err)))
+    end
+end
+
+--- 给一颗行按钮挂钩子。返回 true = 这颗已带钩子（含本次刚挂上的）；没有内容 `Set*` 方法的装饰按钮返回 false。
+function M:HookRowButton(btn)
+    if type(btn) ~= "table" then return false end
+    if rowHooked[btn] then return true end
+    local any = false
+    for i = 1, #ROW_SET_METHODS do
+        local name = ROW_SET_METHODS[i]
+        if type(btn[name]) == "function" then
+            hooksecurefunc(btn, name, RowRepaint) -- TAINT-OK: 受控 post-hook（AGENTS 六条）——只钩 Set* 内容方法、不钩 Update*/Setup*/驱动/池；回调首行守 M.active、受限期早退、rowBusy 防递归、只写外观、弱键幂等、整段 pcall
+            any = true
+        end
+    end
+    if not any then return false end
+    rowHooked[btn] = true
+    return true
 end
 
 --- 让 `fn` 在某个暴雪框从隐藏变显示的那一刻跑一次（懒建内容的皮肤靠这个补）。
@@ -1512,6 +1580,17 @@ function M:HandleCommand(rest)
             return true
         end
         ns:DevPrint("DevTools 探针模块没加载（检查 Modules/Tools/Tools.xml）。")
+        return true
+    end
+    -- 行钩子账本：挂了几颗、都是谁（弱键表，格子被宿主销毁就自己消失）。
+    if sub == "rows" then
+        local n, names = 0, {}
+        for btn in pairs(rowHooked) do
+            n = n + 1
+            if #names < 12 then names[#names + 1] = Widget:FrameLabel(btn) end
+        end
+        ns:Print(("行钩子：%d 颗（`Set*` 内容变更即当场重涂）"):format(n))
+        if n > 0 then ns:Print("  " .. table.concat(names, " · ") .. (n > 12 and " …" or "")) end
         return true
     end
     return false
