@@ -2,12 +2,10 @@
     <!-- MonetUI · Config — 设置面板
          SimpleConfig.lua 在 Core.lua 之后加载：它要读 Core 的模块注册表（ns:GetModules / DB），
          并给每个模块挂上自己的设置页。页面 builder 拆在 Pages/，加载顺序 = 面板页签顺序。
-         Profiles.lua 是配置档 / 文本分享的数据层（ns.Profiles），必须在任何页面之前。 -->
+         2026-12-08：配置档（Profiles + Pages/Profile）整套撤掉 —— 只用一套默认设置，不做多档。 -->
     <!-- 绑定工厂 → 面板外壳 / 共享 helper → 页面（顺序必须是注册顺序）。 -->
     <Script file="Widgets.lua"/>
     <Script file="SimpleConfig.lua"/>
-    <Script file="Profiles.lua"/>
-    <Script file="Pages/Profile.lua"/>
     <Script file="Pages/Theme.lua"/>
     <Script file="Pages/Chat.lua"/>
     <Script file="Pages/Skins.lua"/>

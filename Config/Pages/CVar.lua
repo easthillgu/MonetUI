@@ -1,140 +1,262 @@
 -- Config/Pages/CVar.lua
--- 「CVar」页：按名字查 / 改一条客户端设置。
+-- 「CVar」页：从**客户端自己的命令/设置清单**里挑一条，读 / 改 / 恢复默认。
 --
--- 为什么不是"浏览器"：本客户端快照里**没有** `C_CVar 的 GetCVarList`（tools/api-lookup.js 实测 no match），
--- 拿不到全量名单，所以做不了"列出所有 CVar 再按关键字过滤"。能做的只有按名字读、改，
--- 并把客户端自己的默认值 / 可写标志一起印出来（这些来自 `C_CVar.GetCVarInfo`）。
--- 写入统一走 Utils/CVar.lua 的唯一实现，不在这里自己拼 SetCVar。
+-- 名单来源（2026-12-08 改）：`ConsoleGetAllCommands()` —— 客户端把 `/console` 补全用的那份全表
+-- 交出来；逐条用 `C_CVar.GetCVarInfo` 探一遍，能读出值/默认值的才是 CVar，`/命令`（斜杠开头）
+-- 和其它调试命令一律剔掉。**不要**再回去找 `GetCVarList`：本客户端快照里没有这个函数
+-- （tools/api-lookup.js 实测 no match），全表只有 ConsoleGetAllCommands 这一条路。
+--
+-- 为什么只列前 N 条：全表几千条，一次性建几千个控件会明显卡配置面板（BeginPage 是立即建帧）。
+-- 所以固定 40 行，边输入边收窄；命中数写在行尾小字里，避免"以为只有 40 条"。
+--
+-- 写入统一走 Utils/CVar.lua 的唯一实现（ns.CVar.Write），不在这里自己拼 SetCVar。
 
 local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
 SimpleConfig:AddPage({ key = "cvar", title = "CVar", build = function()
     local ctx = ns.Config.UI
-    local T, Widget, Color = ctx.T, ctx.Widget, ctx.Color
+    local T, Widget = ctx.T, ctx.Widget
     local Group, Hint = ctx.Group, ctx.Hint
     local MakeButton, MakeEdit = ctx.MakeButton, ctx.MakeEdit
     local BeginPage, EndPage = ctx.BeginPage, ctx.EndPage
 
-    local content, row
-    local sec
+    local CVar = ns.CVar
+    local MAX_ROWS = 40
+    local content, row, sec
     sec, content, row = BeginPage("cvar", "CVar")
 
-    local CVar = ns.CVar
     local COL_W = math.floor((T.contentW - 8) / 2)
-    local EB_W = T.contentW - T.labelW
 
-    local function Label(text, y)
-        local fs = Widget:Font(content, 12, "pixel", "neutral", "LEFT")
-        fs:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX, y - 6)
-        fs:SetWidth(T.labelW)
-        fs:SetWordWrap(false)
-        fs:SetText(text)
-        return fs
+    -- ---------------------------------------------------------------- 名单
+
+    local allNames   -- nil = 还没建（首次进页才扫，省得每次登录都白扫几千次）
+
+    local function BuildNames()
+        local out, seen = {}, {}
+        local get = _G.ConsoleGetAllCommands
+        if type(get) ~= "function" then return out end
+        local ok, list = pcall(get)
+        if not ok or type(list) ~= "table" then return out end
+        for i = 1, #list do
+            local item = list[i]
+            local name
+            if type(item) == "string" then
+                name = item
+            elseif type(item) == "table" then
+                name = item.command or item.name or item[1]
+            end
+            if type(name) == "string" then
+                name = name:match("^%s*(.-)%s*$") or ""
+                -- 斜杠开头的是命令，不是 CVar；带空格的（命令 + 参数）也剔掉。
+                if name ~= "" and not name:find("^/") and not name:find("%s")
+                    and not seen[name] and CVar.Info(name) then
+                    seen[name] = true
+                    out[#out + 1] = name
+                end
+            end
+        end
+        table.sort(out)
+        return out
     end
 
-    -- 结果区：三行固定高度（值 / 默认 / 状态），不随内容增减 —— 面板高度在建页时一次结算。
-    local results = {}
-    local function ResultLine(index, text)
-        local fs = results[index]
-        if not fs then return nil end
-        fs:SetText(text or "")
-        return fs
+    local function Names()
+        if not allNames then allNames = BuildNames() end
+        return allNames
     end
 
-    Group(content, row, "查询")
+    -- ---------------------------------------------------------------- 列表
 
-    local nameY = row(T.dropH)
-    Label("CVar 名", nameY)
-    local nameBox = MakeEdit(content, T.padX + T.labelW, nameY, EB_W, T.ctrlH, false)
-    nameBox:SetText("")
+    local rows = {}
+    local shown = {}      -- 本次列出的名字
+    local selected        -- 当前选中的名字
 
-    local function ReadNow()
-        local name = (nameBox:GetText() or ""):match("^%s*(.-)%s*$")
-        if name == "" then
-            ResultLine(1, "先写一个 CVar 名字，比如 uiScale。")
-            ResultLine(2, "")
-            ResultLine(3, "")
+    local SELECT_R, SELECT_G, SELECT_B = Widget:PaletteColor("bright")
+    local IDLE_R, IDLE_G, IDLE_B = Widget:PaletteColor("neutral")
+
+    local detail = {}     -- 三行：值 / 默认 / 状态
+    local valueBox
+    local countHint
+    local searchBox     -- 前向声明：ApplyFilter / Select 都闭包引用它（声明晚了会变成全局 nil）
+
+    local function DetailLine(index, text)
+        local fs = detail[index]
+        if fs then fs:SetText(text or "") end
+    end
+
+    local function PaintValue(name)
+        if not name then
+            DetailLine(1, "值：—")
+            DetailLine(2, "默认：—")
+            DetailLine(3, "状态：未选择")
             return
         end
         local info = CVar.Info(name)
         local value, known = CVar.Current(name)
-        local exists = CVar.Exists(name)
-        local text = CVar.Text(value)
-
-        ResultLine(1, "值：" .. (known and tostring(text or value) or "读不到"))
+        DetailLine(1, "值：" .. (known and tostring(CVar.Text(value) or value) or "读不到"))
         if info then
-            local def = CVar.Text(info.default)
-            ResultLine(2, "默认：" .. tostring(def or "（无）"))
+            DetailLine(2, "默认：" .. tostring(CVar.Text(info.default) or "（无）"))
             local flags = {}
             if ns.Secrets.Bool(info.locked, false) then flags[#flags + 1] = "锁定" end
             if ns.Secrets.Bool(info.secure, false) then flags[#flags + 1] = "受限" end
             if ns.Secrets.Bool(info.readonly, false) then flags[#flags + 1] = "只读" end
-            ResultLine(3, "状态：" .. (exists and "存在" or "**不存在**") ..
-                (#flags > 0 and ("，客户端标记：" .. table.concat(flags, " / ")) or "，可写"))
+            DetailLine(3, "状态：" .. (#flags > 0 and table.concat(flags, " / ") or "可写"))
         else
-            ResultLine(2, "默认：（客户端没有 GetCVarInfo）")
-            ResultLine(3, "状态：" .. (exists and "存在" or "**查不到这个名字**"))
+            DetailLine(2, "默认：（客户端没有 GetCVarInfo）")
+            DetailLine(3, "状态：查不到这个名字")
         end
     end
 
-    local readY = row(T.rowH + 2)
-    MakeButton(content, T.padX, readY, COL_W, "读取", ReadNow)
+    local function Select(name)
+        selected = name
+        for i = 1, #rows do
+            local entry = rows[i]
+            local on = entry.name == name
+            entry.fs:SetTextColor(on and SELECT_R or IDLE_R, on and SELECT_G or IDLE_G,
+                on and SELECT_B or IDLE_B)
+        end
+        if valueBox then valueBox:SetText(tostring(CVar.Text((CVar.Current(name))) or "")) end
+        PaintValue(name)
+    end
+
+    local function MakeRow(index, y)
+        local btn = Widget:CreateFrame(nil, content, T.contentW, T.listRowH, "BackdropTemplate", "Button")
+        Widget:Theme(btn, { thickness = 1, bgAlpha = 0.18, borderAlpha = 0.45 })
+        btn:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX, y)
+        btn:EnableMouse(true)
+        local fs = Widget:Font(btn, 12, "pixel", "neutral", "LEFT")
+        fs:SetPoint("LEFT", btn, "LEFT", 6, 0)
+        fs:SetWordWrap(false)
+        fs:SetWidth(math.floor(T.contentW * 0.55))
+        local val = Widget:Font(btn, 12, "pixel", "edge", "RIGHT")
+        val:SetPoint("RIGHT", btn, "RIGHT", -6, 0)
+        val:SetWordWrap(false)
+        val:SetWidth(math.floor(T.contentW * 0.4))
+        local entry = { frame = btn, fs = fs, value = val, name = nil }
+        btn:SetScript("OnClick", function()
+            if entry.name then Select(entry.name) end
+        end)
+        btn:Hide()
+        rows[index] = entry
+        return entry
+    end
+
+    local function ApplyFilter()
+        local query = string.lower((searchBox:GetText() or ""):match("^%s*(.-)%s*$") or "")
+        local list = Names()
+        shown = {}
+        if query == "" then
+            for i = 1, math.min(#list, MAX_ROWS) do shown[#shown + 1] = list[i] end
+        else
+            for i = 1, #list do
+                if string.lower(list[i]):find(query, 1, true) then
+                    shown[#shown + 1] = list[i]
+                    if #shown >= MAX_ROWS then break end
+                end
+            end
+        end
+        for i = 1, MAX_ROWS do
+            local entry = rows[i]
+            local name = shown[i]
+            if entry then
+                entry.name = name
+                if name then
+                    entry.fs:SetText(name)
+                    local value, known = CVar.Current(name)
+                    entry.value:SetText(known and tostring(CVar.Text(value) or "") or "")
+                    entry.frame:Show()
+                else
+                    entry.frame:Hide()
+                end
+            end
+        end
+        if countHint then
+            if #list == 0 then
+                countHint:SetText("客户端没有交出设置清单（ConsoleGetAllCommands 不可用）。")
+            else
+                countHint:SetText(("清单共 %d 条，此处列出 %d 条%s"):format(
+                    #list, #shown, #shown >= MAX_ROWS and "（继续输入收窄）" or ""))
+            end
+        end
+    end
+
+    -- ---------------------------------------------------------------- 界面
+
+    Group(content, row, "选择")
+
+    searchBox = MakeEdit(content, T.padX, row(T.dropH), T.contentW, T.ctrlH, false)
+    searchBox:SetText("")
+
+    countHint = Widget:Font(content, 12, "pixel", "edge", "LEFT")
+    countHint:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX, row(T.subH) - 4)
+    countHint:SetWidth(T.contentW)
+    countHint:SetWordWrap(false)
+    countHint:SetText("")
+
+    for i = 1, MAX_ROWS do
+        MakeRow(i, row(T.listRowH) - 2)
+    end
+
+    Group(content, row, "当前选择")
 
     local y1 = row(T.subH)
-    results[1] = Widget:Font(content, 12, "pixel", "edge", "LEFT")
-    results[1]:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX, y1 - 4)
-    results[1]:SetWidth(T.contentW)
-    results[1]:SetWordWrap(false)
+    detail[1] = Widget:Font(content, 12, "pixel", "edge", "LEFT")
+    detail[1]:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX, y1 - 4)
+    detail[1]:SetWidth(T.contentW)
+    detail[1]:SetWordWrap(false)
 
     local y2 = row(T.subH)
-    results[2] = Widget:Font(content, 12, "pixel", "neutral", "LEFT")
-    results[2]:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX, y2 - 4)
-    results[2]:SetWidth(T.contentW)
-    results[2]:SetWordWrap(false)
+    detail[2] = Widget:Font(content, 12, "pixel", "neutral", "LEFT")
+    detail[2]:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX, y2 - 4)
+    detail[2]:SetWidth(T.contentW)
+    detail[2]:SetWordWrap(false)
 
     local y3 = row(T.subH)
-    results[3] = Widget:Font(content, 12, "pixel", "neutral", "LEFT")
-    results[3]:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX, y3 - 4)
-    results[3]:SetWidth(T.contentW)
-    results[3]:SetWordWrap(false)
+    detail[3] = Widget:Font(content, 12, "pixel", "neutral", "LEFT")
+    detail[3]:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX, y3 - 4)
+    detail[3]:SetWidth(T.contentW)
+    detail[3]:SetWordWrap(false)
 
-    Group(content, row, "写入")
+    local valueY = row(T.dropH)
+    local valueLabel = Widget:Font(content, 12, "pixel", "neutral", "LEFT")
+    valueLabel:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX, valueY - 6)
+    valueLabel:SetWidth(T.labelW)
+    valueLabel:SetWordWrap(false)
+    valueLabel:SetText("新值")
+    valueBox = MakeEdit(content, T.padX + T.labelW, valueY, T.contentW - T.labelW, T.ctrlH, false)
 
-    local writeY = row(T.dropH)
-    Label("新值", writeY)
-    local valueBox = MakeEdit(content, T.padX + T.labelW, writeY, EB_W, T.ctrlH, false)
-
-    local function WriteValue(value, label)
-        local name = (nameBox:GetText() or ""):match("^%s*(.-)%s*$")
-        if name == "" then ns:Print("先在上面写 CVar 名字。") return end
-        -- 统一走唯一实现；不带 verify（客户端会把缩放这类值量化，逐字复验会误报）。
-        local ok, err = CVar.Write(name, value, { verify = false })
+    local function WriteCurrent(value, why)
+        if not selected then ns:Print("先在上面点一条 CVar。") return end
+        local ok, err = CVar.Write(selected, value, { verify = false })
         if not ok then
-            ns:Print("写 " .. name .. " 失败：" .. tostring(err))
+            ns:Print("写 " .. selected .. " 失败：" .. tostring(err))
         else
-            local after = CVar.Current(name)
-            ns:Print("已写 " .. name .. " = " .. tostring(CVar.Text(after) or value) ..
-                (label and ("（" .. label .. "）") or ""))
+            local after = CVar.Current(selected)
+            ns:Print("已写 " .. selected .. " = " .. tostring(CVar.Text(after) or value)
+                .. (why and ("（" .. why .. "）") or ""))
         end
-        ReadNow()
+        PaintValue(selected)
+        ApplyFilter()   -- 列表右列的值跟着更新
     end
 
-    local wr = row(T.rowH + 2)
-    MakeButton(content, T.padX, wr, COL_W, "写入新值", function()
-        WriteValue(valueBox:GetText() or "")
+    local btnY = row(T.rowH + 2)
+    MakeButton(content, T.padX, btnY, COL_W, "写入新值", function()
+        WriteCurrent(valueBox:GetText() or "")
     end)
-    MakeButton(content, T.padX + COL_W + 8, wr, COL_W, "恢复客户端默认值", function()
-        local name = (nameBox:GetText() or ""):match("^%s*(.-)%s*$")
-        local info = name ~= "" and CVar.Info(name) or nil
+    MakeButton(content, T.padX + COL_W + 8, btnY, COL_W, "恢复默认值", function()
+        if not selected then ns:Print("先在上面点一条 CVar。") return end
+        local info = CVar.Info(selected)
         local def = info and CVar.Text(info.default)
-        if not def then ns:Print("拿不到这个名字的默认值（或名字为空）。") return end
-        WriteValue(def, "默认值")
+        if not def then ns:Print("拿不到 " .. selected .. " 的默认值。") return end
+        WriteCurrent(def, "默认值")
     end)
 
-    Hint(content, row, "写入后立刻回读一次并打印实际值：客户端会量化缩放、枚举这类 CVar，读回来和你写的不完全一致是正常的。")
-    Hint(content, row, "本客户端没有 C_CVar 的 GetCVarList，所以这里只能按名字查；常用的：uiScale、cameraDistanceMaxZoomFactor、autoLootDefault、nameplateShowEnemies、ActionButtonUseKeyDown。")
+    searchBox:SetScript("OnTextChanged", function() ApplyFilter() end)
+    ApplyFilter()
+    PaintValue(nil)
+
+    Hint(content, row, "写入后立刻回读并刷新上面的值：客户端会量化缩放、枚举这类 CVar，读回来和你写的不是逐字一致是正常的。")
+    Hint(content, row, "清单来自客户端自己的命令全表（ConsoleGetAllCommands）+ 逐条问 GetCVarInfo；斜杠命令与调试命令不在其中。")
 
     EndPage()
 end })
-
