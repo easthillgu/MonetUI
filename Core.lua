@@ -35,6 +35,10 @@ end
 
 local DEFAULTS = {
     enabled = true,
+    -- 配置档（Config/Profiles.lua）：根表 = 当前档的活设置，这里只放元信息。
+    -- `profiles` 是各档的稀疏快照（只存 != 默认值的键），由 StripDefaults 原样保留。
+    profile = "默认",
+    profiles = {},
     -- 启动前置设置（Init.lua）：一次性把暴雪编辑模式布局另存并激活，让聊天框底边
     -- 与动作条共用 ns.Layout.bottom。true = 已处理过，不再重复新建布局。
     init = {
