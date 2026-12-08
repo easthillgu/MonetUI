@@ -11,6 +11,13 @@
 --     抽屉是**第二条**入口，不改变收纳行为。不含 LibDBIcon 的插件（直接往
 --     `AddonCompartmentFrame:RegisterAddon` 登记的那些）仍走客户端自己的隔间按钮。
 --
+-- 2026-12-08 实机修正：**本客户端没有 LibDBIcon**（`/mui minimapdrawer probe` → `LibDBIcon=没有`），
+-- 第三方图标全是插件自己往 `AddonCompartmentFrame:RegisterAddon(...)` 登记的（TOC 的
+-- `## AddonCompartmentFunc` 那条路）。所以名单有第二个来源：隔间注册表
+-- `AddonCompartmentFrame.registeredAddons`（条目带 `text / icon / func`）。
+-- 那边同样只"读数据 + 代点"，不建代理去点别人的按钮、不搬框：
+-- 点击就是调条目自己的 `func(按钮, 鼠标键)` —— 客户端点隔间里的按钮时做的也是这一句。
+--
 -- 面板每次打开都重建行：图标数量/顺序会随插件加载变化，缓存一份反而会显示过期条目。
 
 local ADDON_NAME, ns = ...
@@ -60,22 +67,85 @@ local function LibDBIcon()
     return nil
 end
 
---- 收集当前可用的 LDB 条目（icon / 点击 / tooltip 三个都要有才算能显示）。
+local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
+
+--- 客户端隔间注册表。条目字段按客户端实际给的取（`text / icon / func` 是文档口径，
+--- 另外几个名字当兜底 —— 同一个字段在不同客户端版本换过名，取到哪个算哪个）。
+local function CompartmentFrame()
+    local frame = _G.AddonCompartmentFrame
+    if type(frame) ~= "table" then return nil end
+    return frame
+end
+
+--- 名字里带 Atles 的贴图当 atlas 处理（`SetTexture` 认不了 atlas 会把画面留空）。
+local function SetEntryIcon(texture, icon)
+    if type(icon) ~= "string" or icon == "" then
+        texture:SetTexture(FALLBACK_ICON)
+        return
+    end
+    if icon:find("^%d+:%d+") or not icon:find("[/\\]") then
+        -- 不是文件路径 → 当 atlas 试一次；失败再退回问号图标（不留空框）。
+        local ok = pcall(texture.SetAtlas, texture, icon)
+        if not ok then texture:SetTexture(FALLBACK_ICON) end
+        return
+    end
+    texture:SetTexture(icon)
+end
+
+--- 收集条目：LibDBIcon 注册表（有就用）+ 客户端隔间注册表（本客户端的主要来源）。
 local function Collect()
     local out = {}
+    local seen = {}
+
     local lib = LibDBIcon()
-    if not lib or type(lib.objects) ~= "table" then return out end
-    for name, object in pairs(lib.objects) do
-        local data = type(object) == "table" and object.dataObject or nil
-        if type(data) == "table" and data.icon ~= nil and type(data.OnClick) == "function" then
-            out[#out + 1] = {
-                name = name,
-                data = data,
-                label = type(data.label) == "string" and data.label or name,
-                frame = type(object.GetName) == "function" and object or nil,
-            }
+    if lib and type(lib.objects) == "table" then
+        for name, object in pairs(lib.objects) do
+            local data = type(object) == "table" and object.dataObject or nil
+            if type(data) == "table" and data.icon ~= nil and type(data.OnClick) == "function" then
+                local label = type(data.label) == "string" and data.label or name
+                local host = type(lib.GetMinimapButton) == "function"
+                    and lib:GetMinimapButton(name) or nil
+                seen[label] = true
+                out[#out + 1] = {
+                    label = label,
+                    icon = data.icon,
+                    host = host,
+                    tip = type(data.OnTooltipShow) == "function" and data.OnTooltipShow or nil,
+                    call = function(btn, mouseButton)
+                        return data.OnClick(btn, mouseButton)
+                    end,
+                }
+            end
         end
     end
+
+    local frame = CompartmentFrame()
+    local regs = frame and frame.registeredAddons
+    if type(regs) == "table" then
+        for i = 1, #regs do
+            local entry = regs[i]
+            if type(entry) == "table" then
+                local label = (type(entry.text) == "string" and entry.text)
+                    or (type(entry.name) == "string" and entry.name)
+                    or nil
+                local fn = entry.func or entry.click or entry.OnClick or entry.onClick
+                local icon = entry.icon or entry.texture or entry.atlas
+                if label and type(fn) == "function" and not seen[label] then
+                    seen[label] = true
+                    out[#out + 1] = {
+                        label = label,
+                        icon = icon,
+                        -- 隔间条目没有 tooltip 回调，只有那行文字，悬停时我们自己写。
+                        tip = nil,
+                        call = function(host, mouseButton)
+                            return fn(host, mouseButton)
+                        end,
+                    }
+                end
+            end
+        end
+    end
+
     table.sort(out, function(a, b) return tostring(a.label) < tostring(b.label) end)
     return out
 end
@@ -91,10 +161,10 @@ local function ShowTip(owner, entry)
     local tip = _G.GameTooltip
     if not tip then return end
     local ok = false
-    if type(entry.data.OnTooltipShow) == "function" then
+    if type(entry.tip) == "function" then
         -- LDB 契约：由插件自己往 GameTooltip 里写字
         pcall(tip.SetOwner, tip, owner, "ANCHOR_RIGHT")
-        ok = pcall(entry.data.OnTooltipShow, tip)
+        ok = pcall(entry.tip, tip)
     end
     if not ok then
         pcall(tip.SetOwner, tip, owner, "ANCHOR_RIGHT")
@@ -104,11 +174,12 @@ local function ShowTip(owner, entry)
     pcall(tip.Show, tip)
 end
 
-local function Click(entry, mouseButton)
-    local data = entry.data
-    if type(data.OnClick) ~= "function" then return end
-    local host = entry.frame
-    local ok, err = pcall(data.OnClick, host, mouseButton or "LeftButton")
+local function Click(owner, entry, mouseButton)
+    if type(entry.call) ~= "function" then return end
+    -- LDB 那批插件习惯把"触发用的按钮"当 self 收（有的会读它的位置画菜单），
+    -- 所以优先给库自己那颗小地图按钮；隔间条目给我们的代理按钮即可（客户端也是这么传的）。
+    local host = entry.host or owner
+    local ok, err = pcall(entry.call, host, mouseButton or "LeftButton")
     if not ok then
         ns:Print("触发 " .. tostring(entry.label) .. " 失败：" .. tostring(err))
     end
@@ -139,7 +210,7 @@ local function MakeRow(parent, index)
     end)
     btn:SetScript("OnLeave", HideTip)
     btn:SetScript("OnClick", function(self, mouseButton)
-        if self.entry then Click(self.entry, mouseButton) end
+        if self.entry then Click(self, self.entry, mouseButton) end
     end)
     rows[index] = btn
     return btn
@@ -185,7 +256,7 @@ local function Layout()
             row:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD + col * (CELL + GAP),
                 -(HEADER + line * (CELL + GAP)))
             row.entry = entry
-            row.icon:SetTexture(entry.data.icon)
+            SetEntryIcon(row.icon, entry.icon)
             row:Show()
         elseif row then
             row.entry = nil
@@ -203,7 +274,7 @@ function M:Show()
     local host = EnsurePanel()
     entries = Collect()
     if #entries == 0 then
-        ns:Print("抽屉里没有可用的 LibDBIcon 图标（没有插件用这个库，或它们已被收纳进客户端隔间）。")
+        ns:Print("抽屉里没有条目：LibDBIcon 与客户端隔间注册表都空着。")
         return
     end
     Layout()
@@ -251,7 +322,7 @@ local function MakeButton()
         local tip = _G.GameTooltip
         if not tip then return end
         pcall(tip.SetOwner, tip, self, "ANCHOR_RIGHT")
-        pcall(tip.AddLine, tip, "插件抽屉（LibDBIcon 图标）")
+        pcall(tip.AddLine, tip, "插件抽屉（客户端隔间 + LibDBIcon）")
         pcall(tip.Show, tip)
     end)
     button:SetScript("OnLeave", HideTip)
@@ -295,14 +366,35 @@ function M:HandleCommand(rest)
     if lib and type(lib.objects) == "table" then
         for _ in pairs(lib.objects) do count = count + 1 end
     end
+    local frame = CompartmentFrame()
+    local regs = frame and frame.registeredAddons
+    local regCount = type(regs) == "table" and #regs or 0
     ns:Print("抽屉：开关=" .. tostring(DB().drawer)
         .. " | 生效=" .. tostring(On())
         .. " | 入口=" .. (button and (button:IsShown() and "显示" or "隐藏") or "未建")
         .. " | 面板=" .. (panel and (panel:IsShown() and "打开" or "已建") or "未建"))
     ns:Print("LibDBIcon=" .. (lib and "有" or "**没有**")
         .. " | objects=" .. count
-        .. " | 可用条目=" .. #Collect()
-        .. " | 隔间=" .. (_G.AddonCompartmentFrame and "有" or "没有"))
+        .. " | 隔间=" .. (frame and "有" or "没有")
+        .. " | 隔间条目=" .. regCount
+        .. " | 可用条目=" .. #Collect())
+    -- 隔间注册表的结构每版客户端都可能改字段名，这里把前几条的真实字段印出来，
+    -- 省掉"猜字段 → 再要一次输出"的两个来回。
+    if regCount > 0 then
+        for i = 1, math.min(regCount, 5) do
+            local e = regs[i]
+            if type(e) == "table" then
+                local keys = {}
+                for k in pairs(e) do keys[#keys + 1] = tostring(k) end
+                table.sort(keys)
+                ns:Print(("  #%d text=%s · icon=%s · func=%s · registerForAnyClick=%s · 字段=[%s]"):format(
+                    i, tostring(e.text), tostring(e.icon), type(e.func),
+                    tostring(e.registerForAnyClick), table.concat(keys, ",")))
+            else
+                ns:Print(("  #%d 不是表：%s"):format(i, type(e)))
+            end
+        end
+    end
     return true
 end
 
