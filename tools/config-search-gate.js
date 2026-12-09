@@ -51,6 +51,13 @@ for (const method of ["EnsureAllPages", "ScrollTo", "SearchIndex", "SetKeywords"
   if (!new RegExp(`function SimpleConfig:${method}\\(`).test(cfgSrc)) hard.push(`SimpleConfig:${method} 不存在`);
 }
 
+// 行 y 是 WoW 锚点负偏移（向下为负），ScrollTo 必须先换算成自上而下距离；
+// 直接 setOffset(y-12) 会把负偏移钳到 0，搜索点底部行时停在页首（2026-12-09 实机暴露）。
+const scrollBody = (cfgSrc.match(/function SimpleConfig:ScrollTo\(y\)[\s\S]*?\nend\n/) || [""])[0];
+if (!/yv < 0 and -yv or yv/.test(scrollBody)) {
+  hard.push("ScrollTo 没把 WoW 负锚点偏移换算成自上而下距离（负行会被钳到页首）");
+}
+
 // 4) 搜索引擎
 const searchSrc = fs.existsSync(path.join(ROOT, "Config/Search.lua")) ? read("Config/Search.lua") : "";
 if (searchSrc) {

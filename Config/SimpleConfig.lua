@@ -1031,10 +1031,13 @@ function SimpleConfig:SetKeywords(key, map)
     if type(key) == "string" and type(map) == "table" then pageKeywords[key] = map end
 end
 
---- 把当前页滚到某一行（y = 行顶相对正文顶的偏移；搜索点结果用）。
+--- 把当前页滚到某一行。入参 y 是行顶相对正文顶的 WoW 锚点偏移（TOPLEFT 锚点，向下为负）；
+--- 这里先换算成自上而下的距离再交给 setOffset，否则负偏移会被钳到 0、停在页首而非目标行。
 function SimpleConfig:ScrollTo(y)
     self:Build()
-    if setOffset then setOffset(math.max(0, (tonumber(y) or 0) - 12)) end
+    local yv = tonumber(y) or 0
+    local topDown = yv < 0 and -yv or yv  -- 已是自上而下正数的调用方不反转
+    if setOffset then setOffset(math.max(0, topDown - 12)) end
 end
 
 function SimpleConfig:Toggle()
