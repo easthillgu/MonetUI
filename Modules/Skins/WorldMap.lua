@@ -37,6 +37,26 @@ local QUEST_ART = {
     "storyheader%-", "common%-search%-border%-",
 }
 
+--- 任务列表头的折叠钮（`CollapseButtonTemplate`，运行期 SetAtlas plus/minus）和任务行的
+--- **追踪选择框**（`QuestLogTrackCheckboxTemplate` 是 Frame，不是 CheckButton）：暴雪只在
+--- `RefreshTitleButton` 按 tracked 显隐勾号，勾选图标的可见性归暴雪；我们只
+--- 压 ticksquare 底图 / 高亮、给勾号染主题 edge、垫一块薄底板，不接管显隐。
+local QUEST_CHECK_ART = { "questlog%-icon%-ticksquare" }
+local function StyleQuestCheckbox(box)
+    if not box or type(box.GetRegions) ~= "function" then return end
+    Skin:FadeAtlasBackdrop(box, QUEST_CHECK_ART, 0, 0)
+    local mark = box.CheckMark
+    if mark and type(mark.SetVertexColor) == "function" then
+        local W = ns.Widget
+        local r, g, b
+        if W and W.PaletteColor then r, g, b = W:PaletteColor("edge") end
+        -- `W and W:PaletteColor(...) or nil` 会把 r,g,b 多值截成只有 r ⇒ g/b 为 nil ⇒
+        -- SetVertexColor(r,nil,nil,1) 被 pcall 吞掉，勾号永远停在暴雪白 (1,1,1)。
+        if r then pcall(mark.SetVertexColor, mark, r, g, b, 1) end
+    end
+    Skin:ControlBg(box, { thickness = 1, bgAlpha = 0.45 })
+end
+
 --- 稳定引用（`Widget:PollWatch` 按函数身份去重）。
 local function StyleQuestPane()
     if not M.active then return end
@@ -68,6 +88,32 @@ local function StyleQuestPane()
                 end
             end
         end)
+        -- 行池（EventScrollFrame + framePool）：Contents 的子帧换页/滚动都会重建，按字段认脸补扫，
+        -- 不能靠上面的静态深扫一次做完。折叠钮走通用原语（plus/minus 语义留着），勾选框单独处理。
+        local list = Skin:Need("QuestScrollFrame")
+        local contents = list and list.Contents
+        if contents and ns.Widget and ns.Widget.ChildrenOf then
+            local okC, kids = ns.Widget:ChildrenOf(contents)
+            if okC and kids then
+                for i = 1, #kids do
+                    local row = kids[i]
+                    -- Contents 里混着 header / 任务行 / objective / StoryHeader 多种模板，字段访问一律 pcall，
+                    -- 任一行的怪字段都不许中断整轮扫描（否则后面的勾选框全漏）。
+                    local okD, collapse = pcall(function() return row.CollapseButton end)
+                    if okD and collapse then pcall(Skin.DisclosureButton, Skin, collapse, { bgAlpha = 0.55 }) end
+                    local okB, checkbox = pcall(function() return row.Checkbox end)
+                    if okB and checkbox then pcall(StyleQuestCheckbox, checkbox) end
+                end
+            end
+        end
+        -- 详情页两颗互斥选择按钮（目的地 / 路径点）：图标在 .Icon 字段上，Skin:Button 会保住。
+        local details = Skin:Need("QuestMapFrame.DetailsFrame")
+        if details then
+            for _, key in ipairs({ "DestinationMapButton", "WaypointMapButton" }) do
+                local btn = details[key]
+                if btn then pcall(Skin.Button, Skin, btn, { bgAlpha = 0.6, thickness = 1 }) end
+            end
+        end
     end)
 end
 
@@ -110,11 +156,19 @@ local function SkinQuestMap()
 end
 
 -- 边框层「压过又回来」的纠回：BorderFrame 自己 3 张 Texture 实测 α1.00，NineSlice 9 张 α0。
--- 不是没换皮：Strip 特判确实压过那 3 张，但 Fade 是"隐藏一次"+ 旁表 hidden 标记；暴雪在
--- 最大化/最小化重设 alpha 回 1，标记还在 ⇒ 后续 Fade 早退，永远纠不回来。
--- Aurora 在 Minimize 后才重锚，必须延后一帧；我们不 hook 方法（taint 政策），只做两件事：
--- 每趟都写 α0 + 事件/轮询触发。
--- **绝不整层 Fade BorderFrame**：1035x534 全窗容器，下面挂着 11 个子控件（含关闭钮）。
+-- 旧做法压 α0 会被最大化 / 最小化重设回来，且 Fade 的 hidden 旁表标记还在 ⇒ 早退纠不回。
+-- 现按 NDui 做法直接 Hide 这些 region（Hide 不受贴图重设影响），Aurora 延后一帧的口径保留。
+-- **绝不整层 Hide BorderFrame**：1035x534 全窗容器，下面挂着 11 个子控件（含关闭钮）。
+--- NDui（WorldMapFrame.lua:11）做法：边框 region 直接 Hide()，不是压 alpha。
+--- 暴雪最大化 / 最小化会重设贴图内容与 alpha，但不会 Show 回来 —— Hide 从机制上免疫回潮，
+--- 无需给每张贴图挂 post-hook。绝不对 BorderFrame 整层或其子控件下手（地图画布 / 关闭钮挂在下面）。
+--- 保留轮询只兜换布局 / 换对象；两轮实机验收通过后摘（作者 2026-12-08 口径）。
+local function HideBorderRegion(reg)
+    if not reg then return end
+    local ok, shown = pcall(reg.IsShown, reg)
+    if ok and shown then pcall(reg.Hide, reg) end
+end
+
 local function RestyleBorderFrame()
     local bf = Skin:Need("WorldMapFrame.BorderFrame")
     if not bf then return end
@@ -122,19 +176,11 @@ local function RestyleBorderFrame()
     if ok then
         for _, reg in ipairs(regions) do
             local okT, ty = pcall(reg.GetObjectType, reg)
-            if okT and ty == "Texture" then pcall(reg.SetAlpha, reg, 0) end
+            if okT and ty == "Texture" then HideBorderRegion(reg) end
         end
     end
-    local ns = bf.NineSlice
-    if ns and type(ns.GetRegions) == "function" then
-        local ok2, pieces = pcall(function() return { ns:GetRegions() } end)
-        if ok2 then
-            for _, reg in ipairs(pieces) do
-                local okT, ty = pcall(reg.GetObjectType, reg)
-                if okT and ty == "Texture" then pcall(reg.SetAlpha, reg, 0) end
-            end
-        end
-    end
+    local nine = bf.NineSlice
+    if nine then HideBorderRegion(nine) end
     -- 肖像：挂在 `BorderFrame.PortraitContainer` 上（不在 BorderFrame 自己的 region 里），
     -- 最大化 / 最小化换边框布局时暴雪会把它重新铺回来。`FadeHold` 每趟重写 α0，所以放进这趟轮询；
     -- 标记已存在，重复调用不会再挂一条 ShowWatch。
@@ -191,17 +237,15 @@ local function SkinWorldMap()
 
     SkinQuestMap()
 
-    -- 纠回那 3 张被暴雪抬回 α1 的边框贴图：PollWatch 兜没发事件的时刻、
-    -- EventRegistry 兜换布局；两条都不写暴雪方法槽，不产生 taint。
+    -- 边框贴图改 Hide() 后不受贴图重设影响；2s 轮询只兜换布局 / 换对象，EventRegistry 兜最大化事件。
     RestyleBorderFrame()
-    if ns.Widget and ns.Widget.PollWatch then ns.Widget:PollWatch(wm, RestyleBorderFrame, 1) end
+    if ns.Widget and ns.Widget.PollWatch then ns.Widget:PollWatch(wm, RestyleBorderFrame, 2) end
     EnsureBorderEvents(wm)
 
-    -- 下拉按钮：Apply 一趟 + 显示期轮询兜住切页/重建新生的按钮，以及点击展开那拍
-    -- 新建的 ARTWORK 态箭头 alpha=1（1.60 实机）。0.2s 压窄可见窗口；菜单打开期间
-    -- 另有 System.lua 的 0.1s 复压兜底。
+    -- 下拉按钮：Apply 一趟 + 显示期轮询兜住切页/重建新生的按钮；箭头自己的 SetAlpha/SetAtlas
+    -- post-hook 当场压回，轮询降到 1s 只做新生扫描。菜单打开期间另有 System.lua 的 0.1s 复压兜底。
     StyleMapDropdowns()
-    if ns.Widget and ns.Widget.PollWatch then ns.Widget:PollWatch(wm, StyleMapDropdowns, 0.2) end
+    if ns.Widget and ns.Widget.PollWatch then ns.Widget:PollWatch(wm, StyleMapDropdowns, 1) end
 end
 
 M:Panel("worldmap", {

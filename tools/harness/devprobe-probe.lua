@@ -125,11 +125,12 @@ local function MakeFrame(kind, name, parent)
     function fr:SetTextColor() end
     function fr:SetFont() end
     -- 暴雪侧只读面（假目标树用）
-    function fr:GetChildren() return table.unpack(self.children) end
-    function fr:GetRegions() return table.unpack(self.regions) end
+    local unpackf = table.unpack or unpack
+    function fr:GetChildren() return unpackf(self.children) end
+    function fr:GetRegions() return unpackf(self.regions) end
     function fr:GetParent() return self.parent end
     function fr:GetRect()
-        if self.rect then return table.unpack(self.rect) end
+        if self.rect then return unpackf(self.rect) end
         return nil
     end
     function fr:IsMouseOver() return self.mouseOver and true or false end

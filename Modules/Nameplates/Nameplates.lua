@@ -20,6 +20,34 @@ local function InCombat()
     return type(InCombatLockdown) == "function" and InCombatLockdown()
 end
 
+local function CanCallRestrictedAPI()
+    if type(ns.IsRestricted) == "function" then
+        return not ns:IsRestricted()
+    end
+    return not InCombat()
+end
+
+local pendingPlateSizeAction
+local pendingPlateSizeTick = false
+
+local function ResumePlateSizeAction()
+    if not pendingPlateSizeAction or pendingPlateSizeTick or not CanCallRestrictedAPI() then return end
+    if type(C_Timer) ~= "table" or type(C_Timer.After) ~= "function" then return end
+
+    pendingPlateSizeTick = true
+    C_Timer.After(0, function()
+        pendingPlateSizeTick = false
+        if not pendingPlateSizeAction or not CanCallRestrictedAPI() then return end
+        local action = pendingPlateSizeAction
+        pendingPlateSizeAction = nil
+        if action == "restore" then
+            M:RestorePlateSize()
+        else
+            M:ApplyPlateSize()
+        end
+    end)
+end
+
 local plates = {}   -- unit token ("nameplate3") -> our plate frame
 local driverHooked = false
 
@@ -268,7 +296,6 @@ end
 -- Blizzard owns the clickable area; matching it to our box keeps clicks precise (its default
 -- is far larger and can target the plate behind).  Three API generations exist; feature-detected.
 local savedPlateSize
-
 local function VisualSize()
     local width  = Setting("width")  or 120
     local height = Setting("height") or 4
@@ -288,12 +315,15 @@ end
 
 --- Resize Blizzard's plate hitbox to the box this module draws.
 function M:ApplyPlateSize()
-    if Setting("forcePlateSize") == false then return end
-    if InCombat() then
-        -- Protected territory: ns:AfterCombat 排队，脱战补做（失败也留在队列直到成功）。
-        ns:AfterCombat("nameplates-plate-size", function() M:ApplyPlateSize() end)
+    if Setting("forcePlateSize") == false then
+        if pendingPlateSizeAction == "apply" then pendingPlateSizeAction = nil end
         return
     end
+    if not CanCallRestrictedAPI() then
+        pendingPlateSizeAction = "apply"
+        return
+    end
+    pendingPlateSizeAction = nil
 
     local width, height = VisualSize()
 
@@ -316,7 +346,15 @@ function M:ApplyPlateSize()
 end
 
 function M:RestorePlateSize()
-    if not savedPlateSize or not C_NamePlate then return end
+    if not savedPlateSize or not C_NamePlate then
+        if pendingPlateSizeAction == "apply" then pendingPlateSizeAction = nil end
+        return
+    end
+    if not CanCallRestrictedAPI() then
+        pendingPlateSizeAction = "restore"
+        return
+    end
+    pendingPlateSizeAction = nil
     if type(C_NamePlate.SetNamePlateSize) == "function" then
         pcall(C_NamePlate.SetNamePlateSize, savedPlateSize[1], savedPlateSize[2])
     end
@@ -336,8 +374,13 @@ function M:HookDriver()
 
     local lastTry = 0
     Widget:PollWatch(_G.UIParent, function()
+        if pendingPlateSizeAction then
+            ResumePlateSizeAction()
+            return
+        end
+        if not M.active then return end
         if Setting("forcePlateSize") == false then return end
-        if InCombat() then return end
+        if not CanCallRestrictedAPI() then return end
         if not C_NamePlate or type(C_NamePlate.GetNamePlateSize) ~= "function" then return end
         local ok, w, h = pcall(C_NamePlate.GetNamePlateSize)
         if not ok or type(w) ~= "number" or type(h) ~= "number" then return end
@@ -1919,13 +1962,14 @@ function M:RegisterEvents()
     end)
 
     EventBus:Register("PLAYER_REGEN_ENABLED", function()
+        ResumePlateSizeAction()
         if not M.active then return end
-        -- 被挡的牌子尺寸改写已由 ns:AfterCombat 排队补做。
         M:UpdateAll()
     end)
 
     -- Once a restriction lifts the numbers come back.
     EventBus:Register("MONETUI_RESTRICTION_CHANGED", function()
+        ResumePlateSizeAction()
         if not M.active then return end
         M:UpdateAll()
     end)

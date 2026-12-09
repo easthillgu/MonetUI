@@ -582,7 +582,7 @@ if (iconPass) {
 const winShow = /local function WindowShowPass\(frame\)([\s\S]*?)\nend/.exec(skins);
 check('WindowShowPass 也补图标', !!winShow && /IconPass\(frame\)/.test(winShow[1]));
 has(skins, /fd\.iconPass = true/, 'Dress 登记本档要图标补扫');
-has(skins, /Widget:PollWatch\(frame, IconPass, 1\)/, 'Dress 登记可见期每秒补扫（LoD 格子开窗后才出生）');
+has(skins, /Widget:PollWatch\(frame, IconPass, 3\)/, 'Dress 登记可见期补扫（LoD 格子开窗后才出生；12-04 起 3 秒档）');
 has(skins, /Widget:Readable\(frame\)/, '补扫登记前先过 Readable（forbidden 框不挂轮询）');
 // ④ 遮罩每拍补摘，且回滚清单累积（共用一个入口）。
 check('stripped 一次性旁表已删（它就是把补摘变成只摘一次的那道门）',
@@ -958,6 +958,136 @@ check('showApply 调 Apply(entry, true) 且不自行置 __appliedOnce',
       /M:Apply\(entry, true\)/.test(skinsEngine)
       && !/entry\.__appliedOnce = true\s*\n\s*M:Apply\(entry\)/.test(skinsEngine));
 check('__appliedOnce 只在 apply 成功后写', /if ok then\s*\n\s*entry\.__appliedOnce = true/.test(skinsEngine));
+
+// [31] 2026-12-08 声望面板条 / 材质：ColoredBarDetail 与窗口侧动态行补扫。
+// 判据盯三件：①材质档有独立幂等键（不能被 ExtrasIn 的无参 ColoredBar 吃掉）；
+// ②只换 Fill 的贴图、保留 Mask/顶点色/texcoord；③滚动行走可见期稳定轮询而不是一次性扫。
+const characterPanel = srcOf('Modules/Skins/Character.lua');
+console.log('\n[31] 声望面板条材质与动态行补扫');
+check('ColoredBarDetail 独立定义且独立幂等键（不复用 coloredBar 标记）',
+      /function Skin:ColoredBarDetail\(frame, opts\)/.test(skinTemplates)
+      && /if fd\.coloredBarDetail then return frame end/.test(skinTemplates)
+      && !/function Skin:ColoredBar\(frame, opts\)/.test(skinTemplates));
+check('Fill 换成 monet_barfill_gradient（默认键，且没有覆盖 Mask / SetTexCoord / 顶点色）',
+      /opts\.fillKey or "monet_barfill_gradient"/.test(skinTemplates)
+      && /(?:pcall|fillDone = pcall)\(fill\.SetTexture, fill, path\)/.test(skinTemplates)
+      && !/fill\.SetTexCoord|fill\.SetVertexColor|frame\.Mask/.test(
+           (skinTemplates.match(/function Skin:ColoredBarDetail[\s\S]*?\nend/) || [])[0] || ''));
+check('ColoredBarDetail 首拍部分成功不永久关重试',
+      /if fd\.coloredBarDetail then return frame end/.test(skinTemplates)
+      && /if fillDone and weaveDone then fd\.coloredBarDetail = true end/.test(skinTemplates));
+check('槽底织纹走 ADD 且标 art（不被 SweepDeep 压 α0）',
+      /blend = "ADD"/.test(skinTemplates)
+      && /if ok and weave then[\s\S]*?Mark\(weave, "art", true\)[\s\S]*?end/.test(skinTemplates));
+check('声望面板用可见期稳定轮询补动态行（不是一次性 Dress）',
+      /local function StyleReputationRows\(\)/.test(character)
+      && /Widget:PollWatch\(rf, StyleReputationRows, 1\)/.test(character)
+      && /pcall\(box\.ForEachFrame, box, StyleReputationRow\)/.test(characterPanel));
+check('滚动行条与详情条分别走 caption / body 字号档',
+      /isStanding and "body" or "caption"/.test(characterPanel));
+
+// [32] 2026-12-08 角色各 tab / 世界地图任务栏的折叠展开与选择按钮。
+// 判据：①折叠钮只改我们自己的板与顶点色，绝不动暴雪运行期 SetAtlas 的 +/- 语义；
+// ②两条懒建路径（角色 ScrollBox 行 / 任务行池 Contents）都走可见期补扫；
+// ③追踪勾选框保住暴雪 SetShown 的显隐，只染 CheckMark、压 ticksquare。
+const worldMapPanel = srcOf('Modules/Skins/WorldMap.lua');
+const disclosureFn = (skin.match(/function Skin:DisclosureButton\(button, opts\)[\s\S]*?\nend/) || [])[0] || '';
+console.log('\n[32] 折叠展开与选择按钮');
+check('DisclosureButton 原语存在，只压装饰 / 染图标；换向靠受控 post-hook，不改 atlas 或脚本',
+      /function Skin:DisclosureButton\(button, opts\)/.test(skin)
+      && /self:FadeHold\(tex\)/.test(disclosureFn)
+      && /pcall\(tex\.SetVertexColor, tex, r, g, b, 1\)/.test(disclosureFn)
+      && /Widget\.HookAppearance/.test(disclosureFn)
+      && !/tex\.SetAtlas\(|SetScript|hooksecurefunc/.test(disclosureFn));
+check('方向图标按 atlas / file 认脸（campaign / plus-minus / spellbook 箭头）',
+      /campaign%-headericon/.test(skin) && /common%-button%-list%-plus/.test(skin)
+      && /common%-button%-list%-minus/.test(skin) && /ui%-spellbookicon/.test(skin));
+check('角色窗补扫覆盖三组折叠钮 + 选择钮，并挂可见期轮询',
+      /local function StyleDisclosureRows\(\)/.test(characterPanel)
+      && /row\.ToggleCollapseButton/.test(characterPanel)
+      && /row\.StateIcon/.test(characterPanel)
+      && /cf\.RightPaneToggleButton/.test(characterPanel)
+      && /pcall\(Skin\.CheckButton, Skin, frame/.test(characterPanel)
+      && /pcall\(Skin\.RadioButton, Skin, frame/.test(characterPanel)
+      && /Widget:PollWatch\(cf, StyleDisclosureRows, 2\)/.test(characterPanel));
+check('世界地图任务行池按字段补折叠钮与追踪框，勾选显隐仍归暴雪',
+      /local function StyleQuestCheckbox\(box\)/.test(worldMapPanel)
+      && /Skin:FadeAtlasBackdrop\(box, QUEST_CHECK_ART, 0, 0\)/.test(worldMapPanel)
+      && /pcall\(mark\.SetVertexColor, mark, r, g, b, 1\)/.test(worldMapPanel)
+      && /row\.CollapseButton/.test(worldMapPanel)
+      && /ns\.Widget:ChildrenOf\(contents\)/.test(worldMapPanel)
+      && !/Checkbox:SetShown|CheckMark:SetShown/.test(worldMapPanel));
+check('详情页选择钮（目的地 / 路径点）走 Skin:Button 且保留内容图标',
+      /DestinationMapButton/.test(worldMapPanel)
+      && /WaypointMapButton/.test(worldMapPanel)
+      && /pcall\(Skin\.Button, Skin, btn/.test(worldMapPanel));
+
+// [33] 2026-12-08 放行非保护暴雪框后的统一 post-hook 入口与三处 P1 改造。
+const utilsWidget = srcOf('Utils/Widget.lua');
+const tradePanel = srcOf('Modules/Skins/Trade.lua');
+console.log('\n[33] 受控 post-hook 放行');
+check('Widget:HookAppearance 是唯一入口，准入 / 受限 / 脱钩栈 / 防递归 / pcall 齐全',
+      /function Widget:HookAppearance\(obj, methods, fn\)/.test(utilsWidget)
+      && /HookAllowed\(obj\)/.test(utilsWidget)
+      && /ns:IsRestricted\(\)/.test(utilsWidget)
+      && /C_Timer\.After\(0/.test(utilsWidget)
+      && /hookApplying\[obj\]/.test(utilsWidget)
+      && /pcall\(e\.fn, obj\)/.test(utilsWidget)
+      && !/hooksecurefunc\(obj, name, fn\)/.test(utilsWidget));
+check('邮箱四张信纸改 Hide()，无贴图 post-hook；轮询保留 3s 兜懒建待两轮验收后摘',
+      /local function HideStationery\(tex\)/.test(tradePanel)
+      && /pcall\(tex\.Hide, tex\)/.test(tradePanel)
+      && !/RepaintStationery/.test(tradePanel)
+      && !/HookAppearance, Widget, t/.test(tradePanel)
+      && !/stationeryTex/.test(tradePanel)
+      && /Widget:PollWatch\(mf, FadeStationery, 3\)/.test(tradePanel));
+check('世界地图边框 region 改 Hide()，无 SetAlpha 钩子；下拉箭头钩子与轮询保留',
+      /local function HideBorderRegion\(reg\)/.test(worldMapPanel)
+      && /pcall\(reg\.Hide, reg\)/.test(worldMapPanel)
+      && !/RepaintBorderTexture/.test(worldMapPanel)
+      && !/HookAppearance, ns\.Widget, reg/.test(worldMapPanel)
+      && /RestyleBorderFrame, 2\)/.test(worldMapPanel)
+      && /StyleMapDropdowns, 1\)/.test(worldMapPanel)
+      && /local function HookDropdownArrow\(tex\)/.test(skin)
+      && /HookAppearance, Widget, tex, \{ "SetAlpha", "SetAtlas" \}/.test(skin));
+check('AGENTS 口径已放行非保护暴雪框，但仍限定形状门与唯一入口',
+      /非保护暴雪框也可放行/.test(srcOf('AGENTS.md'))
+      && /Widget:HookAppearance\(obj, methods, fn\)` 是唯一入口/.test(srcOf('AGENTS.md')));
+
+console.log('\n[34] NDui 机制迁移：Hide 纠回 + 官方 acquired 回调');
+check('声望/技能滚动行用 ScrollUtil.AddAcquiredFrameCallback 穿皮，旁表去重、下一拍重涂',
+      /ScrollUtil\.AddAcquiredFrameCallback/.test(characterPanel)
+      && /ns:Mark\(box, "disclosureAcquired", true\)/.test(characterPanel)
+      && /local function StyleDisclosureRow\(row\)/.test(characterPanel)
+      && /pcall\(after, 0, function\(\) StyleDisclosureRow\(row\) end\)/.test(characterPanel)
+      && !/pcall\(box\.ForEachFrame, box, function\(row\)/.test(characterPanel));
+check('折叠轮询退化为发现新 ScrollBox + 补非滚动控件（暂不摘，等两轮实机）',
+      /Widget:PollWatch\(cf, StyleDisclosureRows, 2\)/.test(characterPanel)
+      && /if panel then InstallDisclosureAcquired\(panel\) end/.test(characterPanel));
+check('信纸与地图边框统一 Hide()：不读 alpha、不挂 SetAlpha/SetTexture 纠回钩',
+      /pcall\(tex\.Hide, tex\)/.test(tradePanel)
+      && !/RepaintStationery/.test(tradePanel)
+      && /HideBorderRegion/.test(worldMapPanel)
+      && !/RepaintBorderTexture/.test(worldMapPanel));
+check('任务列表保留轮询：framePool 无官方 acquired 回调，摘除时机另定',
+      /Widget:PollWatch\(qm, StyleQuestPane, 2\)/.test(worldMapPanel));
+
+// [35] 折叠 / 展开没换皮的两个根因防回归
+const disclosureFn35 = skin.match(/function Skin:DisclosureButton\(button, opts\)[\s\S]*?\n--- §8\.90/);
+const acquiredFn35 = characterPanel.match(/local function InstallDisclosureAcquired[\s\S]*?\nlocal function StyleDisclosureRows/);
+check('[35] 折叠头行匿名 collapseExpand 底图按 atlas 压回，方向图标豁免',
+      skin.includes('function Skin:DisclosureButton(button, opts)')
+      && /button:GetRegions\(\)/.test(disclosureFn35 ? disclosureFn35[0] : '')
+      && /common%-button%-list%-collapseexpand/.test(disclosureFn35 ? disclosureFn35[0] : '')
+      && !IsDisclosureIcon35(disclosureFn35 ? disclosureFn35[0] : ''));
+function IsDisclosureIcon35(src) { return /FadeHold\(reg\)/.test(src) && !/not IsDisclosureIcon\(reg\)/.test(src); }
+check('[35] acquired 回调按 a==box 区分两种签名（owner 也是 script object，不能用 GetObjectType 择参）',
+      /local row = \(a == box\) and b or a/.test(acquiredFn35 ? acquiredFn35[0] : '')
+      && /type\(row\.GetObjectType\) ~= "function"/.test(acquiredFn35 ? acquiredFn35[0] : '')
+      && /AddAcquiredFrameCallback\(box, OnRow, box, true\)/.test(acquiredFn35 ? acquiredFn35[0] : ''));
+check('[35] 任务行字段访问 pcall 包裹，怪模板不中断整轮扫描',
+      /pcall\(function\(\) return row\.CollapseButton end\)/.test(worldMapPanel)
+      && /pcall\(function\(\) return row\.Checkbox end\)/.test(worldMapPanel));
 
 console.log('\n' + (bad === 0 ? '全部通过' : bad + ' 项未通过'));
 process.exit(bad === 0 ? 0 : 1);

@@ -6,6 +6,7 @@ local ADDON_NAME, ns = ...
 local M     = ns.Skins
 local Skin  = ns.Skin
 local Widget = ns.Widget
+local Media = ns.Media
 
 -- 1.60 实测：`CharacterFrameTab1..3` 在本客户端不存在，真正的页签是 `CharacterFrameTabIndicators`
 -- 容器**运行期**建的子件（点名会漏）⇒ 只点容器名，整棵子树走 deep 扫。
@@ -132,6 +133,143 @@ local function StyleCharacterArt()
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- 声望面板的条与材质（1.60：ReputationFrame 的滚动行是 WowScrollBoxList 懒建的，
+-- `SweepDeep` 的 3 秒补扫对"行里的 ColoredProgressBar"够不到：ExtrasIn 只递归 3 层且
+-- 行按钮在 ScrollBox 内更深 ⇒ 必须点名一条稳定轮询，按可见行补条）。
+--
+-- 这一档只做四件事，全幂等、全在我们自己的贴图/背板上：
+--   ① `ColoredBarDetail` 给每根条换剖面材质 + 槽底织纹（暴雪的顶点色/Mask 原样留着）；
+--   ② 行名的字号档（正文 12 / 分组头 section 12 edge）；
+--   ③ 百分比数字档（caption 10 neutral）；
+--   ④ 条的暴雪 atlas 底（`common-stat-bar-BG`）由 `ColoredBar` 剥掉，这里只补纠回。
+-- 不写暴雪对象字段、不挂脚本槽、不重建行：全是可见期幂等重涂。
+local REP_BAR_OPTS = { fillKey = "monet_barfill_gradient", weave = 0.14 }
+
+local function StyleReputationBar(bar, isStanding)
+    if not bar then return end
+    pcall(Skin.ColoredBar, Skin, bar)
+    pcall(Skin.ColoredBarDetail, Skin, bar, REP_BAR_OPTS)
+    local text = bar.Text
+    if text and type(text.SetFont) == "function" then
+        pcall(Skin.TextTier, Skin, text, isStanding and "body" or "caption")
+    end
+end
+
+local function StyleReputationRow(row)
+    if not row then return end
+    local ok, content = pcall(function() return row.Content end)
+    if not ok or not content then return end
+    local okB, bar = pcall(function() return content.ReputationBar end)
+    if okB then StyleReputationBar(bar, false) end
+    local okN, name = pcall(function() return content.Name end)
+    if okN and name and type(name.SetFont) == "function" then
+        pcall(Skin.TextTier, Skin, name, "body")
+    end
+end
+
+local function StyleReputationRows()
+    local rf = Skin:Need("ReputationFrame")
+    if not rf then return end
+    local detail = rf.ReputationDetailFrame
+    if detail and detail.StandingBar then StyleReputationBar(detail.StandingBar, true) end
+    local box = rf.ScrollBox
+    if box and type(box.ForEachFrame) == "function" then
+        pcall(box.ForEachFrame, box, StyleReputationRow)
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- 角色窗各 tab 的折叠 / 展开与选择控件（11-14 作者点名：声望 / 技能分组头、右栏开关、
+-- 各页里的勾选钮都没穿上）。三者都走 `Skin:DisclosureButton`：暴雪运行期会改 +/- 图标的
+-- atlas，所以只压底图 / 高亮、给方向图标染主题色，不碰它的 atlas 与脚本。
+-- ① 声望 / 技能滚动行：`HeaderTemplate` 整行是折叠钮（StateIcon = plus/minus）；
+--    `SubHeaderTemplate.ToggleCollapseButton` 是独立子钮（NormalTexture = campaign_headericon_*）；
+-- ② 右栏开关：`CharacterFrame.RightPaneToggleButton`，箭头是 file 贴图、每趟被暴雪 SetTexture 换向；
+-- ③ 选择钮：各子面板里的 CheckButton / RadioButton，按对象类型认脸走既有 CheckButton / RadioButton 档。
+local DISCLOSURE_PANELS = { "ReputationFrame", "SkillsFrame" }
+local CHOICE_PANELS = {
+    "PaperDollFrame", "ReputationFrame", "SkillsFrame", "TokenFrame",
+}
+
+local function StyleChoiceButtons()
+    for i = 1, #CHOICE_PANELS do
+        local panel = Skin:Need(CHOICE_PANELS[i])
+        if panel then
+            Skin:WalkFrames(panel, { depth = 6 }, function(frame)
+                local ok, kind = pcall(frame.GetObjectType, frame)
+                if not ok then return end
+                if kind == "CheckButton" then
+                    pcall(Skin.CheckButton, Skin, frame, { bgAlpha = 0.55 })
+                    return "stop"
+                elseif kind == "RadioButton" then
+                    pcall(Skin.RadioButton, Skin, frame, { bgAlpha = 0.55 })
+                    return "stop"
+                end
+            end)
+        end
+    end
+end
+
+--- 1.60 有 `ScrollUtil.AddAcquiredFrameCallback`（Shared/Scroll/ScrollUtil.lua:35，官方注册点，
+--- 不是 hooksecurefunc、不写暴雪方法槽）：行获取 / 回收换件当拍就通知我们，替代逐行深扫。
+--- NDui（CharacterFrame.lua:270-322）同型做法。回调里只排下一拍，重涂以我们自己的环境跑；
+--- 方向图标换向仍由 `Skin:DisclosureButton` 挂的贴图 post-hook 当场纠回。
+local function StyleDisclosureRow(row)
+    if not row then return end
+    local toggle = row.ToggleCollapseButton
+    if toggle then
+        -- 子头：小钮自己就是折叠开关，名字在 Content.Name。
+        pcall(Skin.DisclosureButton, Skin, toggle, { bgAlpha = 0.5 })
+    elseif row.StateIcon then
+        -- 分组头：整行是折叠钮，plus/minus 在 StateIcon。
+        pcall(Skin.DisclosureButton, Skin, row, { bgAlpha = 0.5 })
+    end
+    local name = row.Name
+    if not name and row.Content then name = row.Content.Name end
+    if name and type(name.SetFont) == "function" then
+        pcall(Skin.TextTier, Skin, name, row.StateIcon and "section" or "body")
+    end
+end
+
+local function InstallDisclosureAcquired(panel)
+    local box = panel and panel.ScrollBox
+    if not box or type(box.ForEachFrame) ~= "function" then return end
+    if ns:Marked(box, "disclosureAcquired") then return end
+    local su = _G.ScrollUtil
+    if not (su and type(su.AddAcquiredFrameCallback) == "function") then return end
+    ns:Mark(box, "disclosureAcquired", true)
+    local after = _G.C_Timer and _G.C_Timer.After
+    -- **两种签名必须都认**（1.60 ScrollUtil.lua:35-46）：`iterateExisting=true` 那批走
+    -- `ForEachFrame(fn)` ⇒ fn(frame, elementData)；此后 acquire 走 fn(owner, frame, elementData, new)。
+    -- 只按 acquire 写法收第二个参数，会把打开面板时**已在位的行全跳过**（首批 elementData 不是按钮）。
+    local function OnRow(a, b)
+        -- 首批 `ForEachFrame(callback)` ⇒ a = frame；acquire `callback(o, frame, ...)` ⇒ a = owner = box。
+        -- **不能按 GetObjectType 择参**：box 自己也是 script object，那样 acquire 全选中 box、行永远漏穿。
+        local row = (a == box) and b or a
+        if not row or type(row.GetObjectType) ~= "function" then return end
+        if after then pcall(after, 0, function() StyleDisclosureRow(row) end)
+        else StyleDisclosureRow(row) end
+    end
+    su.AddAcquiredFrameCallback(box, OnRow, box, true)
+end
+
+local function StyleDisclosureRows()
+    for i = 1, #DISCLOSURE_PANELS do
+        local panel = Skin:Need(DISCLOSURE_PANELS[i])
+        if panel then InstallDisclosureAcquired(panel) end
+        -- 详情面板的常驻勾选（"显示所有阵营"之类）不在滚动行里，统一交给选择钮档。
+    end
+    local cf = Skin:Need("CharacterFrame")
+    if cf then
+        local rightToggle = Skin:Need("CharacterFrameRightPaneToggleButton") or cf.RightPaneToggleButton
+        if rightToggle then
+            pcall(Skin.DisclosureButton, Skin, rightToggle, { bgAlpha = 0.6 })
+        end
+    end
+    StyleChoiceButtons()
+end
+
 local function SkinCharacter()
     M:Dress("CharacterFrame", { window = true, inset = true, panel = { bgAlpha = 0.96 }, portrait = true })
     -- `M:SkinWindow` 按 `<name>CloseButton` 运行期拼出关闭钮，静态扫描看不到那次查找 ⇒ 显式登记一次。
@@ -145,6 +283,17 @@ local function SkinCharacter()
     local cf = Skin:Need("CharacterFrame")
     -- 1s（Aurora 同处是 0.5s OnUpdate）：三趟压法都幂等「每趟都写」，周期短一档才追得上 alpha 回潮。
     if cf then Widget:PollWatch(cf, StyleCharacterArt, 1) end
+    -- 声望行懒建：挂在 ReputationFrame 自己的可见期轮询上（隐藏不跑）。开窗那一拍由
+    -- WindowShowPass 之后的第一拍补；滚动换内容后下一拍追上，不碰行对象本身。
+    local rf = Skin:Need("ReputationFrame")
+    if rf then
+        StyleReputationRows()
+        Widget:PollWatch(rf, StyleReputationRows, 1)
+    end
+    -- 折叠 / 选择控件：行内穿皮已交给 ScrollUtil acquired 回调 + 贴图 post-hook；这条 2s 轮询
+    -- 只发现新生的 ScrollBox（LoD 面板）并补右栏开关 / 选择钮。两轮实机验收通过后摘。
+    StyleDisclosureRows()
+    if cf then Widget:PollWatch(cf, StyleDisclosureRows, 2) end
 end
 
 local function SkinInspect()
@@ -163,7 +312,8 @@ M:Panel("character", {
         -- 名单与取用路径同源（CHARACTER_MODE_TABS）。
         "CharacterFrameModeTab1", "CharacterFrameModeTab2", "CharacterFrameModeTab3",
         "CharacterFrameModeTab4", "CharacterFrameModeTab5", "CharacterFrameModeTab6",
-        "PaperDollFrame", "ReputationFrame", "TokenFrame",
+        "PaperDollFrame", "ReputationFrame", "SkillsFrame", "TokenFrame",
+        "CharacterFrameRightPaneToggleButton",
     },
 })
 

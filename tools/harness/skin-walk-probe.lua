@@ -68,7 +68,8 @@ function WidgetStub:IsForeignFrame() return false end
 nsStub.Widget = WidgetStub
 
 local env = setmetatable({
-    ns = nsStub, Skin = SkinStub, Marked = Marked, Mark = Mark, FieldOf = FieldOf,
+    ns = nsStub, Skin = SkinStub, M = { HookRowButton = function() end },
+    Marked = Marked, Mark = Mark, FieldOf = FieldOf,
     LooksLikeItemButton = function() return false end,
     GetFFD = function(o) o.fd = o.fd or {}; return o.fd end,
     Secrets = { CanRead = function() return true end, IsSecret = function() return false end },
@@ -77,7 +78,13 @@ local env = setmetatable({
     cipairs = ipairs,
 }, { __index = _G })
 
-local chunk, err = load(subkind .. "\n" .. sweepBlock .. "\n" .. iconBlock, "SweepBlock", "t", env)
+local chunk, err
+if type(setfenv) == "function" then
+    chunk, err = loadstring(subkind .. "\n" .. sweepBlock .. "\n" .. iconBlock, "SweepBlock")
+    if chunk then setfenv(chunk, env) end
+else
+    chunk, err = load(subkind .. "\n" .. sweepBlock .. "\n" .. iconBlock, "SweepBlock", "t", env)
+end
 assert(chunk, "SweepTree 片段加载失败: " .. tostring(err))
 chunk()
 
@@ -111,7 +118,11 @@ local function makeNode(kind, depth, maxDepth)
     return node
 end
 
-local rootFrame = { kids = {}, GetChildren = function() return rootFrame.kids[1], rootFrame.kids[2], rootFrame.kids[3], rootFrame.kids[4] end }
+local rootFrame = {}
+rootFrame.kids = {}
+rootFrame.GetChildren = function()
+    return rootFrame.kids[1], rootFrame.kids[2], rootFrame.kids[3], rootFrame.kids[4]
+end
 rootFrame.kids[1] = makeNode("Button", 1, 7)
 rootFrame.kids[2] = makeNode("Frame", 1, 7)
 rootFrame.kids[3] = makeNode("ScrollFrame", 1, 7)
@@ -171,7 +182,13 @@ local wenv = setmetatable({
 }, { __index = _G })
 local W = { skipForeign = true }
 wenv.Widget = W
-local chunk2, err2 = load(walkBlock, "WalkBlock", "t", wenv)
+local chunk2, err2
+if type(setfenv) == "function" then
+    chunk2, err2 = loadstring(walkBlock, "WalkBlock")
+    if chunk2 then setfenv(chunk2, wenv) end
+else
+    chunk2, err2 = load(walkBlock, "WalkBlock", "t", wenv)
+end
 assert(chunk2, "WalkChildren 片段加载失败: " .. tostring(err2))
 chunk2()
 

@@ -1679,6 +1679,124 @@ function Skin:Button(button, opts)
     return button
 end
 
+-- 折叠 / 展开钮（角色声望、技能的分组头与子头，任务列表头，右栏开关）：暴雪在 RefreshIcon /
+-- UpdateCollapsedState 里**运行期** SetAtlas / SetTexture 切 +/- 方向 ⇒ 不能改它的 atlas（会被
+-- 下一趟顶回，§8.99 邮箱判例）。只做两件互不冲突的事：把金色整行底图 / 高亮每趟压 α0；
+-- 方向图标保留可见、染主题 edge。顶点色 alpha 与 SetAlpha 共用存储（AGENTS）⇒ 图标只走
+-- SetVertexColor，绝不再对它 FadeHold（否则把 α1 顶回 0，折叠语义就没了）。
+local DISCLOSURE_ICON_PAT = {
+    "campaign%-headericon", "common%-button%-list%-plus", "common%-button%-list%-minus",
+    "ui%-spellbookicon", "ui%-plusbutton",
+}
+local function IsDisclosureIcon(tex)
+    local low = ArtIdentity(tex)
+    if not low then return false end
+    for i = 1, #DISCLOSURE_ICON_PAT do
+        if low:find(DISCLOSURE_ICON_PAT[i]) then return true end
+    end
+    return false
+end
+
+local function TintDisclosureIcon(tex, icons)
+    if not tex or type(tex.SetVertexColor) ~= "function" then return end
+    local r, g, b = Widget:PaletteColor("edge")
+    if not r then return end
+    pcall(tex.SetVertexColor, tex, r, g, b, 1)
+    icons[#icons + 1] = tex
+end
+
+function Skin:DisclosureButton(button, opts)
+    if not button or not self:IsScriptObject(button) then return button end
+    opts = opts or {}
+
+    -- 图标表是旁表（不往暴雪框上写字段）；暴雪换 atlas 不换顶点色，但要防行对象回收后换件 ⇒ 每趟重收。
+    local icons = Marked(button, "disclosureIcons")
+    if not icons then
+        icons = {}
+        Mark(button, "disclosureIcons", icons)
+        self:Record(function() self:ClearTintersFor(button) end)
+        self:OnTheme(function()
+            local r, g, b = Widget:PaletteColor("edge")
+            if not r then return end
+            for i = 1, #icons do
+                local tex = icons[i]
+                if tex and type(tex.SetVertexColor) == "function" then
+                    pcall(tex.SetVertexColor, tex, r, g, b, 1)
+                end
+            end
+        end, button)
+    else
+        for i = #icons, 1, -1 do icons[i] = nil end
+    end
+
+    -- 暴雪换向靠 SetAtlas / SetTexture（我们只染顶点色、不碰 atlas）。给认出来的方向贴图挂一条
+    -- 受控 post-hook：下一拍重涂本钮，省得等 1s 轮询才跟着变色。钩子入口自己守非保护框 + 受限期。
+    local repaint = Marked(button, "disclosureRepaint")
+    if not repaint then
+        repaint = function()
+            local saved = Marked(button, "disclosureOpts")
+            if saved then pcall(self.DisclosureButton, self, button, saved) end
+        end
+        Mark(button, "disclosureRepaint", repaint)
+    end
+    Mark(button, "disclosureOpts", opts or {})
+
+    -- ① 装饰（整行 collapseExpand 底图、暴雪高亮）每趟压回 α0；方向图标不能压。
+    for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture" }) do
+        local fn = button[getter]
+        if type(fn) == "function" then
+            local tex = fn(button)
+            if tex and not IsDisclosureIcon(tex) then self:FadeHold(tex) end
+        end
+    end
+    -- ①b `ReputationHeaderTemplate` 这类分组头的整行金底图 / 高亮是 **BACKGROUND / HIGHLIGHT 层的匿名
+    --    region**（没有 GetNormalTexture getter，§header XML 实证），上面那条循环一个都摸不到 ⇒
+    --    直接扫自己的 regions，按 atlas 认脸压回；带 parentKey 的方向图标（StateIcon / Icon / 名单里的
+    --    campaign-headericon、plus/minus）一律豁免，压了就等于删掉"展开还是收起"的语义。
+    local okR, regions = pcall(function() return { button:GetRegions() } end)
+    if okR then
+        for _, reg in ipairs(regions) do
+            if not IsDisclosureIcon(reg) then
+                local low = ArtIdentity(reg)
+                if low and (low:find("common%-button%-list%-collapseexpand")
+                            or low:find("ui%-plusbutton%-hilight")) then
+                    self:FadeHold(reg)
+                end
+            end
+        end
+    end
+    -- ② 方向图标：Normal/Pushed（campaign 图标 / 右栏箭头）+ .Icon（CollapseButtonTemplate）
+    --    + .StateIcon（分组头 plus/minus，Strip 会把它压成 α0，这里一并用顶点色抬回）。
+    for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture" }) do
+        local fn = button[getter]
+        if type(fn) == "function" then
+            local tex = fn(button)
+            if IsDisclosureIcon(tex) then
+                TintDisclosureIcon(tex, icons)
+                if Widget.HookAppearance then
+                    pcall(Widget.HookAppearance, Widget, tex, { "SetAtlas", "SetTexture" }, repaint)
+                end
+            end
+        end
+    end
+    for _, key in ipairs({ "Icon", "StateIcon" }) do
+        local ok, tex = pcall(function() return button[key] end)
+        if ok and tex and type(tex.SetVertexColor) == "function" then
+            TintDisclosureIcon(tex, icons)
+            if Widget.HookAppearance then
+                pcall(Widget.HookAppearance, Widget, tex, { "SetAtlas", "SetTexture" }, repaint)
+            end
+        end
+    end
+
+    -- ③ 底板 + 悬停 / 按下反馈：与全仓其他控制件同一套（Skin:Button 的薄底板档）。
+    local bgAlpha = opts.bgAlpha or 0.55
+    self:ControlBg(button, { thickness = opts.thickness or 1, bgAlpha = bgAlpha, borderAlpha = opts.borderAlpha })
+    self:HoverHighlight(button, { alpha = opts.borderAlpha or 1 })
+    self:ControlState(button, { alpha = opts.borderAlpha or 1, bgAlpha = bgAlpha })
+    return button
+end
+
 --- §8.90 把 "#rrggbb" 解成 0..1 的 r,g,b；非法返回 nil（调用点走兜底）。
 --- 解析实现在 `Math:HexToRGB`（配置面板的色板共用同一个漏斗）。
 local function HexToRGB(hex)
@@ -3201,6 +3319,21 @@ end
 -- 已换肤的按钮（弱键旁表）：展开菜单时暴雪会**新建**一张 ARTWORK 箭头（alpha 1），面板 0.5s 轮询会漏出一段，由 System.lua 的 0.1s 菜单看守每拍复压。
 local dressedDropdowns = setmetatable({}, { __mode = "k" })
 
+--- 展开菜单时暴雪新建的 `common-dropdown*` 箭头 α1：对**同一张**贴图后续 SetAlpha / SetAtlas
+--- 挂 post-hook，下一拍只压这一张；新建对象仍由 SweepDeep / 菜单看守兜底。
+local function RepaintDropdownArrow(tex)
+    if not tex then return end
+    local okA, atlas = pcall(tex.GetAtlas, tex)
+    if not okA or type(atlas) ~= "string" or not atlas:lower():find("common%-dropdown", 1, true) then return end
+    local okAl, a = pcall(tex.GetAlpha, tex)
+    if okAl and a ~= 0 then pcall(tex.SetAlpha, tex, 0) end
+end
+
+local function HookDropdownArrow(tex)
+    if not tex or not Widget.HookAppearance then return end
+    pcall(Widget.HookAppearance, Widget, tex, { "SetAlpha", "SetAtlas" }, RepaintDropdownArrow)
+end
+
 function Skin:ReassertDropdowns()
     for btn in pairs(dressedDropdowns) do
         local okR, regions = pcall(function() return { btn:GetRegions() } end)
@@ -3208,6 +3341,7 @@ function Skin:ReassertDropdowns()
             for _, r in ipairs(regions) do
                 local okA, atlas = pcall(r.GetAtlas, r)
                 if okA and type(atlas) == "string" and atlas:lower():find("common-dropdown", 1, true) then
+                    HookDropdownArrow(r)
                     -- 直写 α0，不走 FadeHold：展开态那张是暴雪**新建**的无标记 region， FadeHold 见的还是旧对象 → 顶不住；这里按 atlas 无条件压当前这张。
                     local okAl, al = pcall(r.GetAlpha, r)
                     if okAl and al ~= 0 then pcall(r.SetAlpha, r, 0) end
@@ -3231,6 +3365,7 @@ function Skin:DropdownButtonArt(button, opts)
             local okA, atlas = pcall(r.GetAtlas, r)
             if okA and type(atlas) == "string" and atlas:lower():find("common-dropdown", 1, true) then
                 self:FadeHold(r)
+                HookDropdownArrow(r)
             end
         end
     end

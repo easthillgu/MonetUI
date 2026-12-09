@@ -180,6 +180,7 @@ out.push("-- restrictedNsMethods 文档标 fl.r 的 C_ 方法：命名空间 -> 
 out.push("-- luacheck: ignore");
 out.push("return {");
 out.push('  clientVersion = ' + q(meta.clientVersion || "") + ',');
+out.push('  luaVersion = ' + q(meta.lua || "") + ',');
 
 const setToKeys = (set) => [...set].filter(luaKey).sort();
 const emitFlat = (label, set) => {

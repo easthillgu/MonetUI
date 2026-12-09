@@ -569,6 +569,8 @@ local function EnsureOverlay(anchor)
 end
 
 --- 低频纠偏：收纳按钮被换成新对象、或者它的显隐变了，这里补一次（不动别的状态）。
+local CompartmentShown
+
 AnchorTick = function()
     if not On() then return end
     local compartment = _G.AddonCompartmentFrame
@@ -594,7 +596,7 @@ Anchor = function()
 end
 
 --- 收纳按钮现在显示着没有（Minimap 模块可以把它整颗关掉，那时覆盖层也不能留在原地吃点击）。
-local function CompartmentShown()
+CompartmentShown = function()
     local frame = _G.AddonCompartmentFrame
     if not frame then return false end
     local ok, shown = pcall(frame.IsShown, frame)

@@ -15,11 +15,17 @@ node tools/harness/run.js --max=30     # 每类多列几条明细
 ```
 
 退出码：`0` 没有红 · `1` 有红（产品缺陷）· `2` 假绿自检失败（harness 自己的问题）·
-`3` harness 崩溃（Lua 报错）· `4` 找不到 Lua 解释器（设 `MONETUI_LUA` 或装 5.4）。
+`3` harness 崩溃（Lua 报错）· `4` 找不到 Lua 解释器（优先 Lua 5.1，可用 `MONETUI_LUA` 指定）。
 
-当前基线（2026-11-04，Camelot 转储）：红 **4 处 / 9 次**（银行两条产品崩溃，见下节）、
-警告 2148、已放手 0、信息 1702，实例化 62117 个暴雪对象（10072 个有全局名），加载 61 份文件；
-`--selftest` exit 0（每类断言都有坏样例打红，含 A6）。
+Forever 客户端是 Lua 5.1.4；运行时行为验收优先用 Lua 5.1（或 Lua 5.1 兼容的 LuaJIT）。
+主 harness 与独立 probe 的 loader / 环境设置应兼容 5.1 的 `loadstring` + `setfenv`，
+且不能假设 `table.unpack`、`io` 等 5.2+ 或标准桌面库存在于游戏内。API 事实读取
+`docs/api/data/wuxian-api.json`，FrameXML helper / 控件方法另以本地 FrameXML 转储为证；
+报告会打印 API 快照客户端版本与 Lua 版本，避免把旧快照误当当前实机版本。
+
+当前工作树基线（Lua 5.1.5 harness 主机；API 快照 Forever 1.60.1.70634 / Lua 5.1.4，
+数据生成于 2026-10-26）：红 **0**，实例化 62184 个暴雪对象（10121 个有全局名），加载 104 份文件。
+`--selftest` exit 0，六个坏样例均命中预期断言。API 快照不是最新实机版本的证明；刷新快照后应重新生成派生表并复跑。
 
 ## 银行路径（11-04 接入）
 
@@ -42,21 +48,9 @@ node tools/harness/run.js --max=30     # 每类多列几条明细
 - **覆盖面补洞**：`EventBus '<事件>': …` 的失败原先没有任何匹配规则（它只打第一条，之后静默），
   现在记 `A0p`；否则事件回调里的抛错完全进不了账。
 
-**当前卡住银行覆盖的两条产品崩溃**（harness 只报告，不改发行码）：
+**历史银行路径缺陷（已修复，并由当前 Lua 5.1 harness 回归）**：
 
-1. `Modules/Bags/Bags.lua:671` —— `((isBank and "银行 · ") .. "")`：非银行窗时 `isBank=false`，
-   `false .. ""` 直接抛 `attempt to concatenate a boolean value`。后果不止银行：**背包窗同样建不出来**，
-   而且框已经建出、只是没登记进 `windows[key]`，下一次重建就变成
-   `CreateFrame: MonetUIBagWindow_free already exists`（本次 6 次就是这么来的）。
-   修法：`((isBank and "银行 · ") or "")`。
-2. `Modules/Bags/Bags.lua:1336` —— `local function LayoutBankTools()` 把 :945 的**前置声明遮蔽**成
-   新的 local，于是 `Rebuild` 里 :1002 的 upvalue 永远是 nil（`attempt to call a nil value`）。
-   后果：`Rebuild("bank")` 在建完窗之后必抛，`ParkBlizzardBank` 永远到不了 —— 报告里
-   `H:bank-not-parked`（银行窗有货但 `BankFrame α=1`）就是它。
-   修法：改成 `LayoutBankTools = function()`（与 `EnsureBankTools` / `ParkBlizzardBank` 一致）。
-
-这两条修掉之前，"银行阶段红数"只能说明崩溃本身；修掉之后重跑，自由/受限都应为 **0 红**，
-并且 meta 行应出现 `α=0`（条件停车生效）。
+此前的布尔拼接错误会阻断普通背包窗口创建，局部函数重复声明会阻断银行重建与停车。当前运行已覆盖自由及六类受限阶段的银行 open / command / close / off 路径，主 harness **0 红**；银行 meta 行用于逐阶段核对窗口创建、显隐与 alpha，不应将某一个阶段的 alpha 值脱离限制状态单独判作成功或失败。
 
 ## 它证明什么 / 不证明什么
 

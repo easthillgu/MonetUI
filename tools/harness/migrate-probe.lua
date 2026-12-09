@@ -17,8 +17,14 @@ local chunkSrc = core:sub(from, to - 1)
 
 local fakeNs = { MODULES = {}, Print = function() end }
 local env = setmetatable({ ns = fakeNs }, { __index = _G })
-local run = assert(loadstring and loadstring(chunkSrc, "Core.lua[migrate]", "t", env)
-                              or load(chunkSrc, "Core.lua[migrate]", "t", env))
+local run, runErr
+if type(setfenv) == "function" then
+    run, runErr = loadstring(chunkSrc, "Core.lua[migrate]")
+    if run then setfenv(run, env) end
+else
+    run, runErr = load(chunkSrc, "Core.lua[migrate]", "t", env)
+end
+assert(run, runErr)
 local M = run()
 -- ns:Migrate 是冒号方法：必须把 fakeNs 当 self 传，否则 self 会变成 db 而找不到 DB()。
 local function Migrate(db, from, to) return fakeNs:Migrate(db, from, to) end

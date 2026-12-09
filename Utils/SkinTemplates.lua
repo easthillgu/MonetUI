@@ -170,6 +170,48 @@ function Skin:ColoredBar(frame)
     return frame
 end
 
+--- 彩色条的**材质细节**档（声望 / 名望条点名用）。与 `Skin:ColoredBar` 分开是必须的：
+--- `ExtrasIn` 会先用无参数版本把 `coloredBar` 标记吃掉，之后从窗口侧带 opts 再进来会在门口早退。
+---
+--- 两件只做一次的事（都在**我们自己的**贴图 / 背板上，不写暴雪对象字段）：
+---   ① `Fill` 换 `monet_barfill_gradient` 灰剖面。暴雪 `SetFillPercent` 写 `SetTexCoord(0,p,1,0)`、
+---      `UpdateBarColor` 写顶点色（阵营等级红→绿→蓝是**语义色**，跟 health/resource 一样不跟环境换）——
+---      两处都原样保留：剖面贴图横向均匀，u 裁到 p 不会拉伸竖向剖面；纯灰模具乘顶点色才出体积。
+---      Mask 是独立 MaskTexture（端帽圆角），`SetTexture` 不碰它。
+---   ② 槽底（ColoredBar 挂的 skinBg）加 45° 织纹。条底的 ADD 与大板 / 凹槽同口径（BLEND 在亮图上会塌）。
+---
+--- 幂等键走模块私有 `GetFFD`；织纹标 `art`，防止后续 `SweepDeep` 把我们的线当暴雪美术压成 α0。
+--- @param opts { fillKey = Media.texture 键, weave = number|false }
+function Skin:ColoredBarDetail(frame, opts)
+    if not frame then return frame end
+    opts = opts or {}
+    local fd = GetFFD(frame)
+    if fd.coloredBarDetail then return frame end
+
+    local fill = frame.Fill
+    local key  = opts.fillKey or "monet_barfill_gradient"
+    local path = ns.Media and ns.Media:Texture(key)
+    local fillDone = false
+    if fill and type(fill.SetTexture) == "function" and path then
+        fillDone = pcall(fill.SetTexture, fill, path)
+    end
+
+    local weaveDone = opts.weave == false
+    local bg = ns:Marked(frame, "skinBg")
+    if bg and opts.weave ~= false then
+        local ok, weave = pcall(ns.Widget.BarWeave, ns.Widget, bg, {
+            alpha = type(opts.weave) == "number" and opts.weave or 0.14,
+            blend = "ADD",
+        })
+        if ok and weave then
+            Mark(weave, "art", true)
+            weaveDone = true
+        end
+    end
+    if fillDone and weaveDone then fd.coloredBarDetail = true end
+    return frame
+end
+
 -- ---------------------------------------------------------------------------
 -- 深扫的补充：把上面这几类也铺进已登记的窗口
 -- ---------------------------------------------------------------------------

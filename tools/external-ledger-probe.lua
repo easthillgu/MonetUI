@@ -12,7 +12,7 @@
 --   5) 非函数 / 无 key 入参原样返回（调用点写错不该崩）
 --
 -- 跑法：lua tools/external-ledger-probe.lua    退出码 0 = 全绿
--- 依赖：lua 5.4（loadfile 的三参 env 形态）；无第三方库。
+-- 依赖：Lua 5.1 或 5.4；无第三方库。
 
 local env = setmetatable({}, { __index = _G })
 env._G = env
@@ -43,7 +43,13 @@ local frameStub = {
 }
 env.CreateFrame = function() return frameStub end
 
-local chunk = assert(loadfile("Utils/Scheduler.lua", "t", env))
+local chunk
+if type(setfenv) == "function" then
+  chunk = assert(loadfile("Utils/Scheduler.lua"))
+  setfenv(chunk, env)
+else
+  chunk = assert(loadfile("Utils/Scheduler.lua", "t", env))
+end
 local ns = { dev = true }   -- 外部驱动账是诊断面：发布版 Profile 返回原函数、不记账，所以探针跑 dev 口径
 chunk("MonetUI", ns)
 local S = assert(ns.Scheduler, "ns.Scheduler 未导出")

@@ -82,7 +82,12 @@ check("函数段含四个目标函数",
 local chunk = "local M, ns, Tip = ...\n"
     .. segment
     .. "\nreturn DurabilityData, DurabilityLevelColor, DurabilityUpdate, DurabilityTooltip"
-local compiled, err = load(chunk, "durability-segment", "t")
+local compiled, err
+if type(setfenv) == "function" then
+    compiled, err = loadstring(chunk, "durability-segment")
+else
+    compiled, err = load(chunk, "durability-segment", "t")
+end
 check("函数段可编译", compiled ~= nil, err)
 
 local texts, tipLines = {}, {}

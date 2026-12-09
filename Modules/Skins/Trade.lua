@@ -61,28 +61,25 @@ local STATIONERY_BG = {
     "OpenStationeryBackgroundLeft", "OpenStationeryBackgroundRight",
 }
 
-local stationeryTex   -- 邮箱出生后解析一次（Need 走账本，不每秒重复记）
+--- NDui（MailFrame.lua:16-19）做法：四张信纸直接 Hide()。Hide 是 region 的可见性状态，
+--- 暴雪 MailFrame.lua:784/1396 运行期只 SetTexture 重设贴图内容，不会 Show 回来 ——
+--- 从机制上消灭 alpha 回潮，无需给贴图挂 post-hook。
+--- 保留轮询只兜 LoD / 换对象；两轮实机验收通过后摘（作者 2026-12-08 口径）。
+local function HideStationery(tex)
+    if not tex then return end
+    local ok, shown = pcall(tex.IsShown, tex)
+    if ok and shown then pcall(tex.Hide, tex) end
+end
 
 --- 模块级稳定引用：PollWatch 按引用去重，在 Apply 里现造闭包会每开一次窗多挂一条。
 local function FadeStationery()
-    if not stationeryTex then
-        -- 轮询回调跑在 Apply 之外，作用域自己带（System.lua 的同型注释），账别落到 "_"。
-        Skin.With("mail", function()
-            stationeryTex = {}
-            for _, nm in ipairs(STATIONERY_BG) do
-                local t = Skin:Need(nm)
-                stationeryTex[#stationeryTex + 1] =
-                    (t and type(t.SetAlpha) == "function") and t or false
-            end
-        end)
-    end
-    for i = 1, #stationeryTex do
-        local t = stationeryTex[i]
-        if t then
-            local okA, a = pcall(t.GetAlpha, t)
-            if not okA or a ~= 0 then pcall(t.SetAlpha, t, 0) end
+    -- 邮箱 LoD 可能换对象：每拍重新取 region，不缓存首拍拿到的旧对象。
+    Skin.With("mail", function()
+        for _, nm in ipairs(STATIONERY_BG) do
+            local tex = Skin:Need(nm)
+            HideStationery(tex)
         end
-    end
+    end)
 end
 
 local function SkinMail()
@@ -92,8 +89,9 @@ local function SkinMail()
     -- 邮箱是 LoD：头几拍 Apply 时 MailFrame 还是 nil（Need 记"还没出生"的 miss），
     -- Blizzard_MailFrame 加载后下一轮 ApplyAll 接住，纠回轮询那时才挂上
     -- （PollWatch 自带可见性门槛，窗口关着不跑，零成本）。
+    -- 3s 只兜懒建 / 换对象；Hide 不受 SetTexture 重设影响，无需贴图 post-hook。
     local mf = Skin:Need("MailFrame")
-    if mf then Widget:PollWatch(mf, FadeStationery, 1) end
+    if mf then Widget:PollWatch(mf, FadeStationery, 3) end
 end
 
 -- **11-05 实机（商人开过）**：`MerchantRepairButton` / `MerchantSellButton` /

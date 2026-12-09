@@ -125,7 +125,8 @@ end
 --- 每次新造一份模块：memo 表必须是干净的，否则"至多问一次"数不出来。
 local function Fresh(cfg)
     cfg = cfg or {}
-    local compiled = assert(load(chunkSrc, "Utils/Skin.lua#quality-segment"))
+    local compiled = loadstring and assert(loadstring(chunkSrc, "Utils/Skin.lua#quality-segment"))
+        or assert(load(chunkSrc, "Utils/Skin.lua#quality-segment"))
     local Widget = { SetBorderState = function() end }
     return compiled({ Secrets = cfg.secrets }, {}, cfg.citem, Widget)
 end

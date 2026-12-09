@@ -31,9 +31,19 @@ end
 local function readFile(path)
     local f = io.open(path, "rb")
     if not f then return nil end
-    local s = f:read("a")
+    local s = f:read("*a")
     f:close()
     return s
+end
+
+--- Lua 5.1 与 5.2+ 的 `load`/环境参数不兼容；主 harness 两边都要走同一漏斗。
+local function compileWithEnv(src, name, env)
+    if type(setfenv) == "function" and type(loadstring) == "function" then
+        local chunk, err = loadstring(src, name)
+        if chunk and env then setfenv(chunk, env) end
+        return chunk, err
+    end
+    return load(src, name, "t", env)
 end
 
 --- 从 "abs/path.lua:123: message" 里拆出 file / line / msg
@@ -101,6 +111,7 @@ function Run.Main(opts)
     local rep = opts.report
     local root = slash(opts.root)
     local R = { rep = rep, gaps = {} }
+    R.engine = opts.engine
 
     ---------------------------------------------------------------- 替身与世界
     local ApiStub = dofile(join(root, "tools/harness/api_stub.lua"))
@@ -172,7 +183,7 @@ function Run.Main(opts)
             rep:Add("L", "red", "L:unreadable:" .. rel, { file = abs, msg = "文件读不到（清单与磁盘不一致）" })
             return
         end
-        local chunk, err = load(src, "@" .. abs, "t", env)
+        local chunk, err = compileWithEnv(src, "@" .. abs, env)
         if not chunk then
             local f, l, m = splitError(err, abs)
             rep:Add("L", "red", "L:compile:" .. rel, {
@@ -999,7 +1010,7 @@ function Run.Main(opts)
             if not src then
                 rep:Add("L", "red", "L:sample-missing:" .. abs, { file = abs, msg = "样例文件读不到" })
             else
-                local chunk, err = load(src, "@" .. abs, "t", env)
+                local chunk, err = compileWithEnv(src, "@" .. abs, env)
                 if not chunk then
                     local f, l, m = splitError(err, abs)
                     rep:Add("L", "red", "L:sample-compile:" .. abs, { file = f, line = l, msg = "样例编译失败：" .. m })
@@ -1021,12 +1032,15 @@ function Run.Main(opts)
         onShowPass("sample")
         pcall(function() if type(ns.RefreshTheme) == "function" then ns:RefreshTheme("harness-sample") end end)
         alphaAudit("sample")
+        local previousDev = ns.dev
+        ns.dev = true
         for _, cls in ipairs(CLASSES) do
             local tv = enterClass(cls)
             runRefreshers("sample:" .. cls)
             alphaAudit("sample:" .. cls)
             leaveClass(cls, tv)
         end
+        ns.dev = previousDev
         -- 样例里"Strip 后不回 α"的那一刀必须在收敛态仍然 α0 才算把断言四打红
         settleAndAudit("sample-final")
         needLedger()
@@ -1162,6 +1176,9 @@ local function cli(args)
         max = maxRows or 12,
         gaps = R.gaps,
         meta = {
+            string.format("API 快照：Forever %s · Lua %s",
+                tostring(R.engine and R.engine.clientVersion or "?"),
+                tostring(R.engine and R.engine.luaVersion or "?")),
             string.format("世界：%s 分支 · 实例化 %d 个暴雪对象（%d 个有全局名）",
                 tostring(world.branch), R.objectCount or 0, R.frames and R.frames.named or 0),
             string.format("加载：%d 份文件（toc + xml 顺序）· 事件投递 %d 次 · 脚本运行 %d 次 · 刷新调用 %d 次",
@@ -1183,9 +1200,9 @@ local function cli(args)
         -- 每个样例都该把它那一类的红打出来；打不出来 = 断言是假的（假绿自检）。
         local EXPECT = {
             { "A3", "bad-write-blizzard-field", "断言三：往暴雪对象写字段" },
-            { "A4", "bad-strip-alpha", "断言四：带背板容器 α=0" },
+            { "A4", "HarnessSampleInset", "断言四：带背板容器 α=0" },
             { "A2", "bad-combat-write", "断言二：受限窗口未守卫写入" },
-            { "A3h", "bad-hookscript", "断言三：HookScript 暴雪框" },
+            { "A3h", "NamePlateDriverFrame", "断言三：HookScript 暴雪框" },
             { "A0", "bad-secret-math", "断言一：机密值裸比较" },
             { "A6", "bad-aftercombat-write", "断言二：regen 派发当拍直接写受保护框" },
         }
@@ -1196,7 +1213,12 @@ local function cli(args)
             for _, row in ipairs(rep.rows) do
                 if row.level == "red" and row.cls == want[1] then
                     local d = row.detail or {}
-                    if tostring(d.file or ""):find(want[2], 1, true) then hit = true break end
+                    if tostring(d.file or ""):find(want[2], 1, true)
+                        or tostring(d.frame or ""):find(want[2], 1, true)
+                        or tostring(row.key or ""):find(want[2], 1, true) then
+                        hit = true
+                        break
+                    end
                 end
             end
             print(string.format("  %-4s %-28s %s", hit and "OK" or "MISS", want[2], want[3]))

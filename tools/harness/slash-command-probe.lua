@@ -16,8 +16,14 @@ local chunkSrc = core:sub(from, to - 1)
 local printed = {}
 local fakeNs = { Print = function(_, line) printed[#printed + 1] = line end }
 local env = setmetatable({ ns = fakeNs }, { __index = _G })
-local run = loadstring and loadstring(chunkSrc, "Core.lua[slash]", "t", env)
-            or load(chunkSrc, "Core.lua[slash]", "t", env)
+local run, runErr
+if type(setfenv) == "function" then
+    run, runErr = loadstring(chunkSrc, "Core.lua[slash]")
+    if run then setfenv(run, env) end
+else
+    run, runErr = load(chunkSrc, "Core.lua[slash]", "t", env)
+end
+assert(run, runErr)
 local M = assert(run())
 M.PrintHelp()
 

@@ -1,4 +1,6 @@
 -- tools/harness/api_stub.lua
+local unpackf = table.unpack or unpack
+
 -- 无头 WoW 客户端替身层（只给 tools/harness/ 用，不参与发行；.toc 里没有它）。
 --
 -- 这一层要回答的问题只有一个：**把 MonetUI 真的跑起来**，让静态闸门看不见的运行期
@@ -330,7 +332,7 @@ function ApiStub.New(config)
         -- 以及非战斗类限制（只有 restricted），三者修法不同，合成一行就都看不见了（根因 b）。
         local win = (api.world.lockdown and "L" or "") .. (api.world.restricted and "R" or "")
         api.lastDeny = { cls = cls, frame = frame, op = op, file = file, line = line, win = win }
-        add(cls, inherited and "warn" or (guarded and "guarded" or "red"),
+        add(cls, inherited and "warn" or (cls ~= "A6" and guarded and "guarded" or "red"),
             string.format("%s:%s:%s:%s:%s:%s", cls, frame, op, tostring(file), tostring(line), win), {
                 file = file, line = line, frame = frame, op = op, kind = st.kind,
                 guarded = guarded, swallowedAt = swallowedAt, evidence = evidence,
@@ -893,11 +895,11 @@ function ApiStub.New(config)
     api.REGION_KINDS = REGION_KINDS
     function BASE.GetChildren(o)
         local t = childrenOf(o)
-        return table.unpack(t, 1, #t)
+        return unpackf(t, 1, #t)
     end
     function BASE.GetRegions(o)
         local t = regionsOf(o)
-        return table.unpack(t, 1, #t)
+        return unpackf(t, 1, #t)
     end
     function BASE.GetNumChildren(o) return #childrenOf(o) end
     function BASE.SetFontString(o, fontString) need(o, "SetFontString").fontString = fontString end
@@ -907,7 +909,7 @@ function ApiStub.New(config)
         for _, r in ipairs(regionsOf(o)) do
             if STATE[r].kind == "FontString" then out[#out + 1] = r end
         end
-        return table.unpack(out, 1, #out)
+        return unpackf(out, 1, #out)
     end
     function BASE.GetTextures(o)
         local out = {}
@@ -915,7 +917,7 @@ function ApiStub.New(config)
             local k = STATE[r].kind
             if k == "Texture" or k == "MaskTexture" or k == "AtlasTexture" then out[#out + 1] = r end
         end
-        return table.unpack(out, 1, #out)
+        return unpackf(out, 1, #out)
     end
 
     -- 脚本 / 事件
@@ -1036,9 +1038,16 @@ function ApiStub.New(config)
 
     local env
     local function runSecureSnippet(body, self, message, newstate)
-        local chunk, err = load(body, "[secure snippet]", "t", setmetatable({
+        local snippetEnv = setmetatable({
             self = self, message = message, newstate = newstate,
-        }, { __index = env }))
+        }, { __index = env })
+        local chunk, err
+        if type(setfenv) == "function" and type(loadstring) == "function" then
+            chunk, err = loadstring(body, "[secure snippet]")
+            if chunk then setfenv(chunk, snippetEnv) end
+        else
+            chunk, err = load(body, "[secure snippet]", "t", snippetEnv)
+        end
         if not chunk then error(err, 0) end
         local previous = api.world.secureExecution
         api.world.secureExecution = true
@@ -1694,7 +1703,7 @@ function ApiStub.New(config)
                             "setmetatable", "getmetatable", "assert", "unpack", "load", "print" }) do
         base[name] = _G[name]
     end
-    base.unpack = _G.table.unpack
+    base.unpack = unpackf
     base.load = _G.load
     local function copyLib(dst, src)
         local t = setmetatable({}, { __index = src })
@@ -2131,7 +2140,13 @@ function ApiStub.New(config)
             end
             return err
         end
-        local ok, err = xpcall(fn, msgh, obj, ...)
+        -- Lua 5.1 xpcall does not forward arguments (unlike 5.2+). Keep callback
+        -- arguments in a closure so the harness exercises the client runtime semantics.
+        local args, argCount = { ... }, select("#", ...)
+        local function invoke()
+            return fn(obj, unpackf(args, 1, argCount))
+        end
+        local ok, err = xpcall(invoke, msgh)
         if not ok then
             local frame = obj and STATE[obj] and labelOf(STATE[obj]) or nil
             -- 脚本被"受限写入被拒"打断时，同一条写入已经在断言二记过账。继承型保护（A2i）只有黄，
@@ -2219,7 +2234,7 @@ function ApiStub.New(config)
                     end
                 end
                 if not skip then
-                    runScript(fn, "OnEvent(" .. event .. ")", obj, event, table.unpack(args))
+                    runScript(fn, "OnEvent(" .. event .. ")", obj, event, unpackf(args))
                     api.scriptsRun = api.scriptsRun + 1
                 end
             end

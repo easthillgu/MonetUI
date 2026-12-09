@@ -15,7 +15,13 @@ local block = src:sub(a, c + 3)
 
 local Widget = {}
 local env = setmetatable({ Widget = Widget }, { __index = _G })
-local chunk, err = load(block, "Widget.ChildrenOf", "t", env)
+local chunk, err
+if type(setfenv) == "function" then
+    chunk, err = loadstring(block, "Widget.ChildrenOf")
+    if chunk then setfenv(chunk, env) end
+else
+    chunk, err = load(block, "Widget.ChildrenOf", "t", env)
+end
 assert(chunk, "取出来的片段加载失败: " .. tostring(err))
 chunk()
 

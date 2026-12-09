@@ -3,7 +3,7 @@
 -- 改用轮询）。不受限状态真客户端不报错，但污染账必须记 —— 期望：断言三记 A3h 红。
 local ADDON_NAME, ns = ...
 
-local frame = _G.QuestLogFrame or _G.CharacterFrame or _G.UIParent
+local frame = _G.NamePlateDriverFrame or _G.ActionButton1 or _G.UIParent
 if frame and frame.HookScript then
     frame:HookScript("OnShow", function() end)
 end

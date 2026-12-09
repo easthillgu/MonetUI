@@ -608,6 +608,88 @@ local function HookAllowed(frame)
     return okAll and allowed or false
 end
 
+-- ---------------------------------------------------------------------------
+-- 统一受控 post-hook（2026-12-08 作者放开非保护暴雪框后的唯一入口）
+-- 只钩 `Set*` 外观方法，不钩 Update*/Setup*/驱动/池/管理器；准入走 HookAllowed。
+-- 钩子里**什么都不做**，只排 C_Timer.After(0)：12-08 RowRepaint 实机判例中，钩子体
+-- 站在暴雪那次 Set* 的机密栈里做尺寸算术会抛 secret 比较。重涂在下一拍以自己的环境跑。
+local hookEntries  = setmetatable({}, { __mode = "k" })  -- obj -> { entry, ... }
+local hookMethods  = setmetatable({}, { __mode = "k" })  -- obj -> method -> { entry, ... }
+local hookApplying = setmetatable({}, { __mode = "k" })  -- obj -> 重涂中计数（防自触发递归）
+local hookPending  = setmetatable({}, { __mode = "k" })  -- entry -> true（同一次更新连发合并）
+
+--- 给 obj 的若干 `Set*` 方法挂外观 post-hook。返回是否装成（失败时调用方保留轮询兜底）。
+--- fn 在下一拍以 obj 为唯一实参调用；fn 内只写外观、不比机密值，模块开关自己守。
+function Widget:HookAppearance(obj, methods, fn)
+    if not obj or type(obj) ~= "table" or type(fn) ~= "function" then return false end
+    if type(hooksecurefunc) ~= "function" or not HookAllowed(obj) then return false end
+
+    local list = type(methods) == "table" and methods or { methods }
+    local entries = hookEntries[obj]
+    if not entries then entries = {}; hookEntries[obj] = entries end
+    local entry
+    for i = 1, #entries do
+        if entries[i].fn == fn then entry = entries[i] break end
+    end
+    if not entry then
+        entry = { fn = fn, active = true }
+        entries[#entries + 1] = entry
+        -- 钩子不可摘：回滚只关旗，轮询与旁表仍在，重开窗口再登记时复用同一条。
+        SkinRecord(function() entry.active = false end)
+    elseif not entry.active then
+        entry.active = true   -- 回滚后再次 Apply 要复用同一条钩，不能 permanently 停掉
+    end
+
+    local byMethod = hookMethods[obj]
+    if not byMethod then byMethod = {}; hookMethods[obj] = byMethod end
+    local any = false
+    for i = 1, #list do
+        local name = list[i]
+        if type(name) == "string" and type(obj[name]) == "function" then
+            local cbs = byMethod[name]
+            if not cbs then
+                cbs = {}
+                byMethod[name] = cbs
+                local function dispatch()
+                    if hookApplying[obj] then return end
+                    if ns.Skins and ns.Skins.active == false then return end
+                    if type(ns.IsRestricted) == "function" and ns:IsRestricted() then return end
+                    local after = _G.C_Timer and _G.C_Timer.After
+                    if type(after) ~= "function" then return end
+                    for j = 1, #cbs do
+                        local e = cbs[j]
+                        if e.active and not hookPending[e] then
+                            hookPending[e] = true
+                            local okSchedule = pcall(after, 0, function()
+                                hookPending[e] = nil
+                                if not e.active then return end
+                                hookApplying[obj] = (hookApplying[obj] or 0) + 1
+                                pcall(e.fn, obj)
+                                hookApplying[obj] = hookApplying[obj] - 1
+                                if hookApplying[obj] <= 0 then hookApplying[obj] = nil end
+                            end)
+                            if not okSchedule then hookPending[e] = nil end
+                        end
+                    end
+                end
+                if not pcall(hooksecurefunc, obj, name, dispatch) then
+                    byMethod[name] = nil
+                else
+                    any = true
+                end
+            end
+            if byMethod[name] then
+                local found = false
+                for j = 1, #cbs do
+                    if cbs[j] == entry then found = true break end
+                end
+                if not found then cbs[#cbs + 1] = entry end
+            end
+        end
+    end
+    return any
+end
+
 --- 挂一次（每框）。不满足 HookAllowed / 没有 HookScript 就静默退回纯 TTL —— 行为不变。
 local function InstallVisHook(frame)
     if visHooked[frame] then return true end

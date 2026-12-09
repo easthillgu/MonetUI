@@ -24,16 +24,23 @@ const RUN_LUA = path.join(__dirname, "run.lua");
 const SAMPLES = path.join(__dirname, "samples");
 
 function findLua() {
-  const candidates = [];
-  if (process.env.MONETUI_LUA) candidates.push(process.env.MONETUI_LUA);
-  candidates.push("C:/Users/EastHillGu/AppData/Local/Programs/Lua/bin/lua.exe");
-  candidates.push("C:/Users/EastHillGu/AppData/Local/Programs/Lua/bin/lua");
-  candidates.push("lua");
+  const explicit = process.env.MONETUI_LUA;
+  const candidates = explicit ? [explicit] : [
+    "C:/Users/EastHillGu/AppData/Local/Programs/Lua/bin/lua.exe",
+    "C:/Users/EastHillGu/AppData/Local/Programs/Lua/bin/lua",
+    "lua5.1", "lua51", "luajit", "lua",
+  ];
+  const found = [];
   for (const c of candidates) {
     const probe = spawnSync(c, ["-v"], { encoding: "utf8" });
-    if (!probe.error && probe.status === 0) return { bin: c, version: (probe.stdout || "").trim() };
+    if (!probe.error && probe.status === 0) {
+      const version = `${probe.stdout || ""} ${probe.stderr || ""}`.trim();
+      const lua51 = /Lua 5\.1(?:\.|$)|LuaJIT/i.test(version);
+      found.push({ bin: c, version, lua51 });
+      if (lua51 || explicit) return found[found.length - 1];
+    }
   }
-  return null;
+  return found[0] || null;
 }
 
 const selftest = process.argv.includes("--selftest");
@@ -66,8 +73,11 @@ for (const [name, script] of [
 
 const lua = findLua();
 if (!lua) {
-  console.error("找不到 Lua 解释器（试过 MONETUI_LUA / 常见安装路径 / PATH）。装一个 5.4 或用 MONETUI_LUA 指路。");
+  console.error("找不到 Lua 解释器（优先 Lua 5.1；可用 MONETUI_LUA 指定路径）。");
   process.exit(4);
+}
+if (!lua.lua51) {
+  console.warn(`[WARN] 当前解释器不是 Lua 5.1（${lua.version}）；仅作辅助测试，WoW Forever 运行验收请用 Lua 5.1/5.1 兼容的 LuaJIT。`);
 }
 
 const args = [RUN_LUA, `--root=${ROOT.split(path.sep).join("/")}`];
