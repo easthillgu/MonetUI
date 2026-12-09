@@ -28,9 +28,11 @@ local M = assert(run())
 M.PrintHelp()
 
 -- P3.6 之前的 16 行原文（接收命令本体字符串，不含 ns:Print 包装）
+-- 2026-12-09 C2：/mui find 插在 config 之后（第 3 行），共 18 行。
 local EXPECT = {
     "命令：",
     "  |cffffd100/mui|r            打开配置面板",
+    "  |cffffd100/mui find|r       跨页查找设置项（可带关键字）",
     "  |cffffd100/mui status|r     显示模块与主题状态",
     "  |cffffd100/mui unlock / lock|r  临时解锁 / 锁定框架位置（默认锁着，防止左键误拖；摆完记得锁回去）",
     "  |cffffd100/mui init status|r  启动前置设置：基线 / 聊天框与动作条底边 / 布局状态",
@@ -60,7 +62,7 @@ for i = 1, math.max(#printed, #EXPECT) do
         .. (printed[i] == EXPECT[i] and "" or (" -> " .. tostring(printed[i]))))
 end
 
-for _, name in ipairs({ "", "config", "options", "status", "unlock", "lock", "init",
+for _, name in ipairs({ "", "config", "options", "find", "search", "status", "unlock", "lock", "init",
                         "theme", "enable", "disable", "reset", "help" }) do
     ok(type(M.COMMANDS[name]) == "table", "命令 " .. (name == "" and "(空)" or name) .. " 已注册")
 end
