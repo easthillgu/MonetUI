@@ -60,6 +60,34 @@ local COMMON = {
     } },
 }
 
+--- 托管归属：这些 CVar 由 MonetUI 自己的模块在登录时按**模块设置**再写一遍
+--- （控制台优化的开关 / 姓名板的显示单位 / 主题的自动缩放）。玩家在这里手写一条，
+--- 本会话正常、下一次登录被模块写回去 —— 表现就是"改了不保存、reload 自动归位"。
+--- 模块在 Initialize 里登记（`CVar.RegisterOwner`），本页只负责**标注 + 写入后让模块交权/跟随**。
+local function OwnerOf(name)
+    local api = ns.CVar
+    if type(api) ~= "table" or type(api.Owner) ~= "function" then return nil end
+    return api.Owner(name)
+end
+
+local function OwnerActive(owner)
+    if not owner then return false end
+    if type(owner.active) ~= "function" then return true end
+    local ok, on = pcall(owner.active)
+    return (ok and on) and true or false
+end
+
+--- 行尾标注用的短名（面板行宽有限，只放模块名）。
+local function OwnerTag(entry)
+    if not entry or not entry.owner or not OwnerActive(entry.owner) then return "" end
+    return "  ·" .. tostring(entry.owner.owner or "模块")
+end
+
+--- 写入结果的反馈必须进**聊天框**：本客户端的 `print` 只落工坊日志，玩家看不到（见 Core 的 ns:Notify）。
+local function Say(message)
+    if type(ns.Notify) == "function" then ns:Notify(message) else ns:Print(message) end
+end
+
 SimpleConfig:AddPage({ key = "cvar", title = "CVar", build = function()
     local ctx = ns.Config.UI
     local T, Widget = ctx.T, ctx.Widget
@@ -119,9 +147,18 @@ SimpleConfig:AddPage({ key = "cvar", title = "CVar", build = function()
             DetailLine(3, "默认：" .. tostring(CVar.Text(info.default) or "（无）"))
             local flags = {}
             if ns.Secrets.Bool(info.locked, false) then flags[#flags + 1] = "锁定" end
-            if ns.Secrets.Bool(info.secure, false) then flags[#flags + 1] = "受限" end
             if ns.Secrets.Bool(info.readonly, false) then flags[#flags + 1] = "只读" end
-            DetailLine(4, "状态：" .. (#flags > 0 and table.concat(flags, " / ") or "可写"))
+            -- isSecure 不再一律当门：账号级的受限条目本页写得进去（见 WriteCurrent / Utils/CVar.lua），
+            -- 角色级的写一次就锁死，本页不给写，所以两档要分开说。
+            if ns.Secrets.Bool(info.secure, false) then
+                flags[#flags + 1] = ns.Secrets.Bool(info.character, false)
+                    and "角色级受限（本页不给写）" or "客户端标为受限（本页可写）"
+            end
+            local owner = OwnerOf(name)
+            local tail = (owner and OwnerActive(owner))
+                and ("；「" .. tostring(owner.owner) .. "」登录时会覆盖，本页写入后归你")
+                or ""
+            DetailLine(4, "状态：" .. (#flags > 0 and table.concat(flags, " / ") or "可写") .. tail)
         else
             DetailLine(3, "默认：（客户端没有 GetCVarInfo）")
             DetailLine(4, "状态：查不到这个名字")
@@ -187,7 +224,8 @@ SimpleConfig:AddPage({ key = "cvar", title = "CVar", build = function()
         for _, item in ipairs(group.items) do
             builtTotal = builtTotal + 1
             if CVar.Exists(item.name) then
-                entries[#entries + 1] = { name = item.name, label = item.label, group = group.group }
+                entries[#entries + 1] = { name = item.name, label = item.label, group = group.group,
+                                          owner = OwnerOf(item.name) }
             else
                 skipped = skipped + 1
             end
@@ -232,7 +270,7 @@ SimpleConfig:AddPage({ key = "cvar", title = "CVar", build = function()
             local entry = shown[i]
             holder.entry = entry
             if entry then
-                holder.fs:SetText(entry.label .. "  ·  " .. entry.name)
+                holder.fs:SetText(entry.label .. "  ·  " .. entry.name .. OwnerTag(entry))
                 PaintValue(entry)
                 holder.frame:Show()
             else
@@ -263,15 +301,41 @@ SimpleConfig:AddPage({ key = "cvar", title = "CVar", build = function()
     valueBox = MakeEdit(content, T.padX + T.labelW, valueY, T.contentW - T.labelW, T.ctrlH, false)
 
     local function WriteCurrent(value, why)
-        if not selected then ns:Print("先在上面点一条设置。") return end
+        if not selected then Say("先在上面点一条设置。") return end
         local name = selected.name
-        local ok, err = CVar.Write(name, value, { verify = false })
+        local owner = selected.owner
+        local info = CVar.Info(name)
+        -- 受限 + 角色存档的条目（nameplateMaxDistance / nameplateSelectedScale）**不给写**：
+        -- 本客户端对它接受一次插件写入之后就锁死到会话结束（实测：写 41→60 成功，
+        -- 之后 SetCVar 返回 nil、ConsoleExec 回 false，连写回 41 都不行）。这类让玩家去暴雪设置里改。
+        if info and ns.Secrets.Bool(info.secure, false) and ns.Secrets.Bool(info.character, false) then
+            Say(("写 %s 失败：这条是角色级受限设置，客户端只让插件改一次之后就会锁住，"
+                .. "请在暴雪自己的设置界面改。"):format(name))
+            ShowDetail(name)
+            return
+        end
+        local ok, err = CVar.Write(name, value, { verify = false, allowSecure = true })
+        local after = CVar.Current(name)
+        -- verify=false 只说"调用没抛错"，写没写进去要看回读（受限 / 枚举被客户端改写都会差）。
+        local landed = ok and after ~= nil and CVar.Same(after, value)
         if not ok then
-            ns:Print("写 " .. name .. " 失败：" .. tostring(err))
+            Say("写 " .. name .. " 失败：" .. tostring(err)
+                .. (tostring(err) == "客户端禁止写入" and "（客户端锁了这条：请用它自己的设置界面改）" or ""))
+        elseif not landed then
+            Say("写 " .. name .. " 没生效：回读仍是 " .. tostring(CVar.Text(after) or "（读不到）")
+                .. " —— 客户端拒写或把它改写成了别的值。")
         else
-            local after = CVar.Current(name)
-            ns:Print("已写 " .. name .. " = " .. tostring(CVar.Text(after) or value)
+            Say("已写 " .. name .. " = " .. tostring(CVar.Text(after) or value)
                 .. (why and ("（" .. why .. "）") or ""))
+            -- 托管条目：让模块把"自己的设置"改成同一个值，否则下次登录它会写回旧值。
+            if owner and OwnerActive(owner) and type(owner.adopt) == "function" then
+                local adopted, took = pcall(owner.adopt, CVar.Text(after) or value)
+                if adopted and took then
+                    Say(("「%s」已让出这条，reload 后不会再被写回去。"):format(tostring(owner.owner)))
+                else
+                    Say(("「%s」同步失败：reload 后可能写回旧值，请到它自己的页面改。"):format(tostring(owner.owner)))
+                end
+            end
         end
         ShowDetail(name)
         PaintValue(selected)   -- 列表右列跟着更新
@@ -282,10 +346,10 @@ SimpleConfig:AddPage({ key = "cvar", title = "CVar", build = function()
         WriteCurrent(valueBox:GetText() or "")
     end)
     MakeButton(content, T.padX + COL_W + 8, btnY, COL_W, "恢复默认值", function()
-        if not selected then ns:Print("先在上面点一条设置。") return end
+        if not selected then Say("先在上面点一条设置。") return end
         local info = CVar.Info(selected.name)
         local def = info and CVar.Text(info.default)
-        if not def then ns:Print("拿不到 " .. selected.name .. " 的默认值。") return end
+        if not def then Say("拿不到 " .. selected.name .. " 的默认值。") return end
         WriteCurrent(def, "默认值")
     end)
 
@@ -293,7 +357,9 @@ SimpleConfig:AddPage({ key = "cvar", title = "CVar", build = function()
     ApplyFilter()
     ShowDetail(nil)
 
-    Hint(content, row, "只列常用玩法相关的条目；写入后立刻回读并刷新上面的值与列表右列。缩放/枚举类 CVar 会被客户端量化，读回来不是逐字一致是正常的。")
+    Hint(content, row, "只列常用玩法相关的条目。写入后立刻回读：结果在聊天框（[MonetUI] 开头），"
+        .. "没写进去会直说。行尾带「·控制台优化 / ·姓名板 / ·主题」的条目由对应模块在登录时写入，"
+        .. "本页写入后它们会把这条让给你（下次登录不再覆盖；那条开关随之关闭）。")
 
     EndPage()
 end })

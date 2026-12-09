@@ -152,6 +152,22 @@ local CVARS = {
 
 local savedCVars
 
+--- CVar → 模块设置：这 8 条是 `ApplyCVars` 按设置写出去的（写的是"模块设置"，不是玩家手写的值）。
+--- CVar 页允许玩家手写其中一条 —— 那就必须把同一件事的模块设置改成同一个值，否则下一次登录
+--- `ApplyCVars` 会按旧设置写回去，玩家看到的是"改了不保存、reload 自动归位"。
+--- （2026-12-09 · 1.60.1 / 71346 实测：写 `nameplateShowEnemies=0`，当场读回 0；
+---   跑一次 `ApplyCVars()` —— 登录时同一段代码 —— 立刻变回 1。）
+local CVAR_SETTINGS = {
+    nameplateShowFriends      = { key = "showFriendly", label = "显示友方玩家姓名板" },
+    nameplateShowEnemies      = { key = "showEnemy",    label = "显示敌方姓名板" },
+    nameplateShowFriendlyNpcs = { key = "showNPC",      label = "显示友方 NPC 姓名板" },
+    nameplateShowEnemyMinus   = { key = "showMinor",    label = "显示低等级（minus）敌人" },
+    nameplateShowEnemyTotems  = { key = "showTotems",   label = "显示图腾" },
+    nameplateShowFriendlyTotems = { key = "showTotems", label = "显示图腾" },
+    nameplateShowSelf         = { key = "showSelf",     label = "显示自己的姓名板" },
+    nameplateMaxDistance      = { key = "viewDistance", label = "最大显示距离" },
+}
+
 --- 每个 CVar 一行账，`/mui nameplates probe cvar` 读的就是它：`WriteCVar` 不再吞 pcall 结果，
 --- 8 个 `nameplateShow*` 任一写不进去都会记账（否则设置长期空转、一行红字都不响）。
 local cvarLedger = {}
@@ -291,6 +307,48 @@ function M:RestoreCVars()
         if value ~= nil then WriteCVar(cvar, value) end
     end
     savedCVars = nil
+end
+
+--- CVar 页手写了姓名板托管的一条：把**模块设置**改成同一个值（模块才是这几条 CVar 的源）。
+--- 不这么做的话，下一次登录 `ApplyCVars` 会按旧设置把它写回去 —— 玩家看到的就是"不保存"。
+--- @return boolean 认领成功（cvar 不归本模块 / 值不可解析时 false）
+function M:AdoptCVar(cvar, value)
+    local spec = CVAR_SETTINGS[cvar]
+    if not spec then return false end
+    local db = ns:DB()
+    if type(db) ~= "table" then return false end
+    if type(db.nameplates) ~= "table" then db.nameplates = {} end
+
+    local stored
+    if spec.key == "viewDistance" then
+        -- 面板给的是普通字符串（编辑框），不是游戏值；仍用 pcall 兜一层，失败就放弃认领。
+        local ok, n = pcall(tonumber, tostring(value))
+        if not ok or not n then return false end
+        stored = n
+    else
+        stored = (tostring(value) ~= "0") and true or false
+    end
+
+    db.nameplates[spec.key] = stored
+    if type(ns.EventBus) == "table" and type(ns.EventBus.Fire) == "function" then
+        ns.EventBus:Fire("MONETUI_SETTING_CHANGED", "nameplates." .. spec.key, stored)
+    end
+    self:ApplyCVars()
+    return true
+end
+
+--- 把这 8 条 CVar 登记成"托管"（CVar 页据此标注 + 写入后让模块设置跟随）。
+function M:RegisterCVarOwners()
+    local CVar = ns.CVar
+    if not (type(CVar) == "table" and type(CVar.RegisterOwner) == "function") then return end
+    for cvar, spec in pairs(CVAR_SETTINGS) do
+        CVar.RegisterOwner(cvar, {
+            owner = "姓名板",
+            note  = spec.label,
+            active = function() return M.active and true or false end,
+            adopt = function(value) return M:AdoptCVar(cvar, value) end,
+        })
+    end
 end
 
 -- Blizzard owns the clickable area; matching it to our box keeps clicks precise (its default
@@ -2030,6 +2088,7 @@ function M:Initialize()
     self.plates = plates
     self:RegisterEvents()
     self:HookDriver()
+    self:RegisterCVarOwners()
     self:ApplyCVars()
     self:ApplyPlateSize()
     self:AbsorbExisting()

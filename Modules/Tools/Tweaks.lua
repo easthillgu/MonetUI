@@ -517,6 +517,7 @@ end
 
 function M:Initialize()
     self:RegisterEvents()
+    self:RegisterCVarOwners()
     self:Apply()
 
     -- 历史遗留检查：开关是关的、账上没有原值，值却还是我们的目标值（旧版原值只存运行期造成的）。
@@ -558,6 +559,56 @@ function M:SetEnabled(value)
         self:Apply()
     else
         self:RestoreAll()
+    end
+end
+
+--- 面板（CVar 页）手写了本模块托管的一条：关掉对应开关、销掉原值账 ——
+--- 让"玩家刚写的值"成为唯一事实。
+--- **只关开关不销账是不行的**：下次 Apply 会走「关闭 + 有账 + 当前值仍是我们的目标值」那条分支
+--- 把原值写回去，玩家的新值还是只活一个会话；销账之后走的是「玩家中途自己改过」分支 ——
+--- 只清账、不碰值（见 Apply 的 elseif origin[cvar] ~= nil 分支）。
+--- @return string|boolean 被关掉的开关 key；cvar 不归本模块时 false
+function M:YieldCVar(cvar)
+    if type(cvar) ~= "string" then return false end
+    local origin = OriginStore()
+    for i = 1, #TWEAKS do
+        local t = TWEAKS[i]
+        local list = Targets(t)
+        for j = 1, #list do
+            if list[j].cvar == cvar then
+                origin[cvar] = nil
+                self:Settings()[t.key] = false
+                if type(ns.EventBus) == "table" and type(ns.EventBus.Fire) == "function" then
+                    ns.EventBus:Fire("MONETUI_SETTING_CHANGED", "tweaks." .. t.key, false)
+                end
+                return t.key
+            end
+        end
+    end
+    return false
+end
+
+--- 把本模块管的每条 CVar 登记成"托管"（CVar 页据此标注 + 写入后让开关交权）。
+--- 登记在 Initialize 里做：TWEAKS / Targets / Settings 都是文件局部，加载期就位后再登记最稳。
+function M:RegisterCVarOwners()
+    local CVar = ns.CVar
+    if not (type(CVar) == "table" and type(CVar.RegisterOwner) == "function") then return end
+    for i = 1, #TWEAKS do
+        local t = TWEAKS[i]
+        local list = Targets(t)
+        for j = 1, #list do
+            local cvar, want = list[j].cvar, list[j].value
+            CVar.RegisterOwner(cvar, {
+                owner = "控制台优化",
+                note  = t.label,
+                active = function() return self:IsOn(t.key) end,
+                -- 玩家写的就是开关的目标值 → 开关留着（它写的也是这个值），否则交权。
+                adopt = function(value)
+                    if SameValue(value, want) then return true end
+                    return self:YieldCVar(cvar) and true or false
+                end,
+            })
+        end
     end
 end
 

@@ -553,6 +553,20 @@ function ns:Print(message)
     print("|cff88aaff[MonetUI]|r " .. tostring(message))
 end
 
+--- 玩家**必须看见**的一句（配置面板的写入结果靠它）。
+--- 本客户端 `print` 只落工坊日志、不进聊天框（2026-12-09 · 1.60.1 / 71346 实测：同一拍
+--- `print(...)` 之后用 `ChatFrame1:GetMessageInfo` 读不到，`DEFAULT_CHAT_FRAME:AddMessage` 读得到），
+--- 所以玩家可见的反馈走聊天框，同时留一份到日志。`/mui` 命令的输出仍走 `ns:Print`。
+function ns:Notify(message)
+    local line = "|cff88aaff[MonetUI]|r " .. tostring(message)
+    local cf = _G.DEFAULT_CHAT_FRAME or _G.ChatFrame1
+    if cf and type(cf.AddMessage) == "function" then
+        pcall(cf.AddMessage, cf, line)
+    else
+        print(line)
+    end
+end
+
 --- 开发期自检提示：发布版静默（账本 / 返回值照旧，只是不往聊天框刷）。
 --- 只给"启动时自动打出来的诊断信息"用；玩家主动敲命令的输出仍走 ns:Print。
 function ns:DevPrint(message)
@@ -1197,6 +1211,31 @@ end
 -- Set while we are writing the CVar, so the UI_SCALE_CHANGED the client fires for our own
 -- write is not mistaken for the player taking the scale over.
 local applyingScale = false
+
+-- 自动缩放下 `uiScale` 由我们按分辨率推预设，所以它是"被托管"的 CVar：玩家在 CVar 页手写这一条，
+-- 下次登录会被 ApplyAutoScale 写回去（= 玩家看到的不保存）。登记归属，面板写成功后把控制权交还
+-- （`game`，与 ApplyAutoScale 里"你自己改过缩放"那条分支同一套语义），我们的登录写就不再发生。
+-- 面板要能写它，必须走 `opts.allowSecure`：本客户端对 uiScale 答 isSecure 却照样写得进去，
+-- 实测与理由见 Utils/CVar.lua 的 Write。
+if ns.CVar and ns.CVar.RegisterOwner then
+    ns.CVar.RegisterOwner("uiScale", {
+        owner = "主题",
+        note = "界面缩放 = 自动",
+        active = function()
+            local theme = ns:DB().theme or {}
+            return theme.uiScaleMode == "auto"
+        end,
+        adopt = function()
+            local db = ns:DB()
+            db.theme = db.theme or {}
+            db.theme.uiScaleMode = "game"
+            if ns.EventBus and ns.EventBus.Fire then
+                ns.EventBus:Fire("MONETUI_SETTING_CHANGED", "theme.uiScaleMode", "game")
+            end
+            return true
+        end,
+    })
+end
 
 --- Push the pinned scale for the current resolution into the uiScale CVar.
 -- @return true when the CVar was changed
