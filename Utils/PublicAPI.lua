@@ -9,6 +9,20 @@ local API = {}
 ns.API = API
 
 API.VERSION = 1
+-- 内部修订号：调用方只用 API:Has("能力名") 探测，**不要比 REV 大小**（修订号会随实现细节变）。
+API.REV = 1
+
+-- 能力位：第三方按名字探测，接口只增不改；新能力加进来时老调用方不受影响。
+local CAPABILITIES = {
+    skin      = true,   -- 换肤原语（Panel / Button / ... / Dress）
+    widgets   = true,   -- 控件工厂（CreateFrame / Bar / CloseButton）
+    resolve   = true,   -- 点路径解析（Resolve）
+    refresh   = true,   -- 主题重绘（Refresh）
+}
+function API:Has(capability)
+    if not CanRead(capability) then return false end
+    return type(capability) == "string" and CAPABILITIES[capability] == true
+end
 
 -- 外部参数先做值级守卫，机密选项不得进入内部比较或表索引。
 local function CanRead(value)

@@ -5,11 +5,58 @@ local ADDON_NAME, ns = ...
 local Widgets = {}
 ns.ConfigWidgets = Widgets
 
+-- setter 函数 → 绑定元数据（弱键旁表：函数本身不能挂字段，也不往任何对象写字段）。
+Widgets._meta = setmetatable({}, { __mode = "k" })
+function Widgets.Meta(setter)
+    return type(setter) == "function" and Widgets._meta[setter] or nil
+end
+
 local warned = {}
 local function Warn(path, why)
     if warned[path] then return end
     warned[path] = true
     print("|cffff6b6b[MonetUI]|r 配置路径 " .. tostring(path) .. " " .. why .. "（同一路径只提示一次）")
+end
+
+-- 值比较：数字留 1e-3 容差，布尔按值，表递归（顺序无关）。MergeDefaults 首登就把默认写进
+-- 存档（Core.lua:395），所以"改过"只能按值比，不能按键是否存在判断。
+local function SameValue(a, b, depth)
+    if depth and depth > 8 then return true end
+    if type(a) == "number" and type(b) == "number" then
+        return math.abs(a - b) <= 1e-3
+    end
+    if type(a) ~= type(b) then return false end
+    if type(a) ~= "table" then return a == b end
+    for k, v in pairs(a) do
+        if not SameValue(v, b[k], (depth or 0) + 1) then return false end
+    end
+    for k in pairs(b) do
+        if a[k] == nil then return false end
+    end
+    return true
+end
+
+--- 这一项是否被改过（当前存档值 vs DEFAULTS 的默认值）。
+function Widgets.IsChanged(path, get)
+    -- 没传 getter 时直接从 DB 按路径取当前值（给 ctx.IsChanged / 页尾还原用）。
+    local current
+    if get then
+        current = get()
+    else
+        local db = ns:DB()
+        for seg in string.gmatch(path, "[^%.]+") do
+            if type(db) ~= "table" then return false end
+            db = db[seg]
+        end
+        current = db
+    end
+    -- 从 DEFAULTS 取默认：复用 Bind 的路径拆分规则（单段 / 两级 / 三级）。
+    local node = ns.DEFAULTS or {}
+    for seg in string.gmatch(path, "[^%.]+") do
+        if type(node) ~= "table" then return false end
+        node = node[seg]
+    end
+    return not SameValue(current, node)
 end
 
 --- Bind("scalar" | "section.key" | "section.sub.key", opts) -> get, set
@@ -84,7 +131,32 @@ function Widgets.Bind(path, opts)
             node[leaf] = value
         end
         if opts.apply then opts.apply(value) end
+        -- 改动标记行尾小点靠这个事件即时刷新（面板自己订阅，模块侧零改动）。
+        if ns.EventBus and ns.EventBus.Fire then
+            ns.EventBus:Fire("MONETUI_SETTING_CHANGED", path, value)
+        end
     end
+
+    -- C5：元数据走弱键旁表（本客户端的函数不能挂字段，且这也是项目一贯的 Mark 口径）。
+    -- 页面工厂拿 getter/setter 时无需改调用签名，Widgets.Meta(setter) 就能接上改动标记与右键还原。
+    local default = valid and parent[leaf] or nil
+    local meta = {
+        path = path,
+        default = default,
+        isChanged = function() return Widgets.IsChanged(path, get) end,
+        reset = function()
+            if not valid then return end
+            -- 默认值可能是表（如 anchor），要拷一份，别把 DEFAULTS 的表直接写进存档共享引用。
+            local d = default
+            if type(d) == "table" then
+                local copy = {}
+                for k, v in pairs(d) do copy[k] = v end
+                d = copy
+            end
+            set(d)
+        end,
+    }
+    Widgets._meta[set] = meta
 
     return get, set
 end

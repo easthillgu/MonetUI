@@ -163,12 +163,53 @@ end
 
 local checkBoxRefreshers = {}   -- 必须声明在 MakeCheckbox 之前（Lua 5.1 前向名字会变全局 nil）
 
+-- C5 改动标记：行尾小点 + 右键还原。点放在行原点左侧 14px（面板留白里），不改任何行的布局。
+-- setter 上的 path/isChanged/reset 由 ConfigWidgets.Bind 挂上（我们自己的函数，不是暴雪对象）。
+local changedDots = {}   -- { dot = FontString, isChanged = fn, get = fn }
+local function RefreshChangedDots()
+    for i = 1, #changedDots do
+        local e = changedDots[i]
+        local dot = e.dot
+        if dot and dot.SetText then
+            local changed = e.isChanged()
+            dot:SetText(changed and "•" or "")
+            local r, g, b = Widget:PaletteColor(changed and "edge" or "neutral")
+            if r then dot:SetTextColor(r, g, b, 1) end
+        end
+    end
+end
+
+local function TrackChanged(parent, y, setter, get, onReset)
+    local meta = ns.ConfigWidgets.Meta(setter)
+    if not meta or type(meta.path) ~= "string" or type(meta.reset) ~= "function" then return end
+    local dot = Widget:Font(parent, 12, "pixel", "edge", "CENTER")
+    dot:SetPoint("TOPLEFT", parent, "TOPLEFT", T.padX - 14, y - 4)
+    dot:SetWidth(12)
+    dot:SetText("")
+    SkinOwn(function() if ns.Skin then ns.Skin:TextTier(dot, "caption") end end)
+    changedDots[#changedDots + 1] = { dot = dot, isChanged = meta.isChanged, get = get }
+    -- 右键这一行（控件本体 + 标签）还原到默认值；Bind.set 内部会 Fire 事件，小点随之消失。
+    local reset = function()
+        meta.reset()
+        if onReset then onReset() end
+        RefreshChangedDots()
+    end
+    return dot, reset
+end
+
+-- 设置被改后即时刷新小点（Bind.set 里 Fire；这里只订一次，稳定引用）。
+if ns.EventBus and ns.EventBus.Register then
+    ns.EventBus:Register("MONETUI_SETTING_CHANGED", function() RefreshChangedDots() end)
+end
+
 local function MakeCheckbox(parent, label, yOffset, getter, setter)
     local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
     cb:SetPoint("TOPLEFT", parent, "TOPLEFT", T.padX, yOffset)
     cb:SetChecked(getter() and true or false)
     cb:SetScript("OnClick", function(self)
-        setter(self:GetChecked() and true or false)
+        local v = self:GetChecked() and true or false
+        setter(v)
+        RefreshChangedDots()
     end)
     -- 别处改过配置（/mui 命令、模块开关、reset）后，打开面板要重读一次，不能只信建面板那一刻的值。
     checkBoxRefreshers[#checkBoxRefreshers + 1] = function()
@@ -183,6 +224,13 @@ local function MakeCheckbox(parent, label, yOffset, getter, setter)
     text:SetWidth(T.textW)
     text:SetWordWrap(false)
     text:SetText(label)
+
+    local _, reset = TrackChanged(parent, yOffset, setter, getter)
+    if reset then
+        cb:SetScript("OnMouseDown", function(self, button)
+            if button == "RightButton" then reset() end
+        end)
+    end
 
     return cb, text
 end
@@ -336,10 +384,16 @@ local function MakeDropdown(parent, y, caption, items, getter, setter, swatch)
             setter(item.value)
             CloseDropdown()
             RefreshDropdowns()
+            RefreshChangedDots()
         end)
     end
 
-    button:SetScript("OnMouseDown", function()
+    local _, reset = TrackChanged(parent, y, setter, nil, RefreshDropdowns)
+    button:SetScript("OnMouseDown", function(self, mouseButton)
+        if mouseButton == "RightButton" then
+            if reset then reset() end
+            return
+        end
         if openList == list then
             CloseDropdown()
             return
@@ -651,6 +705,19 @@ function SimpleConfig:Build()
         SetRefreshStatus = function(fn) refreshStatus = fn end,
         GetRefreshStatus = function() return refreshStatus end,
         SetRefreshZonePreview = function(fn) refreshZonePreview = fn end,
+        -- C5：页面可在页尾调用 ResetPage(paths) 做"本页还原"。
+        ResetPath = function(path)
+            local _, set = Bind(path)
+            local meta = ns.ConfigWidgets.Meta(set)
+            if meta and type(meta.reset) == "function" then
+                meta.reset()
+                RefreshChangedDots()
+            end
+        end,
+        IsChanged = function(path)
+            local get = Bind(path)
+            return ns.ConfigWidgets.IsChanged(path, get)
+        end,
     }
     for _, def in ipairs(pageDefs) do def.build() end
 
@@ -807,6 +874,7 @@ function SimpleConfig:Toggle()
         if refreshStatus then refreshStatus() end
         RefreshCheckboxes()
         RefreshDropdowns()
+        RefreshChangedDots()
         if setOffset then setOffset(0) end
         frame:Show()
     end
@@ -817,6 +885,7 @@ function SimpleConfig:Show()
     if refreshStatus then refreshStatus() end
     RefreshCheckboxes()
     RefreshDropdowns()
+    RefreshChangedDots()
     if setOffset then setOffset(0) end
     panel:Show()
 end

@@ -571,7 +571,15 @@ end
 --- `scope` 是 DEFAULTS 下的键（infobar / nameplates / bags …）；有额外迁移规则的模块自己包一层。
 --- 存档表一旦存在就缓存引用（设置面板改的是同一张表）；表还没建时每次重查，不缓存 nil。
 local settingTables = {}
+-- dev 期严格键校验（tools/setting-key-gate.js 的运行时同伴）：ns:Setting 只被三个包装层用
+-- 字面键调用（bags / nameplates / infobar），表驱动读取都直接索引 ns:DB()[scope][key]，
+-- 不走这里 ⇒ 拼错的键当场 error，而不是静默回落到 DEFAULTS 的 nil。发布版保持 nil 回落。
+local STRICT_SETTING_SCOPES = ns.dev and { bags = true, nameplates = true, infobar = true } or nil
 function ns:Setting(scope, key)
+    if STRICT_SETTING_SCOPES and STRICT_SETTING_SCOPES[scope]
+       and type(key) == "string" and DEFAULTS[scope] and DEFAULTS[scope][key] == nil then
+        error("MonetUI: no setting named " .. scope .. "." .. key, 2)
+    end
     local stored = settingTables[scope]
     if stored == nil then
         stored = self:DB()[scope]
