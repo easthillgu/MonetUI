@@ -40,7 +40,12 @@ const all = ['Config/SimpleConfig.lua', ...[...byKey.values()].map(f => 'Config/
   .map(read).join('\n');
 const endCalls = all.split('\n').filter(l => /\bEndPage\(/.test(l) && !/function EndPage\(/.test(l)).length;
 if (endCalls !== EXPECT.length) hard.push(`EndPage 调用 ${endCalls} 处，期望 ${EXPECT.length}`);
-if ((all.match(/EndPage\(notifyPage\)/g) || []).length !== 1) hard.push('notifyPage 的高度没有走 EndPage(notifyPage)');
+// EndPage 只认 Build 里那个 sec（或显式传 page）；传别的名字 = 读了未定义的全局（恒 nil，静默回落当前页）。
+// 2026-12-09：Skins.lua 的 `EndPage(notifyPage)` 就是这么一条 —— notifyPage 只是 Notify.lua builder 里的局部，
+// 这里永远拿到 nil，wuxian check 把它记成 unresolved 才被看见。
+const badEndArgs = all.split('\n').filter(l =>
+  /EndPage\(\s*[A-Za-z_]/.test(l) && !/EndPage\((page|sec)\)/.test(l));
+if (badEndArgs.length) hard.push(`EndPage 传了非 sec/page 的名字（未定义全局）：${badEndArgs[0].trim()}`);
 if (!/local pageDefs = \{\}/.test(all)) hard.push('模块级 pageDefs 注册表缺失');
 // 拆文件后 EndPage 仍读 Build 的 sec/row upvalue：ctx.BeginPage 必须同步两者，
 // 否则实机报 "attempt to perform indexed assignment on a nil value"（Theme.lua:EndPage）。

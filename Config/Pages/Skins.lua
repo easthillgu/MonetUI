@@ -131,6 +131,6 @@ SimpleConfig:AddPage({ key = "skins", title = "界面美化", build = function()
         end
 
         row(T.gapS)                -- 行尾留白：纯前进，不取位置
-        EndPage(notifyPage)
+        EndPage()
     end
     end })
