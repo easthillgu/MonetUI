@@ -3,6 +3,19 @@
 local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
+-- C2 搜索别名：键必须是下面行工厂的标签原文。
+SimpleConfig:SetKeywords("infoBar", {
+    ["贴边"] = "位置 贴边 上 下",
+    ["高度"] = "高度 粗细 高低",
+    ["悬停淡入（系统信息格常显）"] = "悬停 淡入 透明",
+    ["战斗时边缘呼吸闪烁"] = "战斗 呼吸 闪烁 边缘",
+    ["底部经验线（悬停三角看数值）"] = "经验 经验条 底部 线",
+    ["满级后这条线改显示声望"] = "满级 声望 经验线",
+    ["货币来源"] = "货币 来源 金币 点券",
+    ["0 值货币"] = "零值 0 货币 隐藏",
+    ["背包标题行：货币用图标（省位置，名称悬停可见）"] = "背包 货币 图标 标题",
+})
+
 SimpleConfig:AddPage({ key = "infoBar", title = "信息栏", build = function()
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color

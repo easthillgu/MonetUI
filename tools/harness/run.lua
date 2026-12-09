@@ -809,6 +809,56 @@ function Run.Main(opts)
             })
         end
         R.config[tag .. ":after"] = after
+
+        -- C2 跨页搜索：索引必须覆盖全部页，查询要能命中，点结果必须真的切页并滚动。
+        local S = ns.ConfigSearch
+        if type(S) ~= "table" or type(S.Query) ~= "function" then
+            rep:Add("H", "warn", "H:search-missing:" .. tag, { msg = "ns.ConfigSearch 不存在：跨页搜索没加载" })
+        else
+            rep:Phase("config-search[" .. tag .. "]")
+            local okq, res = pcall(S.Query, S, "主题")
+            local hits = okq and type(res) == "table" and res or {}
+            if not okq then
+                rep:Add("A0", "red", "A0:search-query:" .. tag, { msg = "Search:Query 抛错：" .. tostring(res) })
+            elseif #hits == 0 then
+                rep:Add("A0", "red", "A0:search-empty:" .. tag, { msg = "查「主题」一条都没命中" })
+            else
+                local top = hits[1].row
+                if top.page ~= "theme" then
+                    rep:Add("A0", "red", "A0:search-rank:" .. tag, {
+                        msg = string.format("查「主题」首条落在 %s（应为 theme）", tostring(top.page)),
+                    })
+                end
+                local okg, errg = pcall(S.Go, S, top)
+                if not okg then
+                    rep:Add("A0", "red", "A0:search-go:" .. tag, { msg = "Search:Go 抛错：" .. tostring(errg) })
+                elseif Cfg.CurrentPage and Cfg:CurrentPage() ~= top.page then
+                    rep:Add("A0", "red", "A0:search-jump:" .. tag, {
+                        msg = string.format("点结果后停在第 %s 页（应为 %s）",
+                            tostring(Cfg:CurrentPage()), tostring(top.page)),
+                    })
+                end
+            end
+            -- 空查询：不建页、不出结果。
+            local okz, zero = pcall(S.Query, S, "   ")
+            if okz and type(zero) == "table" and #zero ~= 0 then
+                rep:Add("A0", "red", "A0:search-blank:" .. tag, { msg = "空查询返回了 " .. #zero .. " 条" })
+            end
+            R.search = { hits = #hits, first = hits[1] and hits[1].row.page or "?" }
+
+            -- 浮层本身：Open 要能建出来并显示（EditBox / 结果行 / 主题重涂都在这条路径上）。
+            if type(S.Open) == "function" then
+                local oko, erro = pcall(S.Open, S, "配色")
+                if not oko then
+                    rep:Add("A0", "red", "A0:search-open:" .. tag, { msg = "Search:Open 抛错：" .. tostring(erro) })
+                elseif not (S.frame and S.frame:IsShown()) then
+                    rep:Add("A0", "red", "A0:search-shown:" .. tag, { msg = "Search:Open 之后浮层没显示" })
+                elseif S.edit and S.edit:GetText() ~= "配色" then
+                    rep:Add("A0", "red", "A0:search-text:" .. tag, { msg = "Search:Open 没把关键字填进输入框" })
+                end
+                if S.Close then pcall(S.Close, S) end
+            end
+        end
         -- 回到第一页并收面板，别让后续阶段的字号 / 排版判断看到一块没关的 DIALOG 层。
         if keys[1] then pcall(Cfg.SelectPageByKey, Cfg, keys[1]) end
         if Cfg.Hide then pcall(Cfg.Hide, Cfg) end
@@ -1236,6 +1286,11 @@ local function cli(args)
         return string.format("设置面板：页 %d · 首开已建 %d · 逐页后已建 %d · 首开 %.1f ms",
             a.pages or 0, a.built or 0, b.built or 0, a.firstBuildMs or 0)
     end
+    local function searchMeta()
+        local s = R.search
+        if not s then return "跨页搜索：未跑" end
+        return string.format("跨页搜索：查「主题」%d 条 · 首条 %s", s.hits or 0, tostring(s.first))
+    end
 
     print(rep:Render({
         max = maxRows or 12,
@@ -1252,6 +1307,7 @@ local function cli(args)
                 R.alphaChecked or 0, R.ledgerHits or 0, R.ledgerMisses or 0),
             bankMeta(),
             configMeta(),
+            searchMeta(),
             R.restrictedBootResult and string.format("受限首启 %s：解禁后动作条 %d/10 · 单位框 %d/5",
                 tostring(restrictedBoot), R.restrictedBootResult.complete, R.restrictedBootResult.units) or nil,
             samples[1] and ("样例：" .. #samples .. " 份（--selftest 用来证明断言确实会红）") or nil,

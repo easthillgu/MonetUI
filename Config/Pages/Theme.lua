@@ -3,6 +3,14 @@
 local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
+-- C2 搜索别名：键必须是下面行工厂的标签原文；只写"换了说法也要找得到"的行。
+SimpleConfig:SetKeywords("theme", {
+    ["使用 MonetColor 动态主题"] = "配色 颜色 主题色 动态 变色 引擎",
+    ["边框颜色"] = "描边 边框 颜色 线条",
+    ["UI 缩放（重载生效）"] = "缩放 界面大小 分辨率 大小 ui",
+    ["锁定所有可移动框（默认开）"] = "锁定 解锁 移动 拖拽 位置",
+})
+
 SimpleConfig:AddPage({ key = "theme", title = "外观与布局", build = function()
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color

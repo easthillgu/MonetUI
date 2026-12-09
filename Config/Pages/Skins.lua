@@ -3,6 +3,18 @@
 local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
+-- C2 搜索别名：键必须是下面行工厂的标签原文。
+SimpleConfig:SetKeywords("skins", {
+    ["统一字体"] = "字体 字形 中文 像素字",
+    ["聊天页签悬停才显示"] = "聊天 页签 标签 悬停",
+    ["输入框平时状态"] = "输入框 聊天框 状态 透明",
+    ["输入框位置（常显 / 渐隐时）"] = "输入框 位置 常显 渐隐",
+    ["页签淡入时长"] = "页签 淡入 时长 动画",
+    ["页签色·未选中"] = "页签 颜色 未选中",
+    ["页签色·选中"] = "页签 颜色 选中",
+    ["页签色·未读"] = "页签 颜色 未读 新消息",
+})
+
 SimpleConfig:AddPage({ key = "skins", title = "界面美化", build = function()
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color

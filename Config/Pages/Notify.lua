@@ -3,6 +3,23 @@
 local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
+-- C2 搜索别名：键必须是下面行工厂的标签原文。
+SimpleConfig:SetKeywords("notify", {
+    ["提示框位置"] = "鼠标提示 位置 tooltip 锚点",
+    ["单位提示补一行「目标」（它正在打谁）"] = "鼠标提示 目标 打谁",
+    ["按住 Alt 显示 ID（NPC / 物品 / 法术）"] = "alt id 编号 npc 物品 法术",
+    ["提示框正文统一成主题文字色（保留品质 / 职业色）"] = "鼠标提示 文字色 主题",
+    ["战斗中隐藏主鼠标提示（默认开，含信息栏）"] = "战斗 隐藏 鼠标提示",
+    ["光标拖尾（快速移动时拖出一条主题色笔迹）"] = "光标 拖尾 笔迹 鼠标",
+    ["光标速度星芒（快速甩动时出现十字光）"] = "光标 星芒 十字 光",
+    ["收到新邮件时弹一条提示（小地图邮件图标已隐藏）"] = "邮件 提示 新邮件",
+    ["背包满时弹一条提示（腾出空间后可再次提示）"] = "背包 满 提示 空间",
+    ["进入 / 离开战斗时提醒"] = "战斗 进入 离开 提醒",
+    ["停留时长"] = "停留 时长 横幅 显示时间",
+    ["装备耐久过低时弹一条提示（修好 / 换装后才会再提醒）"] = "耐久 装备 修理 提示",
+    ["提醒阈值"] = "耐久 阈值 提醒",
+})
+
 SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = function()
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color

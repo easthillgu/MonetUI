@@ -20,4 +20,6 @@
     <Script file="Pages/Tweaks.lua"/>
     <Script file="Pages/Modules.lua"/>
     <Script file="Pages/CVar.lua"/>
+    <!-- 跨页搜索（C2）：只在打开浮层时才读索引，放最后 —— 页面的 SetKeywords 已在上面注册好。 -->
+    <Script file="Search.lua"/>
 </Ui>

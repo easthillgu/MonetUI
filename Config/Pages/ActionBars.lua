@@ -3,6 +3,19 @@
 local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
+-- C2 搜索别名：键必须是下面行工厂的标签原文。
+SimpleConfig:SetKeywords("actionBars", {
+    ["启用 MonetUI 动作条"] = "动作条 技能栏 快捷键栏 开关",
+    ["隐藏暴雪默认动作条"] = "暴雪 原生 默认 动作条 隐藏",
+    ["隐藏暴雪默认背包条"] = "背包条 暴雪 原生 隐藏",
+    ["按钮尺寸"] = "大小 尺寸 图标 大小 按钮",
+    ["按钮间距"] = "间距 间隔 空隙",
+    ["显示动作条数量"] = "条数 数量 几排 排数",
+    ["显示快捷键"] = "快捷键 键位 热键 绑定",
+    ["显示堆叠数量"] = "堆叠 数量 计数",
+    ["显示宏名"] = "宏 宏名",
+})
+
 SimpleConfig:AddPage({ key = "actionBars", title = "动作条", build = function()
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color

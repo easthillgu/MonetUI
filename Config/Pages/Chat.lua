@@ -3,6 +3,11 @@
 local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
+-- C2 搜索别名：键必须是下面行工厂的标签原文。
+SimpleConfig:SetKeywords("chat", {
+    ["启用聊天条"] = "聊天 聊天条 输入框 频道 开关",
+})
+
 SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color

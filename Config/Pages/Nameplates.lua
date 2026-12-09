@@ -3,6 +3,26 @@
 local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
+-- C2 搜索别名：键必须是下面行工厂的标签原文。
+SimpleConfig:SetKeywords("nameplates", {
+    ["显示敌方姓名板"] = "姓名板 血条 敌人 敌对 显示",
+    ["显示友方玩家姓名板"] = "友方 队友 玩家 姓名板",
+    ["显示友方 NPC 姓名板"] = "友方 npc 姓名板",
+    ["显示低等级（minus）敌人"] = "低等级 minus 小怪",
+    ["显示图腾"] = "图腾 萨满",
+    ["过滤小动物"] = "小动物 过滤 兔子",
+    ["过滤死亡单位"] = "死亡 尸体 过滤",
+    ["显示施法条"] = "施法条 读条 打断",
+    ["职业 / 阵营着色"] = "职业色 阵营 颜色",
+    ["仇恨描边"] = "仇恨 威胁 描边 边框",
+    ["坦克模式（拉住绿 / 被抢黄 / 丢失红）"] = "坦克 模式 威胁 颜色",
+    ["当前目标：金色描边 + 放大 1.1 倍"] = "当前目标 金色 放大",
+    ["姓名板宽度"] = "宽度 宽",
+    ["姓名板高度"] = "高度 高",
+    ["施法条高度"] = "施法条 高度",
+    ["最大显示距离"] = "距离 视野 范围",
+})
+
 SimpleConfig:AddPage({ key = "nameplates", title = "姓名板", build = function()
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color

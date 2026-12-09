@@ -41,6 +41,7 @@ local root, view, scrollThumb, scrollTrack   -- root = 滚动内容根框；各*
 local scrollOffset = 0
 local setOffset        -- Build 里定义，Show/Toggle 打开面板时归零
 local selectPageRef    -- Build 里赋值；按序号切页（诊断 / 按 key 跳转共用）
+local ensurePageRef    -- Build 里赋值；C2 搜索要"先建页再滚"
 local firstBuildMs     -- 首开耗时（毫秒），Stats() 读
 
 -- 主菜单：pages 按建页顺序排列，一页 = 一个按钮 + 一块正文。
@@ -206,6 +207,31 @@ if ns.EventBus and ns.EventBus.Register then
     ns.EventBus:Register("MONETUI_SETTING_CHANGED", function() RefreshChangedDots() end)
 end
 
+-- ── C2 跨页设置搜索的索引 ───────────────────────────────────────────────────────
+-- 行工厂在**建页时**顺手登记一条（页 / 分区 / 标签 / 行 y / 控件类型 / 设置路径）：
+-- 不解析、不重复录入，页面文件只给需要别名的行写一张表（SetKeywords）。
+-- 惰性建页（C3）之后索引只含"已经建过的页"，所以搜索前必须先 EnsureAllPages() ——
+-- 搜索是玩家的显式动作，一次把 14 页建满可以接受；平时仍然只建当前页。
+local searchRows = {}
+local searchPageOf = {}   -- 正文框 → 页占位：工厂按 parent 反查自己在哪一页
+local buildingPage        -- EnsurePage 期间指向正在构建的页（parent 反查不到时的兜底）
+local currentSection      -- Group() 记下的当前分区标题（下一行寄存器自动带上）
+local pageKeywords = {}   -- key → { [行标签] = "别名 别名" }
+
+local function PathOf(setter)
+    local meta = setter and ns.ConfigWidgets.Meta(setter)
+    return meta and meta.path or nil
+end
+
+local function IndexRow(kind, parent, label, y, path)
+    local page = searchPageOf[parent] or buildingPage
+    if not page or type(label) ~= "string" or label == "" then return end
+    searchRows[#searchRows + 1] = {
+        kind = kind, page = page.key, pageCaption = page.caption, pageIndex = page.index,
+        section = currentSection, label = label, y = y or 0, path = path,
+    }
+end
+
 local function MakeCheckbox(parent, label, yOffset, getter, setter)
     local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
     cb:SetPoint("TOPLEFT", parent, "TOPLEFT", T.padX, yOffset)
@@ -236,12 +262,15 @@ local function MakeCheckbox(parent, label, yOffset, getter, setter)
         end)
     end
 
+    IndexRow("check", parent, label, yOffset, PathOf(setter))
     return cb, text
 end
 
 --- 绘制页内分区标题、分隔线，并消费一个组名行高。
 local function Group(parent, cursor, caption)
     local y = cursor(T.capH)
+    currentSection = caption
+    IndexRow("section", parent, caption, y)
     local fs = Widget:Font(parent, 12, "pixel", "edge", "LEFT")
     SkinOwn(function() if ns.Skin then ns.Skin:TextTier(fs, "section") end end) -- section 档（12/edge）：组名 = 分区头
     fs:SetPoint("TOPLEFT", parent, "TOPLEFT", T.padX, y - 4)
@@ -417,6 +446,7 @@ local function MakeDropdown(parent, y, caption, items, getter, setter, swatch)
 
     dropdowns[#dropdowns + 1] = Refresh
     Refresh()
+    IndexRow("drop", parent, caption, y, PathOf(setter))
     return button
 end
 
@@ -435,6 +465,7 @@ local function MakeButton(parent, x, y, width, label, onClick)
     btn:SetScript("OnClick", onClick)
     btn:SetScript("OnEnter", function() Widget:SetHoverLift(btn, true) end)
     btn:SetScript("OnLeave", function() Widget:SetHoverLift(btn, false) end)
+    IndexRow("button", parent, label, y)
     return btn
 end
 
@@ -527,11 +558,13 @@ function SimpleConfig:Build()
     local buildStart = GetTime()
     -- 页面在加载期就注册好了（Config/Pages/*.lua），这里只清面板自己的登记。
     pages, tabButtons, tinted = {}, {}, {}
+    -- C2：正文框 → 页 的映射跟着面板重建清空（页面别名表是加载期注册的，不动）。
+    searchRows, searchPageOf = {}, {}
     selected = 1
     -- C3 惰性建页：先按注册序摆占位（key / 标题 / builder），页签只读 caption，顺序与数量都不变；
     -- 正文由 EnsurePage(i) 在首次进入该页时才建 —— 首开不再一口气造 600–900 个对象。
     for _, def in ipairs(pageDefs) do
-        pages[def.index] = { key = def.key, caption = def.title, build = def.build }
+        pages[def.index] = { index = def.index, key = def.key, caption = def.title, build = def.build }
     end
 
     panel = Widget:CreateFrame("MonetUIConfigFrame", UIParent, T.panelW, T.panelH)
@@ -632,6 +665,9 @@ function SimpleConfig:Build()
         body:Hide()
         entry.body = body
         entry.bodyHeight = 1
+        -- C2：工厂按 parent 反查页号；分区标题从这一页的第一个 Group 重新算。
+        searchPageOf[body] = entry
+        currentSection = nil
         return entry
     end
     --- C3：首次进入某页才跑它的 builder。builder 内部经 ctx.BeginPage 建正文、EndPage 结算高度。
@@ -640,7 +676,10 @@ function SimpleConfig:Build()
         local page = pages[index]
         if not page or page.built then return page end
         page.built = true
+        buildingPage = page   -- C2：页面的 builder 在跑，工厂登记的索引都算在这一页
+        currentSection = nil
         local ok, err = pcall(page.build)
+        buildingPage = nil
         if not ok then
             ns:Print("配置页「" .. tostring(page.caption) .. "」构建失败：" .. tostring(err))
         end
@@ -652,9 +691,11 @@ function SimpleConfig:Build()
             body:SetHeight(1)
             body:Hide()
             page.body, page.bodyHeight = body, 1
+            searchPageOf[body] = page
         end
         return page
     end
+    ensurePageRef = EnsurePage
 
     -- 绘制页签常态、悬停与选中状态。
     local function PaintTab(i)
@@ -907,6 +948,19 @@ function SimpleConfig:Build()
         if _G.ReloadUI then _G.ReloadUI() end
     end)
 
+    -- C2 搜索入口：与 `/mui find` 打开同一个浮层。放在底部操作区，不挤标题行。
+    local find = Widget:CreateFrame("MonetUIConfigFind", panel, 76, T.ctrlH, "BackdropTemplate", "Button")
+    Widget:Theme(find, { thickness = 1, bgAlpha = 0.9 })
+    Widget:ButtonMaterial(find, { alpha = 0, weaveAlpha = 0.25 })
+    find:SetPoint("RIGHT", reload, "LEFT", -8, 0)
+    find:EnableMouse(true)
+    local findText = Widget:Font(find, 12, "pixel", "edge", "CENTER")
+    findText:SetPoint("CENTER", find, "CENTER", 0, 1)
+    findText:SetText("搜索")
+    find:SetScript("OnClick", function()
+        if ns.ConfigSearch then ns.ConfigSearch:Open() end
+    end)
+
     return panel
 end
 
@@ -936,6 +990,48 @@ function SimpleConfig:SelectPageByKey(key)
         end
     end
     return false
+end
+
+--- 面板框体（C2 搜索浮层挂在它上面）；没建过返回 nil。
+function SimpleConfig:GetFrame()
+    return panel
+end
+
+--- 当前页的 key（诊断 / harness 判"点搜索结果真的切过去了"）。
+function SimpleConfig:CurrentPage()
+    local page = pages[selected]
+    return page and page.key or nil
+end
+
+--- 把全部页面建出来（搜索前必须做：索引只收录"建过"的页）。
+--- 返回已建页数；平时开面板仍然只建当前页。
+function SimpleConfig:EnsureAllPages()
+    self:Build()
+    if not ensurePageRef then return 0 end
+    local built = 0
+    for i = 1, #pages do
+        ensurePageRef(i)
+        if pages[i].body then built = built + 1 end
+    end
+    return built
+end
+
+--- 索引只读视图（Search.lua 用）：rows = 行登记列表，keywords = 页面别名表。
+function SimpleConfig:SearchIndex()
+    return searchRows, pageKeywords
+end
+
+--- 页面文件给自己的行登记别名（C2）：
+--- `SimpleConfig:SetKeywords("modules", { ["模块开关"] = "启用 关闭" })`。
+--- 只给需要别名的行写，别给 121 行都编一份。
+function SimpleConfig:SetKeywords(key, map)
+    if type(key) == "string" and type(map) == "table" then pageKeywords[key] = map end
+end
+
+--- 把当前页滚到某一行（y = 行顶相对正文顶的偏移；搜索点结果用）。
+function SimpleConfig:ScrollTo(y)
+    self:Build()
+    if setOffset then setOffset(math.max(0, (tonumber(y) or 0) - 12)) end
 end
 
 function SimpleConfig:Toggle()

@@ -55,7 +55,7 @@ const cfgSrc = read('Config/SimpleConfig.lua');
 if (/for _, def in ipairs\(pageDefs\) do def\.build\(\) end/.test(all)) {
   hard.push('Build 里还有"一次性跑完所有 builder"的循环（C3 惰性建页已撤掉它）');
 }
-if (!/pages\[def\.index\] = \{ key = def\.key, caption = def\.title, build = def\.build \}/.test(cfgSrc)) {
+if (!/pages\[def\.index\] = \{ index = def\.index, key = def\.key, caption = def\.title, build = def\.build \}/.test(cfgSrc)) {
   hard.push('Build 没有按注册序摆页面占位（C3）');
 }
 if (!/local function EnsurePage\(index\)/.test(cfgSrc)) hard.push('EnsurePage 不存在（C3 惰性建页）');

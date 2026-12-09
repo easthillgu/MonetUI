@@ -3,6 +3,22 @@
 local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
+-- C2 搜索别名：键必须是下面行工厂的标签原文。
+SimpleConfig:SetKeywords("unitFrames", {
+    ["隐藏暴雪默认的玩家/目标框架（需重载恢复）"] = "暴雪 原生 玩家框 目标框 隐藏",
+    ["血量数字按百分比着色"] = "血量 百分比 颜色 数值",
+    ["血条数值平滑过渡"] = "平滑 过渡 动画 血量",
+    ["血条刻度线（25 / 50 / 75% 三道细线）"] = "刻度 细线 25 50 75 血条",
+    ["宠物框平时透明（悬停 / 选中才显现）"] = "宠物 透明 悬停",
+    ["显示暴雪团队标记（目标 / 焦点 / 目标的目标）"] = "团队标记 标记 图标 目标 焦点",
+    ["大数字格式"] = "数字 格式 万 亿 缩写",
+    ["显示目标框光环（战斗中延后）"] = "目标 光环 buff debuff 增益",
+    ["血条"] = "血条 材质 填充 纹理",
+    ["空槽（损失部分）"] = "空槽 损失 缺口 背景",
+    ["颜色"] = "能量 怒气 法力 颜色",
+    ["连击点（盗贼 / 德鲁伊）"] = "连击点 盗贼 德鲁伊 星",
+})
+
 SimpleConfig:AddPage({ key = "unitFrames", title = "单位框架", build = function()
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color

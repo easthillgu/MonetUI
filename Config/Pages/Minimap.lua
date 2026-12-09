@@ -3,6 +3,19 @@
 local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
+-- C2 搜索别名：键必须是下面行工厂的标签原文。
+SimpleConfig:SetKeywords("minimap", {
+    ["悬停小地图时显示区域名"] = "小地图 区域名 地名 悬停",
+    ["战区时区域名染成危险色"] = "战区 危险 区域名 颜色",
+    ["滚轮缩放（方形地图四角也够得到）"] = "滚轮 缩放 放大 缩小",
+    ["右键小地图打开微型菜单"] = "右键 微型菜单 小菜单 快捷",
+    ["完整微型菜单（含日历与原生按钮）"] = "微型菜单 完整 日历 原生",
+    ["追踪（左下）"] = "追踪 按钮 左下",
+    ["难度徽章（左上）"] = "难度 徽章 左上",
+    ["插件收纳（右上）"] = "插件 收纳 图标 右上",
+    ["右边缘间距"] = "间距 边缘 距离",
+})
+
 SimpleConfig:AddPage({ key = "minimap", title = "小地图", build = function()
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color

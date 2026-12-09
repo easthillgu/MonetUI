@@ -1332,6 +1332,15 @@ RegisterCommand({ "", "config", "options" }, "  |cffffd100/mui|r            打�
     ns.Config:Toggle()
 end)
 
+-- C2 跨页搜索：一个关键字跨 14 页找"那个开关在哪"，点结果直接切页并滚到那一行。
+RegisterCommand({ "find", "search" }, "  |cffffd100/mui find|r       跨页查找设置项（可带关键字）", function(rest)
+    if not (ns.ConfigSearch and ns.ConfigSearch.Open) then
+        ns:Print("配置搜索尚未加载。")
+        return
+    end
+    ns.ConfigSearch:Open(type(rest) == "string" and rest or "")
+end)
+
 RegisterCommand({ "status" }, "  |cffffd100/mui status|r     显示模块与主题状态", function()
     PrintStatus()
 end)

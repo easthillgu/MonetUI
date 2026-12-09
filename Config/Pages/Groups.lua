@@ -3,6 +3,24 @@
 local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
+-- C2 搜索别名：键必须是下面行工厂的标签原文。
+SimpleConfig:SetKeywords("groups", {
+    ["小队框架（自己 + 小队 1-4）"] = "小队 队友 队伍 框架",
+    ["团队框架（8 组 × 5 人）"] = "团队 团本 40人 8组 框架",
+    ["小队框里显示自己"] = "自己 小队 显示",
+    ["隐藏暴雪自带的小队 / 团队框"] = "暴雪 原生 小队框 团队框 隐藏",
+    ["小队框宽度"] = "小队 宽度",
+    ["团队框宽度"] = "团队 宽度",
+    ["小队血量文字"] = "小队 血量 文字 数值",
+    ["团队血量文字"] = "团队 血量 文字 数值",
+    ["血条上显示治疗预估（主题色的浅色延伸段）"] = "治疗 预估 吸收 血条",
+    ["血条上显示吸收盾（白色叠层）"] = "吸收盾 护盾 白色 血条",
+    ["启用首领框架"] = "首领 王 框架 boss",
+    ["首领框宽度"] = "首领 宽度",
+    ["首领血条高度"] = "首领 血条 高度",
+    ["首领血量文字"] = "首领 血量 文字",
+})
+
 SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = function()
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color

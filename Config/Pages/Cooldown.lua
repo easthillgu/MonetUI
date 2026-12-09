@@ -3,6 +3,15 @@
 local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
+-- C2 搜索别名：键必须是下面行工厂的标签原文。
+SimpleConfig:SetKeywords("cooldown", {
+    ["单位自动缩放（秒 → 分钟 → 小时 → 天）"] = "冷却 时间 格式 秒 分钟 小时 天",
+    ["剩余时间紧张时变红 + 放大字体"] = "冷却 变红 放大 紧张 提醒",
+    ["紧张阈值（秒）"] = "阈值 秒 紧张 冷却",
+    ["小数秒阈值（低于则显示 0.1s）"] = "小数 0.1 秒 阈值",
+    ["m:ss 阈值（达到则显示 1:05）"] = "分秒 m:ss 阈值 1:05",
+})
+
 SimpleConfig:AddPage({ key = "cooldown", title = "冷却计时", build = function()
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color
