@@ -200,7 +200,7 @@ local RULES = {
 -- N4 · 运行期能力表（给代码用的判断；WATCH 是「跑一趟 /mui compat 打全表」）
 -- ============================================================================
 -- 模块想知道「这台客户端有没有 X」时的唯一出口（以前散在各文件里靠记忆写 `if`，迟早漂移）。
--- 三条硬规矩：① **三态** true / false / nil（读不出），绝不把 nil 塌成 false 或 0 —— 判例：`Secrets.CanMeasureHealth` 当门，血量文字整段空白还不报错；
+-- 三条硬规矩：① **三态** true / false / nil（读不出），绝不把 nil 塌成 false 或 0 —— 判例：把 C_Secrets 的健康预测当门，血量文字整段空白还不报错；
 -- ② **会造对象的探针不在运行期随手跑**：只有 `needsFrame = true` 的条目才造实例，且受限窗口里直接返回 nil（探 `ActionBarButtonTemplate` 会自己跑 OnLoad 报参数错）；
 -- ③ **只 cache 确定值**：nil 不进 cache（下次重试）；造过实例的条目记 attempted，绝不重复造框。
 local CAPABILITIES = {
@@ -282,7 +282,7 @@ function Compat:Capability(key)
 end
 
 --- 普通调用点的唯一出口：问「这台客户端有没有 X」，**永不返回 nil** —— 读不出就塌成 `fallback`，
---- 逼每个调用点显式表态「读不出时走哪条路」，而不是把 nil 当假值悄悄走错分支（判例：`Secrets.CanMeasureHealth` 当门，血量整段空白还不报错）。
+--- 逼每个调用点显式表态「读不出时走哪条路」，而不是把 nil 当假值悄悄走错分支（判例：把 C_Secrets 的健康预测当门，血量整段空白还不报错）。
 function Compat:GetCapability(key, fallback)
     local value = self:Capability(key)
     if value == nil then return fallback end

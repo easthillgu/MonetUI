@@ -2,7 +2,7 @@
 -- N4 运行期能力表（`Utils/Compat.lua` 的 `Compat:Capability`）的行为探针。不是发行码。
 --
 -- 为什么单独一条：这张表是"模块判断这台客户端有没有 X"的唯一出口，而它最容易犯的三种错
--- 本仓全都栽过：① 把"读不出"塌成"没有"（`Secrets.CanMeasureHealth` 判例：血量整段空白）；
+-- 本仓全都栽过：① 把"读不出"塌成"没有"（把 C_Secrets 的健康预测当门，血量整段空白）；
 -- ② 在受限窗口里造探测框（自建 AuraContainer 判例：连环 ADDON_ACTION_BLOCKED）；
 -- ③ 重复造框（探模板会真的跑模板 OnLoad）。这三条都是**行为**性质，静态 grep 看不见，
 -- 所以把真文件 loadfile 进假环境、拿计数器证。

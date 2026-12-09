@@ -31,15 +31,10 @@ local function Ask(query, ...)
     return isSecret and true or false
 end
 
-function Secrets.HealthSecret(unit)     return Ask("ShouldUnitHealthMaxBeSecret", unit) end
-function Secrets.PowerSecret(unit, pt)  return Ask("ShouldUnitPowerBeSecret", unit, pt) end
 function Secrets.IdentitySecret(unit)   return Ask("ShouldUnitIdentityBeSecret", unit) end
-function Secrets.CastSecret(unit)       return Ask("ShouldUnitSpellCastingBeSecret", unit) end
 function Secrets.AurasSecret()          return Ask("ShouldAurasBeSecret") end
 function Secrets.CooldownsSecret()      return Ask("ShouldCooldownsBeSecret") end
 
-function Secrets.CanMeasureHealth(unit)     return not Secrets.HealthSecret(unit) end
-function Secrets.CanMeasurePower(unit, pt)  return not Secrets.PowerSecret(unit, pt) end
 function Secrets.CanReadIdentity(unit)      return not Secrets.IdentitySecret(unit) end
 function Secrets.CanReadAuras()             return not Secrets.AurasSecret() end
 
@@ -89,7 +84,7 @@ function Secrets.Number(value)
 end
 
 --- 把血量百分比写进 FontString —— **机密值也画得出来**。
---- `CanMeasureHealth()` 不能当门：它问的 ShouldUnitHealthMaxBeSecret 与真实值会**不一致**（实测 player 报 true 而 UnitHealth 返回机密值，
+--- C_Secrets 的预测查询不能当值级准入门：预测结果与真实返回值会**不一致**（实测 player 的预测与 UnitHealth 机密状态相反，
 --- target / nameplate1 报 false 又把整条路挡掉）⇒ 血量文字全空白、零报错、纯静默失效。机密期改走 `UnitHealthPercent()`：
 --- 它返回机密数字，但 `SetFormattedText` 吃得下（引擎侧格式化），小队 / 团队 / 首领一直这么画。
 --- @param fs 要有 SetFormattedText；fmt 默认 "%.0f%%"；current / maximum 可能机密或 nil。@return true = 已写入，false = 现在拿不到百分比。
@@ -145,11 +140,6 @@ function Secrets.Bool(value, default)
         boolBlocks[#boolBlocks + 1] = { at = GetTime(), stack = stack or "?" }
     end
     return default
-end
-
---- Run a function that may touch secret values; returns pcall's ok, ...
-function Secrets.Measure(fn, ...)
-    return pcall(fn, ...)
 end
 
 --- Feed a status bar without ever doing arithmetic on the values; returns true when the widget accepted both calls.

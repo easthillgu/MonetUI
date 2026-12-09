@@ -340,7 +340,7 @@ local function UpdateRow(list, parent, auras, size, filter)
     EnsureButtons(list, parent, needed, size)
 
     for index = 1, needed do
-        Secrets.Measure(ShowAura, list[index], auras[index], index, filter)
+        pcall(ShowAura, list[index], auras[index], index, filter)
     end
 end
 
@@ -869,7 +869,7 @@ local function UpdateEnchants()
 
     EnsureButtons(enchantButtons, enchantContainer, #list, ENCHANT_SIZE, CreateEnchantButton)
     for index = 1, #list do
-        Secrets.Measure(ShowEnchant, enchantButtons[index], list[index], index)
+        pcall(ShowEnchant, enchantButtons[index], list[index], index)
     end
     FitContainer(enchantContainer, #list, ENCHANT_SIZE)
     enchantContainer:SetShown(#list > 0)

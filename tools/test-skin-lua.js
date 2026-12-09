@@ -786,6 +786,18 @@ check('九宫格尺寸门问 CanRead 而非只问 issecretvalue（同一判例�
       /function Widget:ApplyBackdrop\(frame, opts\)/.test(widget)
       && /Secrets\.Number\(w\) ~= nil and Secrets\.Number\(h\) ~= nil/.test(widget)
       && !/if not \(okW and okH\) or isSecret\(w\) or isSecret\(h\) then/.test(widget));
+const menuPlateBody = (/local function MenuPlate\(menu, s\)([\s\S]*?)\nend/.exec(system) || [])[1] || '';
+const dressMenuBody = (/local function DressMenu\(menu\)([\s\S]*?)\nend/.exec(system) || [])[1] || '';
+check('池化菜单底板不用 BackdropTemplate，避免机密尺寸进入九宫格回调',
+      /CreateFrame\("Frame", nil, menu\)/.test(menuPlateBody)
+      && /CreateTexture/.test(menuPlateBody)
+      && !/BackdropTemplate|SetBackdrop|Widget:Theme/.test(menuPlateBody));
+check('池化菜单底板只重涂自有贴图，并在 UI 缩放变化时重排固定边宽',
+      /PaintMenuPlate\(s\)/.test(dressMenuBody)
+      && /LayoutMenuPlate\(s\)/.test(dressMenuBody)
+      && /local function PaintMenuPlate\(s\)/.test(system)
+      && /local function LayoutMenuPlate\(s\)/.test(system)
+      && !/Widget:Refresh\(plate\)/.test(dressMenuBody));
 
 // [23] 2026-12-01 层次感加强：发丝线层级 + 阶梯收窄 + 玻璃边均衡
 const wellRule = (/function Skin:WellInsetRule\(bg\)([\s\S]*?)\nend/.exec(skin) || [])[1] || '';

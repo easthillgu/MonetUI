@@ -563,7 +563,7 @@ local function UpdateHealth(frame)
     local healthText = frame.healthText
     if not healthText then return end -- pet frames carry no text
 
-    -- **不要拿 Secrets.CanMeasureHealth 当门**：实测它和真实值不一致（副本内 CanMeasureHealth=true 但 UnitHealth 是机密），
+    -- **不要拿 C_Secrets 的健康预测当门**：实测它和真实值不一致（副本内预测允许读取但 UnitHealth 是机密），
     -- 结果血量文字整段空白。改成"先试算，算不出来再交给客户端的百分比曲线"。
     local c, m = Secrets.Number(current), Secrets.Number(maximum)
 

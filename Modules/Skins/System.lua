@@ -260,9 +260,8 @@ local function RegionKind(rgn)
     if ok then return kind end
 end
 
---- 尺寸能不能读：**这是挂九宫格底板的前置条件**。战斗里右键单位框弹的 `UnitPopup` 是保护框，宽高是**机密数字**；
---- 一旦 `plate:SetAllPoints(menu)` 再 `SetBackdrop`，Backdrop 的 `SetupTextureCoordinates` 就会拿这个机密宽做
---- `width - edgeSize` 的算术，在我们名下抛错。读不出来就不建底板 —— 退回暴雪默认外观，比刷红字安全得多。
+--- 首次挂接底板前确认菜单尺寸可读；保护菜单可能在后续复用时变成机密尺寸。
+--- 不可读时先保留暴雪外观，避免在受限上下文里新建子框。
 local function SizeReadable(frame)
     if not frame then return false end
     local okW, w = pcall(frame.GetWidth, frame)
@@ -281,15 +280,69 @@ local function SizeReadable(frame)
 end
 
 --- 我们自己的底板：等级取 menu 自己的，于是画在暴雪底衬之上、元素按钮（521）之下。建过一次就记住。
---- **尺寸机密（战斗中的保护菜单）时不建**：见 `SizeReadable`。
+--- 只在首次创建时检查尺寸；后续菜单可能变成机密尺寸，所以底板不能使用 BackdropTemplate 的尺寸回调。
+local function PaintMenuPlate(s)
+    local art = s.plateArt
+    if not art then return end
+
+    local color = ns.Color
+    local r, g, b = color:GetSurface("panel")
+    art.bg:SetColorTexture(r, g, b, 0.96 * (color.SURFACE_FILL.panel or 1))
+
+    r, g, b = color:GetBorder()
+    local _, _, _, edgeAlpha = color:GetEdge()
+    local alpha = (edgeAlpha or 1) * (color.SURFACE_BORDER or 1)
+    if color.EdgeAlphaLift then
+        alpha = math.min(1, alpha * color:EdgeAlphaLift())
+    end
+    art.top:SetColorTexture(r, g, b, alpha)
+    art.bottom:SetColorTexture(r, g, b, alpha)
+    art.left:SetColorTexture(r, g, b, alpha)
+    art.right:SetColorTexture(r, g, b, alpha)
+end
+
+local function LayoutMenuPlate(s)
+    local art = s.plateArt
+    if not art then return end
+    local px = ns.Media:Mult()
+    if art.pixel == px then return end
+    art.pixel = px
+
+    art.top:ClearAllPoints()
+    art.top:SetPoint("TOPLEFT", s.plate, "TOPLEFT")
+    art.top:SetPoint("TOPRIGHT", s.plate, "TOPRIGHT")
+    art.top:SetHeight(px)
+    art.bottom:ClearAllPoints()
+    art.bottom:SetPoint("BOTTOMLEFT", s.plate, "BOTTOMLEFT")
+    art.bottom:SetPoint("BOTTOMRIGHT", s.plate, "BOTTOMRIGHT")
+    art.bottom:SetHeight(px)
+    art.left:ClearAllPoints()
+    art.left:SetPoint("TOPLEFT", s.plate, "TOPLEFT")
+    art.left:SetPoint("BOTTOMLEFT", s.plate, "BOTTOMLEFT")
+    art.left:SetWidth(px)
+    art.right:ClearAllPoints()
+    art.right:SetPoint("TOPRIGHT", s.plate, "TOPRIGHT")
+    art.right:SetPoint("BOTTOMRIGHT", s.plate, "BOTTOMRIGHT")
+    art.right:SetWidth(px)
+end
+
 local function MenuPlate(menu, s)
     if s.plate then return s.plate end
     if not SizeReadable(menu) then return nil end
-    local plate = CreateFrame("Frame", nil, menu, "BackdropTemplate")
+    local plate = CreateFrame("Frame", nil, menu)
     plate:SetAllPoints(menu)
     plate:SetFrameLevel(menu:GetFrameLevel())
     pcall(plate.EnableMouse, plate, false)
-    ns.Widget:Theme(plate, { thickness = 1, bgAlpha = 0.96 })
+
+    local art = {
+        bg = plate:CreateTexture(nil, "BACKGROUND", nil, -8),
+        top = plate:CreateTexture(nil, "BORDER"),
+        bottom = plate:CreateTexture(nil, "BORDER"),
+        left = plate:CreateTexture(nil, "BORDER"),
+        right = plate:CreateTexture(nil, "BORDER"),
+    }
+    art.bg:SetAllPoints(plate)
+    s.plateArt = art
     s.plate = plate
     return plate
 end
@@ -423,14 +476,15 @@ local function DressMenu(menu)
 
     HideMenuBody(s)
     if s.gen ~= menuThemeGen then
-        -- 只有**真的建出来**才记主题代次：尺寸机密时 MenuPlate 返回 nil，这一拍当没做过，菜单重开还有机会补建。
+        -- 只有**真的建出来**才记主题代次：首次尺寸不可读时留待下一次菜单轮询重试。
         local plate = MenuPlate(menu, s)
         if plate then
             s.gen = menuThemeGen
-            ns.Widget:Refresh(plate)
+            PaintMenuPlate(s)
             HideMenuBody(s)    -- 底板有了才敢把暴雪的圆角底衬藏掉
         end
     end
+    if s.plate then LayoutMenuPlate(s) end
 
     -- 菜单是池化复用的：同一帧重新打开会换一批元素（数量/高度都变）。拿"子控件数 + 高度"当签名，变了才整轮重刷。
     local ok, kids = ns.Widget:ChildrenOf(menu)
