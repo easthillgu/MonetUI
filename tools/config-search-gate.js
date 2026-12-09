@@ -61,6 +61,19 @@ if (searchSrc) {
   if (!/SelectPageByKey/.test(goBody) || !/ScrollTo/.test(goBody)) hard.push("Search:Go 没走 SelectPageByKey + ScrollTo");
   if (/SetOffset/.test(searchSrc)) hard.push("Search.lua 直接调了 SetOffset（滚动只能走 SimpleConfig:ScrollTo）");
   if (!/function Search:Open\(/.test(searchSrc)) hard.push("Search:Open 不存在（/mui find 与面板按钮都要它）");
+  // 浮层必须压在正文之上：正文是 panel 的孙代帧，默认层级只比 panel 高一级，
+  // 底衬会画在正文文字下面 —— 实机看起来"浮层是透明的、字叠字"（2026-12-09）。
+  if (!/SetFrameLevel\(parent:GetFrameLevel\(\) \+/.test(searchSrc)) {
+    hard.push("Search.lua 浮层没有抬到正文之上（SetFrameLevel(parent:GetFrameLevel() + …)）");
+  }
+  const applyBody = (searchSrc.match(/local function Apply\(\)[\s\S]*?\n    end\n/) || [""])[0];
+  if (!/f:SetHeight\(40 \+ math\.max\(1, math\.min\(#hits, MAX_RESULTS\)\) \* ROW_H/.test(applyBody)) {
+    hard.push("结果浮层没按显示条数收高（必须 min(#hits, MAX_RESULTS)；用 #hits 会高过面板）");
+  }
+  // Theme 的 bgAlpha 会再乘 SURFACE_FILL(panel≈0.60)，传 0.98 实际 0.588 —— 压着正文就是两行字叠一起。
+  // 建框与主题重涂两处都必须把底色写实。
+  const solidCalls = (searchSrc.match(/SolidBackground\(f, 0\.98\)/g) || []).length;
+  if (solidCalls < 2) hard.push("浮层底色没写实（SolidBackground 要在建框与换主题两处各调一次）");
 }
 
 // 5) 命令入口

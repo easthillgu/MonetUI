@@ -856,6 +856,24 @@ function Run.Main(opts)
                 elseif S.edit and S.edit:GetText() ~= "配色" then
                     rep:Add("A0", "red", "A0:search-text:" .. tag, { msg = "Search:Open 没把关键字填进输入框" })
                 end
+                -- 浮层必须压在正文之上：底衬比正文低一级时实机看到的是"透明浮层 + 字叠字"。
+                local panelFrame = Cfg.GetFrame and Cfg:GetFrame()
+                if S.frame and panelFrame and S.frame.GetFrameLevel then
+                    local overLv = S.frame:GetFrameLevel() or 0
+                    local panelLv = panelFrame:GetFrameLevel() or 0
+                    if overLv <= panelLv then
+                        rep:Add("A0", "red", "A0:search-level:" .. tag, {
+                            msg = string.format("搜索浮层级 %d 没压过面板 %d（底衬会被正文文字穿透）", overLv, panelLv),
+                        })
+                    end
+                    -- 高度必须按"显示条数"收：命中几十条时用 #hits 会算出比面板还高的一截。
+                    if S.frame.GetHeight and (S.frame:GetHeight() or 0) > (panelFrame:GetHeight() or 0) then
+                        rep:Add("A0", "red", "A0:search-tall:" .. tag, {
+                            msg = string.format("搜索浮层高 %.0f 超过面板 %.0f（高度没按显示条数封顶）",
+                                S.frame:GetHeight() or 0, panelFrame:GetHeight() or 0),
+                        })
+                    end
+                end
                 if S.Close then pcall(S.Close, S) end
             end
         end

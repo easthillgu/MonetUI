@@ -83,6 +83,15 @@ end
 local hits = {}      -- 当前显示的命中列表（行按钮的 OnClick 读它）
 local resultRows = {} -- 复用的行按钮
 
+--- 浮层的底必须是**实色**：Widget:Theme 的 bgAlpha 会再乘一档 SURFACE_FILL（panel ≈0.60），
+--- 传 0.98 实际只有 0.588 —— 压在正文上就是"半透明、两行字叠在一起"（2026-12-09 实机）。
+--- 所以 Theme 之后单独把底色写实，主题重涂时也补同一笔。
+local function SolidBackground(frame, alpha)
+    if not frame or not frame.SetBackdropColor then return end
+    local r, g, b = ns.Color:GetSurface("panel")
+    frame:SetBackdropColor(r, g, b, alpha or 0.98)
+end
+
 local function EnsureUI()
     if Search.frame then return Search.frame end
     SimpleConfig:Build()
@@ -98,6 +107,10 @@ local function EnsureUI()
     Widget:Theme(f, { thickness = 2, bgAlpha = 0.98, borderAlpha = 1 })
     f:SetPoint("CENTER", parent, "CENTER", 0, 16)
     f:SetFrameStrata("DIALOG")
+    -- 必须压过正文：正文是 panel 的孙代帧（panel → view → root → body → 控件），
+    -- 默认只比 panel 高一级 ⇒ 底衬画在正文文字下面，看起来"浮层是透明的、字叠字"（2026-12-09 实机判例）。
+    f:SetFrameLevel(parent:GetFrameLevel() + 20)
+    SolidBackground(f, 0.98)
     f:EnableMouse(true)
     f:Hide()
     Search.frame = f
@@ -137,6 +150,9 @@ local function EnsureUI()
             end
         end
         empty:SetShown(#hits == 0 and eb:GetText() ~= "")
+        -- 浮层按"显示出来的条数"收高：命中可能几十条，最多只画 MAX_RESULTS 行；
+        -- 用 #hits 会让浮层比面板还高一截（2026-12-09 实机：26 条命中 → 680px）。
+        f:SetHeight(40 + math.max(1, math.min(#hits, MAX_RESULTS)) * ROW_H + 16)
     end
 
     for i = 1, MAX_RESULTS do
@@ -196,6 +212,7 @@ local function RepaintTheme()
     local f = Search.frame
     if not f then return end
     Widget:Theme(f, { thickness = 2, bgAlpha = 0.98, borderAlpha = 1 })
+    SolidBackground(f, 0.98)
     if Search.edit then
         Widget:Theme(Search.edit, { thickness = 1, bgAlpha = 0.92 })
         local r, g, b = Widget:PaletteColor("neutral")

@@ -72,6 +72,14 @@ if (!/function SimpleConfig:SelectPageByKey/.test(cfgSrc)) {
   hard.push('SelectPageByKey 缺失（按 key 跳页；C2 搜索也要用它）');
 }
 if (!/function SimpleConfig:Stats/.test(cfgSrc)) hard.push('Stats 缺失（首开读数 / harness 判据）');
+// 首开耗时只能用 debugprofilestop：客户端 GetTime() 是"本帧开始时刻"，同一帧内两次读值恒等，
+// 用它算出来永远 0.0 ms（2026-12-09 实机判例）。这里同时禁掉旧写法，免得又退回去。
+if (!/debugprofilestop/.test(cfgSrc)) {
+  hard.push('首开耗时没用 debugprofilestop（GetTime 在一帧内不前进，读数恒 0）');
+}
+if (/\(GetTime\(\) - buildStart\) \* 1000/.test(cfgSrc)) {
+  hard.push('首开耗时还在用 GetTime() 差值（一帧内恒 0.0 ms）');
+}
 // 配置面板自己的控件换肤必须走 SkinOwn（不进 Skins 的 undo/added），
 // 否则关掉「界面美化」会把勾贴图 / 底衬 / 字体一起还原掉。
 const skinSrc = read('Utils/Skin.lua');
