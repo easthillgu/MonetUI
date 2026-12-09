@@ -16,12 +16,12 @@ local CHARACTER_PANELS = {
     "ReputationFrame", "TokenFrame",
 }
 
--- 装备格单独一档：`slotInfo` 给每格挂等级数字 + 冷却遮罩 + 耐久（11-27 作者点名）；
+-- 装备格单独一档：`slotInfo` 给每格挂等级数字 + 冷却遮罩 + 耐久（11-27 作者点名）+ 附魔角标（12-09 批次 A2）；
 -- 声望 / 货币 / 检视 / 商人一律不开。
 local PAPERDOLL_PANEL = {
     panel = { bgAlpha = 0.96 }, deep = true,
     -- inventory：装备槽不写 .link/.itemID，物品键要取 GetInventoryItemLink("player", slot)（仅此一档）。
-    slotInfo = { ilvl = true, cd = true, dura = true, inventory = true },
+    slotInfo = { ilvl = true, cd = true, dura = true, inventory = true, enchant = true },
 }
 
 local INSPECT_TABS = { "InspectFrameTab1", "InspectFrameTab2" }
@@ -146,14 +146,20 @@ end
 -- 不写暴雪对象字段、不挂脚本槽、不重建行：全是可见期幂等重涂。
 local REP_BAR_OPTS = { fillKey = "monet_barfill_gradient", weave = 0.14 }
 
-local function StyleReputationBar(bar, isStanding)
+--- 声望 / 技能共用的条档：剥 chrome → 换剖面 → 槽底织纹 → 数字字号。两页的条都是同一模板
+--- （ColoredProgressBarTemplate），差别只在语义色由暴雪自己写（阵营色 / 技能白），我们一律不接管。
+local function StyleColoredBar(bar, opts, textTier)
     if not bar then return end
     pcall(Skin.ColoredBar, Skin, bar)
-    pcall(Skin.ColoredBarDetail, Skin, bar, REP_BAR_OPTS)
+    pcall(Skin.ColoredBarDetail, Skin, bar, opts)
     local text = bar.Text
     if text and type(text.SetFont) == "function" then
-        pcall(Skin.TextTier, Skin, text, isStanding and "body" or "caption")
+        pcall(Skin.TextTier, Skin, text, textTier)
     end
+end
+
+local function StyleReputationBar(bar, isStanding)
+    StyleColoredBar(bar, REP_BAR_OPTS, isStanding and "body" or "caption")
 end
 
 local function StyleReputationRow(row)
@@ -176,6 +182,38 @@ local function StyleReputationRows()
     local box = rf.ScrollBox
     if box and type(box.ForEachFrame) == "function" then
         pcall(box.ForEachFrame, box, StyleReputationRow)
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- 技能页的条（1.60 文档，SkillsFrame.xml / SkillsFrame.lua）：滚动行是同一个 WowScrollBoxList
+-- （`SkillsEntryTemplate` → `Content.SkillsBar`，声明成 `<StatusBar>` 继承 `ColoredProgressBarTemplate`），
+-- 右栏详情 `SkillDetailFrame.RankBar` 是同一模板的常驻件 ⇒ 行同样是懒建，必须点名轮询，靠深扫追不上。
+-- 与声望的唯一差别是语义色：`UpdateBarColor(WHITE_FONT_COLOR)` 恒白，剖面乘出来就是主题灰，
+-- 不需要像阵营那样保留红→绿→蓝；我们也**不写** Fill 顶点色（写了会被暴雪每次 Initialize 顶回去）。
+local SKILL_BAR_OPTS = { fillKey = "monet_barfill_gradient", weave = 0.14 }
+
+local function StyleSkillRow(row)
+    if not row then return end
+    local ok, content = pcall(function() return row.Content end)
+    if not ok or not content then return end
+    local okB, bar = pcall(function() return content.SkillsBar end)
+    if okB and bar then StyleColoredBar(bar, SKILL_BAR_OPTS, "caption") end
+    -- 行名：分组头（SkillsHeaderTemplate）没有 Content，名字由折叠档那条路处理；这里只管技能行 / 子头。
+    local okN, name = pcall(function() return content.Name end)
+    if okN and name and type(name.SetFont) == "function" then
+        pcall(Skin.TextTier, Skin, name, "body")
+    end
+end
+
+local function StyleSkillRows()
+    local sf = Skin:Need("SkillsFrame")
+    if not sf then return end
+    local detail = sf.SkillDetailFrame
+    if detail and detail.RankBar then StyleColoredBar(detail.RankBar, SKILL_BAR_OPTS, "body") end
+    local box = sf.ScrollBox
+    if box and type(box.ForEachFrame) == "function" then
+        pcall(box.ForEachFrame, box, StyleSkillRow)
     end
 end
 
@@ -289,6 +327,12 @@ local function SkinCharacter()
     if rf then
         StyleReputationRows()
         Widget:PollWatch(rf, StyleReputationRows, 1)
+    end
+    -- 技能页同型：懒建行 + 右栏详情条，1s 可见期重涂（SkillsFrame 只在技能 tab 上可见）。
+    local sf = Skin:Need("SkillsFrame")
+    if sf then
+        StyleSkillRows()
+        Widget:PollWatch(sf, StyleSkillRows, 1)
     end
     -- 折叠 / 选择控件：行内穿皮已交给 ScrollUtil acquired 回调 + 贴图 post-hook；这条 2s 轮询
     -- 只发现新生的 ScrollBox（LoD 面板）并补右栏开关 / 选择钮。两轮实机验收通过后摘。

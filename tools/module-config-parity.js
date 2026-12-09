@@ -129,15 +129,16 @@ for (const name of ['DevTools', 'Report', 'DevProbe']) {
 const EXPECTED_PANEL = [
   { caption: '外观与交互', names: ['Chat', 'Skins', 'Tooltip', 'Cursor'] },
   { caption: '战斗与动作', names: ['UnitFrames', 'ActionBars', 'Nameplates', 'Cooldown', 'BuffFrame'] },
-  { caption: '地图与信息', names: ['Minimap', 'InfoBar', 'Bags', 'QuestTracker'] },
-  { caption: '提醒与系统', names: ['Toast', 'Durability', 'Tweaks', 'WhatsNew', 'KeyFeeder'] },
+  { caption: '地图与信息', names: ['Minimap', 'MinimapDrawer', 'InfoBar', 'Bags', 'QuestTracker', 'Map'] },
+  { caption: '提醒与系统', names: ['Toast', 'Durability', 'Tweaks', 'WhatsNew', 'KeyFeeder', 'Merchant', 'Uprank', 'DialogKeys'] },
 ];
 const EXPECTED_LABEL = {
   UnitFrames: '单位框架', Cooldown: '冷却计时', BuffFrame: '增益光环', Minimap: '小地图',
   Bags: '分类背包', QuestTracker: '任务追踪', ActionBars: '动作条', Nameplates: '姓名板',
   Skins: '界面美化', InfoBar: '信息栏', Tooltip: '鼠标提示', Chat: '聊天条', Cursor: '光标效果',
   Toast: '通知横幅', Durability: '耐久警告', Tweaks: '控制台优化', WhatsNew: '更新提示',
-  KeyFeeder: '按键反馈',
+  KeyFeeder: '按键反馈', MinimapDrawer: '插件图标抽屉', Map: '世界地图增强', Merchant: '商人助手',
+  Uprank: '自动升阶', DialogKeys: '任务键盘',
 };
 const expectedGroupJson = JSON.stringify(EXPECTED_PANEL);
 const actualGroupJson = JSON.stringify(panelGroups.map(g => ({ caption: g.caption, names: g.names })));
@@ -148,10 +149,11 @@ for (const [key, label] of Object.entries(EXPECTED_LABEL)) {
   const def = defMap.get(key);
   if (!def || def.label !== label) hard.push(`"${key}" 的中文名与迁移前不一致（夹具：${label}）`);
 }
-// 迁移前 DEFAULTS.modules 19 项显式 true + 其余 5 项靠 "nil ≠ false" 隐式当开 ⇒
-// 投影后必须是 23 项全 true，老存档 / 新装的 IsModuleEnabled 读数才逐位不变。
-if (defs.length !== 23 || defs.some(d => !d.default)) {
-  hard.push(`默认开关投影与迁移前不一致（预期 23 项全 true，实得 ${defs.length} 项 / true ${defs.filter(d => d.default).length}）`);
+// 迁移前 DEFAULTS.modules 19 项显式 true + 其余 5 项靠 "nil ≠ false" 隐式当开 ⇒ 投影后 23 项全 true；
+// 后续有意新增 MinimapDrawer / Map / Merchant / Uprank / DialogKeys（均 default true）⇒ 28 项全 true。
+// 老存档 / 新装的 IsModuleEnabled 读数逐位不变（新增项默认开，与旧 nil 当开语义一致）。
+if (defs.length !== 28 || defs.some(d => !d.default)) {
+  hard.push(`默认开关投影与夹具不一致（预期 28 项全 true，实得 ${defs.length} 项 / true ${defs.filter(d => d.default).length}）`);
 }
 
 // ---- 6) 报告 ----

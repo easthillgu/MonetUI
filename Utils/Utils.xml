@@ -7,6 +7,8 @@
     <!-- 模块清单是纯数据，必须先于 Core.lua（它在加载期投影出 DEFAULTS.modules）。 -->
     <Script file="ModuleDefs.lua"/>
     <Script file="Math.lua"/>
+    <!-- 机密安全数字缩写（C 侧 AbbreviateNumbers）：叶子，只依赖 Math 之后的运行期 ns:DB()。 -->
+    <Script file="NumberFormat.lua"/>
     <Script file="Secrets.lua"/>
     <Script file="Media.lua"/>
     <Script file="EventBus.lua"/>

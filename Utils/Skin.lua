@@ -3989,6 +3989,17 @@ function Skin:SlotDurabilityFont(btn)
     return fs
 end
 
+--- 附魔角标（批次 A2，参考 Naowh 1.9 槽位标记的机制）：右上角一枚 10px 点阵字符 ——
+--- 已附魔 "+"（功能绿）/ 可附魔槽缺附魔 "!"（危险红）。完整附魔名鼠标提示里本来就有，
+--- 格子只有 ~37px，放不下 "+4 Stats" 这类短语，角标是清爽档的取舍（作者「清爽干净」口径）。
+function Skin:SlotEnchantFont(btn)
+    local fs = Widget:Font(btn, 10, "pixel", "bright", "RIGHT", "OVERLAY",
+                            "THICKOUTLINE, MONOCHROME")
+    fs:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -2, -2)
+    fs:SetDrawLayer("OVERLAY", 9)
+    return fs
+end
+
 --- 等级数字的统一取词口径：过 `Secrets.Number`（受限环境 `C_Item.GetItemInfo` 第 4 返回可能是机密值），>0 才写（材料 / 布料的 ilvl 是 0 或 nil ⇒ 一个字都不写，不画"0"）， floor 成整数。吃"已经拿到的原始值"，不管它是 rec.ilvl 还是 GetItemInfo 返回值。
 function Skin:SlotInfoText(raw)
     local n = Secrets.Number(raw)
@@ -4027,6 +4038,26 @@ local function DurabilityColor(pct)
     return 1, 1, 1
 end
 
+--- 可附魔槽（经典口径）：头（秘药）/ 肩 / 胸 / 腿 / 脚 / 腕 / 手 / 背 / 主手 / 副手 / 远程。
+--- 颈 / 指 / 饰 / 腰 / 衬衫 / 战袍不可附魔，不画缺附魔红标。
+local ENCHANTABLE_SLOT = {
+    [1] = true, [3] = true, [5] = true, [7] = true, [8] = true, [9] = true,
+    [10] = true, [15] = true, [16] = true, [17] = true, [18] = true,
+}
+
+--- 物品键 → 附魔状态："+" 已附魔 / "!" 可附魔槽缺附魔 / "" 其余（空槽、不可附魔、读不出）。
+--- 附魔 ID 在链接第二字段（item:<id>:<enchant>:…）；**先过 CanRead 再 match**（同 ItemIDOf 口径）。
+--- 键是 itemID 数字（链接读不出的兜底）时拿不到附魔字段 ⇒ ""，不误报缺附魔。
+local function EnchantMark(key, slot)
+    if type(key) ~= "string" then return "" end
+    if Secrets and Secrets.CanRead and not Secrets.CanRead(key) then return "" end
+    local enchant = tonumber(key:match("item:%d+:(%d+)"))
+    if not enchant then return "" end
+    if enchant > 0 then return "+" end
+    if slot and ENCHANTABLE_SLOT[slot] then return "!" end
+    return ""
+end
+
 --- 等级 + 冷却 + 耐久（人物面板装备格用；背包 / 银行格共用 `Skin:Slot*` 原语，差别只在身份来源）。
 --- 等级只在 itemKey 变化时取一次（`C_Item.GetItemInfo` 第 4 返回），冷却与耐久每拍重算 —— 时长在走；
 --- 两者只在拿得到明文数字时才画。key 由驱动那一拍已解析好传进来，这里不再重算 ResolveItemKey。
@@ -4048,6 +4079,23 @@ local function UpdateSlotInfo(btn, entry, key)
             if text ~= entry.ilvlText then
                 entry.ilvlText = text
                 fs:SetText(text)
+            end
+        end
+        -- 附魔角标随物品键变化（换装 / 附魔都会改链接）；槽号取按钮 GetID（装备槽语义，仅 inventory 档）。
+        local fsE = entry.enchant
+        if fsE then
+            local okSlot, slot = pcall(btn.GetID, btn)
+            slot = okSlot and Secrets.Number(slot) or nil
+            local mark = EnchantMark(key, slot)
+            if mark ~= entry.enchantText then
+                entry.enchantText = mark
+                fsE:SetText(mark)
+                local color = ns.Color
+                if mark == "+" and color then
+                    fsE:SetTextColor(color:GetHealth())
+                elseif mark == "!" and color then
+                    fsE:SetTextColor(color:GetDanger())
+                end
             end
         end
     end
@@ -4210,7 +4258,7 @@ local function EnsureQualityDriver()
                     -- 等级 + 冷却只在显式开过格（CharacterFrame 的装备格）上跑：
                     -- 商人 / 邮件那些同走这条扫描的窗口一个字节都不多写。
                     -- 冷却每拍都要重算（时长在走），不受上面的缓存短路影响。
-                    if entry.ilvl or entry.cd or entry.dura then
+                    if entry.ilvl or entry.cd or entry.dura or entry.enchant then
                         UpdateSlotInfo(btn, entry, key)
                     end
                 end
@@ -4262,6 +4310,10 @@ function Skin:ItemQualityBorder(btn, withInfo)
     if opts and opts.dura and not entry.dura then
         entry.dura = Skin:SlotDurabilityFont(btn)
         self:Track(entry.dura)
+    end
+    if opts and opts.enchant and not entry.enchant then
+        entry.enchant = Skin:SlotEnchantFont(btn)
+        self:Track(entry.enchant)
     end
     return btn
 end

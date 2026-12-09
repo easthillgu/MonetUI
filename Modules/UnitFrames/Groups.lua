@@ -540,23 +540,15 @@ local function UpdateState(button)
     button.lost:SetVertexColor(lr, lg, lb, 1)
 end
 
--- 血量文字（Pawprint modules/Frames.lua:349-399 的纪律）：plain 值自己算；秘密值不做算术，
--- 要么交给 UnitHealthPercent 的百分比曲线，要么原样喂 SetText / SetFormattedText（C 侧格式化），写不进就留空。
+-- 血量文字（Pawprint modules/Frames.lua:349-399 的纪律）：秘密值不做算术。
+-- 缩写优先（NumberFormat，C 侧吃机密）→ 千分位全值 → 原样交给 SetText；返回可能是机密字符串，不 concat。
 local function ShortNum(value)
     if value == nil then return "" end
-    if not Secrets.IsSecret(value) then
-        local breakUp = _G.BreakUpLargeNumbers
-        if breakUp then
-            local ok, text = pcall(breakUp, value)
-            if ok and text then return text end
-        end
-        return tostring(value)
-    end
-    local breakUp = _G.BreakUpLargeNumbers
-    if breakUp then
-        local ok, text = pcall(breakUp, value)
-        if ok then return text end
-    end
+    local abbr = ns.NumberFormat.Abbrev(value)
+    if abbr ~= nil then return abbr end
+    local full = ns.NumberFormat.Full(value)
+    if full ~= nil then return full end
+    if not Secrets.IsSecret(value) then return tostring(value) end
     return value
 end
 

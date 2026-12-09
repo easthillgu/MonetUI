@@ -1,18 +1,15 @@
 -- Modules/Tools/Merchant.lua
--- 商人三件套：全部修理 / 一键卖垃圾 / 补货（列商人货品，左键买 1、右键买 5）。
+-- 商人补货：列商人货品，左键买 1、右键买 5。
+-- 全部修理 / 修单件 / 卖垃圾三颗功能钮已由暴雪原生按钮提供（皮肤层 Modules/Skins/Trade.lua
+-- 已美化并保留原生功能），本模块不再自绘这三颗，只做原生没有的"补货清单"。
 --
 -- 做法是"在商人窗旁边挂我们自己的框"，不往暴雪按钮写字段、不替换暴雪全局、不 SetPoint 暴雪框：
---   · 修理走 `GetRepairAllCost()` / `CanMerchantRepair()` / `RepairAllItems()`；
---   · 卖垃圾走 `C_MerchantFrame.GetNumJunkItems()` / `SellAllJunkItems()`（本客户端有这套 C_*）；
 --   · 补货走 `C_MerchantFrame.GetItemInfo(i)`（`MerchantItemInfo` 带 name / price / numAvailable）
 --     与 `BuyMerchantItem(i, n)`。
--- 上面三个全局**不在 `docs/api` 快照里**（快照只收文档化的 C_* 与少数全局），但暴雪 FrameXML 的
--- MerchantFrame.lua 自己在调它们（Vanilla 目录 line 730 起的 `GetRepairAllCost` / `CanMerchantRepair`，
--- Mainline 的 `BuyMerchantItem`），所以按"先探存在再调"写：任何一件缺失，那颗按钮就灰掉并写明原因。
+-- `BuyMerchantItem` **不在 `docs/api` 快照里**（快照只收文档化的 C_* 与少数全局），但暴雪 FrameXML 的
+-- MerchantFrame.lua 自己在调它，所以按"先探存在再调"写：缺失就把那行灰掉并写明原因。
 --
--- 两个安全口径：
---   ① 卖垃圾是**不可撤销**的，所以做成两段点击（第一下变"确认卖出 N 件？"，6 秒内再点才执行）；
---   ② 只在商人窗打开期间存在与刷新，关窗即隐藏，不常驻轮询。
+-- 安全口径：只在商人窗打开期间存在与刷新，关窗即隐藏，不常驻轮询。
 
 local ADDON_NAME, ns = ...
 
@@ -29,15 +26,13 @@ local HEADER    = 20
 local ROW_H     = 20
 local ITEM_ROW  = 16
 local MAX_ITEMS = 8
-local SELL_CONFIRM_SECONDS = 6
 
 local panel
-local repairRow, junkRow, listToggle
+local listToggle
 local itemRows = {}
-local sellArmedUntil = 0
 local listShown = false
 
---- 全局函数"探存在再调"的唯一入口（本文件用到的三个都不在 API 快照里）。
+--- 全局函数"探存在再调"的唯一入口（本文件用到的都不在 API 快照里）。
 local function Fn(name)
     local f = _G[name]
     return (type(f) == "function") and f or nil
@@ -65,34 +60,6 @@ local function StockNote(stock)
     if n == 0 then return "售罄", false end
     if n > 1 then return "×" .. n, true end
     return "", true
-end
-
---- 修理读数：返回 (花费, 可修标记, 商人能修, 有没有 API)。
---- `GetRepairAllCost()` 的第二返回值就是暴雪自己拿来 Enable/Disable 修理按钮的那个标志
---- （Mainline/MerchantFrame.lua `MerchantFrame_UpdateCanRepairAll`）；它**不区分**"没坏"和
---- "这商人不修"，所以再单独读一次 `CanMerchantRepair()`，UI 才能把两种灰掉的理由分开写。
---- 1.60 实测：满耐久站在武器商那里读到 `(cost=0, can=false)`，两个标志必须一起看。
-local function RepairInfo()
-    local getCost = Fn("GetRepairAllCost")
-    if not getCost then return nil, false, false, false end
-    local ok, cost, can = pcall(getCost)
-    if not ok then return nil, false, false, false end
-    local merchant = false
-    local merchantFn = Fn("CanMerchantRepair")
-    if merchantFn then
-        local okM, v = pcall(merchantFn)
-        merchant = (okM and v) and true or false
-    end
-    return Secrets.Number(cost), (can and true or false), merchant, true
-end
-
---- 背包里的垃圾件数（暴雪自己的"卖垃圾"判定：物品品质被标成 poor）。
-local function JunkInfo()
-    local api = C_MerchantFrame
-    if type(api) ~= "table" or type(api.GetNumJunkItems) ~= "function" then return nil end
-    local ok, n = pcall(api.GetNumJunkItems)
-    if not ok then return nil end
-    return Secrets.Number(n) or 0
 end
 
 --- 商人货品前 MAX_ITEMS 条。读法按"谁能用用谁"排：
@@ -178,14 +145,6 @@ local function Layout()
     if not panel then return end
     local y = -HEADER
 
-    repairRow:ClearAllPoints()
-    repairRow:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, y)
-    y = y - ROW_H - 4
-
-    junkRow:ClearAllPoints()
-    junkRow:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, y)
-    y = y - ROW_H - 4
-
     listToggle:ClearAllPoints()
     listToggle:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, y)
 
@@ -203,7 +162,7 @@ local function Layout()
         end
     end
 
-    local height = HEADER + ROW_H * 3 + 8 + PAD
+    local height = HEADER + ROW_H + PAD
     if listShown then height = height + shown * ITEM_ROW + 4 end
     panel:SetHeight(height)
 end
@@ -227,62 +186,6 @@ local function EnsurePanel()
     local close = Widget:CloseButton(panel, 16)
     close:SetPoint("TOPRIGHT", panel, "TOPRIGHT", 2, 2)
     close:SetScript("OnClick", function() listShown = false; panel:Hide() end)
-
-    repairRow = MakeRow(panel, ROW_H)
-    repairRow:SetScript("OnClick", function()
-        local cost, can = RepairInfo()
-        if not can then return end
-        local repair = Fn("RepairAllItems")
-        if repair then pcall(repair) end
-        M:Refresh()
-    end)
-    repairRow:SetScript("OnEnter", function(self)
-        local cost, can, merchant = RepairInfo()
-        local lines = { { "全部修理" } }
-        if can and cost and cost > 0 then
-            lines[#lines + 1] = { "花费 " .. Coin(cost), 0.9, 0.9, 0.9 }
-            local money = Fn("GetMoney")
-            if money then
-                local ok, now = pcall(money)
-                local own = ok and Secrets.Number(now) or nil
-                if own and own < cost then
-                    lines[#lines + 1] = { "钱不够（身上 " .. Coin(own) .. "）", 1, 0.35, 0.3 }
-                end
-            end
-        elseif merchant then
-            lines[#lines + 1] = { "身上装备已是最佳耐久，没有可修的部位。", 0.8, 0.8, 0.8 }
-        else
-            lines[#lines + 1] = { "这个商人不提供修理服务。", 0.8, 0.8, 0.8 }
-            lines[#lines + 1] = { "（有修理服务的商人会把这个按钮点亮）", 0.7, 0.7, 0.7 }
-        end
-        Tip(self, lines)
-    end)
-    repairRow:SetScript("OnLeave", HideTip)
-
-    junkRow = MakeRow(panel, ROW_H)
-    junkRow:SetScript("OnClick", function()
-        local api = C_MerchantFrame
-        if type(api) ~= "table" or type(api.SellAllJunkItems) ~= "function" then return end
-        local n = JunkInfo()
-        if not n or n <= 0 then return end
-        local now = (GetTime and GetTime()) or 0
-        if now < sellArmedUntil then
-            sellArmedUntil = 0
-            pcall(api.SellAllJunkItems)
-            M:Refresh()
-            return
-        end
-        sellArmedUntil = now + SELL_CONFIRM_SECONDS
-        M:Refresh()
-    end)
-    junkRow:SetScript("OnEnter", function(self)
-        Tip(self, {
-            { "卖出所有灰色（垃圾）物品" },
-            { "点两下才执行：第一下变成确认，6 秒内再点一次才卖。", 0.8, 0.8, 0.8 },
-            { "灰色物品不可能是装备升级 / 任务物品，但卖掉后买不回来。", 0.8, 0.8, 0.8 },
-        })
-    end)
-    junkRow:SetScript("OnLeave", HideTip)
 
     listToggle = MakeRow(panel, ROW_H)
     listToggle:SetScript("OnClick", function()
@@ -353,47 +256,9 @@ local function SetRowText(row, text, enabled)
     end
 end
 
---- 重画：修理花费 / 垃圾件数 / 确认态 / 货品清单。窗口没开就直接返回（零开销）。
+--- 重画：货品清单。窗口没开就直接返回（零开销）。
 function M:Refresh()
     if not panel or not panel:IsShown() then return end
-
-    -- 修理：四种状态分开说，不把"没坏"写成"不能修"
-    local cost, canRepair, merchantCan, hasRepairApi = RepairInfo()
-    if not hasRepairApi then
-        SetRowText(repairRow, "修理：客户端没有 GetRepairAllCost", false)
-    elseif not Fn("RepairAllItems") then
-        SetRowText(repairRow, "修理：客户端没有 RepairAllItems", false)
-    elseif canRepair and cost and cost > 0 then
-        local money = Fn("GetMoney")
-        local own
-        if money then
-            local ok, now = pcall(money)
-            own = ok and Secrets.Number(now) or nil
-        end
-        local poor = own and own < cost
-        SetRowText(repairRow, "修理全部 · " .. Coin(cost) .. (poor and "（钱不够）" or ""), not poor)
-    elseif canRepair or merchantCan then
-        SetRowText(repairRow, "修理全部（已是最佳耐久）", false)
-    else
-        SetRowText(repairRow, "修理全部（此商人不能修）", false)
-    end
-
-    -- 卖垃圾（带两段确认）
-    local junk = JunkInfo()
-    local now = (GetTime and GetTime()) or 0
-    if now >= sellArmedUntil then sellArmedUntil = 0 end
-    local api = C_MerchantFrame
-    if type(api) ~= "table" or type(api.SellAllJunkItems) ~= "function" then
-        SetRowText(junkRow, "卖垃圾：客户端没有 SellAllJunkItems", false)
-    elseif not junk then
-        SetRowText(junkRow, "卖垃圾：读不出件数", false)
-    elseif junk <= 0 then
-        SetRowText(junkRow, "卖垃圾（没有灰色物品）", false)
-    elseif sellArmedUntil > 0 then
-        SetRowText(junkRow, "确认卖出 " .. junk .. " 件？再点一次", true)
-    else
-        SetRowText(junkRow, "卖垃圾 · " .. junk .. " 件", true)
-    end
 
     -- 补货清单
     local items = MerchantItems()
@@ -488,33 +353,11 @@ function M:HandleCommand(rest)
     if not shown then
         ns:Print("  ⇒ 窗没开：下面几行读到空是**正常的**。先把商人点开，再跑一次这条。")
     end
-    ns:Print("API：RepairAllItems=" .. SafeText(Fn("RepairAllItems"))
-        .. " | CanMerchantRepair=" .. SafeText(Fn("CanMerchantRepair"))
-        .. " | GetRepairAllCost=" .. SafeText(Fn("GetRepairAllCost"))
-        .. " | BuyMerchantItem=" .. SafeText(Fn("BuyMerchantItem")))
+    ns:Print("API：BuyMerchantItem=" .. SafeText(Fn("BuyMerchantItem")))
     local api = C_MerchantFrame
     ns:Print("C_MerchantFrame：" .. (type(api) == "table" and "存在" or "不存在")
-        .. " | GetNumJunkItems=" .. SafeText(api and api.GetNumJunkItems)
-        .. " | SellAllJunkItems=" .. SafeText(api and api.SellAllJunkItems)
         .. " | GetItemInfo=" .. SafeText(api and api.GetItemInfo))
 
-    local cost, can, merchantCan, hasApi = RepairInfo()
-    local rcOk, rcCost, rcCan
-    local rcFn = Fn("GetRepairAllCost")
-    if rcFn then rcOk, rcCost, rcCan = pcall(rcFn) end
-    ns:Print("修理：可修=" .. tostring(can) .. " | 花费=" .. SafeText(cost)
-        .. " | 商人能修=" .. tostring(merchantCan) .. " | 有API=" .. tostring(hasApi))
-    ns:Print("  GetRepairAllCost 原始=(ok=" .. tostring(rcOk) .. ", cost=" .. SafeText(rcCost)
-        .. ", can=" .. SafeText(rcCan) .. ")")
-    local cmFn = Fn("CanMerchantRepair")
-    if cmFn then
-        local okM, vM = pcall(cmFn)
-        ns:Print("  CanMerchantRepair 原始=(ok=" .. tostring(okM) .. ", " .. SafeText(vM) .. ")")
-    else
-        ns:Print("  CanMerchantRepair=nil")
-    end
-    ns:Print("  ⇒ 判读：can=true 才可点；can=false + 商人能修=true ⇒ 身上没坏；两个都 false ⇒ 这商人不修。")
-    ns:Print("垃圾件数=" .. SafeText(JunkInfo()))
     local numFn = Fn("GetMerchantNumItems")
     local numOk, numCount
     if numFn then numOk, numCount = pcall(numFn) end

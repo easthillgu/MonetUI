@@ -48,10 +48,11 @@ ok(/ilvlFs:SetText\(Skin:SlotInfoText\(rec\.ilvl\)\)/.test(BAGS),
 // ---------------------------------------------------------------- B 人物面板
 ok(/function Skin:ItemQualityBorder\(btn, withInfo\)/.test(SKIN),
   'B1 边框入口接了 withInfo 参数');
-ok(/if withInfo and not entry\.ilvl then/.test(SKIN),
+ok(/if \(withInfo == true or opts\) and not entry\.ilvl then/.test(SKIN),
   'B2 数字与冷却只在显式开格时创建，且可事后升级（谁先扫到都一样）');
-ok(/if entry\.ilvl or entry\.cd then UpdateSlotInfo\(btn, entry\) end/.test(SKIN),
-  'B3 0.5s 品质驱动顺带刷新等级/冷却，不开第二根定时器');
+ok(/if entry\.ilvl or entry\.cd or entry\.dura or entry\.enchant then/.test(SKIN)
+   && /UpdateSlotInfo\(btn, entry, key\)/.test(SKIN),
+  'B3 0.5s 品质驱动顺带刷新等级/冷却/耐久/附魔，不开第二根定时器');
 ok(/pcall\(Skin\.ItemQualityBorder, Skin, target, withInfo\)/.test(SKINS),
   'B4 图标扫描把 withInfo 透传给边框');
 // 2026-12-04：深扫改成单趟合并遍历（SweepTree）后，withInfo 仍在同一条链路里透传 ——
@@ -63,8 +64,11 @@ ok(/M:SweepDeep\(frame, opts\.control, opts\.slotInfo(, opts\.deepRows)?\)/.test
   'B6 Dress 的 deep 分支从面板规格取 slotInfo（第四个参数 deepRows 可有可无）');
 ok(/M:IconWidgetsIn\(frame, nil, opts\.slotInfo\)/.test(SKINS),
   'B7 Dress 的 icons 默认分支同样取 slotInfo');
-ok(/local PAPERDOLL_PANEL = .*\bslotInfo = true/.test(CHAR),
+ok(/local PAPERDOLL_PANEL = \{[\s\S]*?slotInfo = \{[^}]*\}/.test(CHAR),
   'B8 只有 PaperDoll 那一档开 slotInfo');
+ok(/if opts and opts\.enchant and not entry\.enchant then/.test(SKIN)
+   && /function Skin:SlotEnchantFont\(btn\)/.test(SKIN),
+  'B11 附魔角标只在点名 enchant 的档创建（12-09 批次 A2）');
 const PANEL_LIST = (CHAR.match(/local CHARACTER_PANELS = \{[\s\S]*?\}/) || [''])[0];
 ok(PANEL_LIST !== '' && !/PaperDollFrame/.test(PANEL_LIST),
   'B9 PaperDoll 已从共用面板名单里拆出（否则 SUB_PANEL 会先把它无信息地扫掉）');

@@ -632,7 +632,8 @@ end
 function M:Initialize()
     Sync()
     if not EventBus then return end
-    EventBus:Register("PLAYER_LOGIN", Sync)
+    -- 登录只派发一次而模块跨帧初始化：直接订阅 PLAYER_LOGIN 会永久错过（init-login-gate）。
+    if ns.OnLogin then ns:OnLogin(Sync) end
     -- 插件隔间 / 小地图按钮集通常在别的插件初始化完之后才齐：进世界再补一次入口。
     EventBus:Register("PLAYER_ENTERING_WORLD", Sync)
     EventBus:Register("MONETUI_MODULE_STATE_CHANGED", function(_, name)

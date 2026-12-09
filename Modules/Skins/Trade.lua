@@ -22,6 +22,8 @@ local TRADE_MONEY_FRAMES = { "TradePlayerInputMoneyFrame", "TradeRecipientMoneyF
 local function SkinTrade()
     M:Dress("TradeFrame", {
         window = true, inset = true, panel = { bgAlpha = 0.96 }, deep = true, buttons = TRADE_BUTTONS,
+        -- 标题线第二批（TODO §2.4）：默认锚标题底边；实机若线穿字 / 压按钮行再补 ruleTop。
+        rule = true,
         -- 交易窗是多内容窗口：对方/我方物品区、附魔区、金额输入区各是独立 Inset 框（金钱两件是控件底语义）。
         wells = {
             TradeRecipientItemsInset = true,
@@ -85,6 +87,8 @@ end
 local function SkinMail()
     M:Dress(MAIL_FRAMES, {
         window = true, inset = true, panel = { bgAlpha = 0.96 }, deep = true, buttons = MAIL_BUTTONS,
+        -- 标题线第二批（TODO §2.4）：只有带标题字串的窗会画线（InboxFrame 这类无标题子框自动 no-op）。
+        rule = true,
     })
     -- 邮箱是 LoD：头几拍 Apply 时 MailFrame 还是 nil（Need 记"还没出生"的 miss），
     -- Blizzard_MailFrame 加载后下一轮 ApplyAll 接住，纠回轮询那时才挂上
@@ -655,6 +659,8 @@ local function SkinBank()
     -- 银行还是 `BankFrame` 那一扇。
     M:Dress("BankFrame", {
         window = true, inset = true, panel = { bgAlpha = 0.96 },
+        -- 标题线第二批（TODO §2.4）：默认锚标题底边，实机截图确认后再定 ruleTop。
+        rule = true,
         -- 现代框架的包裹格挂在 BankPanel（PanelTemplate）名下 —— 同一套凹槽语言收它
         -- （Strip 含 NineSlice）。实机核对后再定去留。
         wells = { BankPanel = { weave = 0.14 } },

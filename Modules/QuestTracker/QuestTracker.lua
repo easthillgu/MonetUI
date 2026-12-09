@@ -2,6 +2,10 @@
 -- A self-drawn quest tracker: Blizzard's ObjectiveTrackerFrame is suppressed and a
 -- Monet window lists watched quests in our fonts and colours. Data comes from the
 -- public C_QuestLog API only (the clamp/fold UI cannot overlay Blizzard's internals).
+-- 区域分组（db.questTracker.groupByZone，头部 Z 钮 / `/mui questtracker zone`）：
+-- 只改"视图"的排法，从不编辑观看列表（Ellesmere Forever tracker 同款哲学）。
+-- 区域解析链：C_TaskQuest.GetQuestZoneID → C_QuestLog.GetNextWaypoint → C_Map.GetMapInfo，
+-- 都读不出归"其他"。分组顺序 = 日志序首次出现（保留日志排名），区内仍按日志序。
 
 local ADDON_NAME, ns = ...
 local Scheduler = ns.Scheduler
@@ -36,12 +40,15 @@ local GREY    = { r = 0.72, g = 0.70, b = 0.66 }  -- 提亮：原 0.55 在深底
 
 local enabled = true       -- Core only calls SetEnabled on runtime toggles
 local tracker, scrollFrame, content, scrollBar
+local zoneGlyph            -- 区域分组开关钮的字（PaintZoneState 用）
 local LINE_H  = 12         -- measured line pitch of the pixel font
 local minH = HEADER_H + PAD   -- 最小化后只剩标题栏
 local minimized = false
 
-local titlePool, objPool, foldPool = {}, {}, {}
+local titlePool, objPool, foldPool, headerPool = {}, {}, {}, {}
 local entries = {}         -- per-quest records for the current render pass
+local headers = {}         -- 区域分组标题（当前渲染 pass）
+local zoneCache = {}       -- questID -> 区域名（每次 Render 清空）
 local renderPending = false
 
 local Render, QueueRender
@@ -210,6 +217,59 @@ local function ReleaseFont(pool, fs)
     pool[#pool + 1] = fs
 end
 
+--- 任务的区域名（只读公共 API，读不出返回 nil）。每次 Render 内按 questID 缓存。
+local function QuestZone(questID)
+    local cached = zoneCache[questID]
+    if cached ~= nil then return cached or nil end
+    local mapID
+    local TQ = _G.C_TaskQuest
+    if TQ and TQ.GetQuestZoneID then
+        local ok, z = pcall(TQ.GetQuestZoneID, questID)
+        if ok and type(z) == "number" and z > 0 then mapID = z end
+    end
+    if not mapID and C_QuestLog.GetNextWaypoint then
+        local ok, m = pcall(C_QuestLog.GetNextWaypoint, questID)
+        if ok and type(m) == "number" and m > 0 then mapID = m end
+    end
+    local name
+    if mapID then
+        local CM = _G.C_Map
+        if CM and CM.GetMapInfo then
+            local ok, info = pcall(CM.GetMapInfo, mapID)
+            if ok and info and type(info.name) == "string" and info.name ~= "" then
+                name = info.name
+            end
+        end
+    end
+    zoneCache[questID] = name or false
+    return name
+end
+
+local function AcquireHeader()
+    local fs = table.remove(headerPool)
+    if not fs then
+        fs = Widget:Font(content or tracker, 12, "pixel", "edge", "LEFT", nil, Media.outlineFlags)
+        fs:SetWordWrap(false)
+        fs:SetMaxLines(1)
+    end
+    fs:SetParent(content or tracker)
+    fs:SetWidth(TEXT_W)
+    fs:Show()
+    return fs
+end
+
+--- Z 钮的字色 = 分组状态：亮（主题 edge）= 按区域，暗灰 = 日志序。
+local function PaintZoneState()
+    if not zoneGlyph then return end
+    local on = not not (ns:DB().questTracker or {}).groupByZone
+    if on then
+        local r, g, b = Color:GetEdge()
+        zoneGlyph:SetTextColor(r, g, b, 1)
+    else
+        zoneGlyph:SetTextColor(0.55, 0.55, 0.55, 1)
+    end
+end
+
 local function ToggleFold(questID)
     local db = ns:DB()
     db.questTracker = db.questTracker or {}
@@ -260,6 +320,9 @@ Render = function(settle)
         if e.fold then e.fold:Hide() foldPool[#foldPool + 1] = e.fold end
     end
     entries = {}
+    for i = 1, #headers do ReleaseFont(headerPool, headers[i]) end
+    headers = {}
+    wipe(zoneCache)
 
     -- watched quests, in log order (headers never carry a watch)
     local list = {}
@@ -278,8 +341,43 @@ Render = function(settle)
     local expDB = (qt and qt.expanded) or {}
     local y = -HEADER_H
 
-    for i = 1, #list do
-        local info = list[i]
+    -- 区域分组：只重排视图，不动观看列表。桶序 = 日志序首次出现，"其他"垫底。
+    local renderList = list
+    if qt and qt.groupByZone then
+        local buckets, order = {}, {}
+        for i = 1, #list do
+            local info = list[i]
+            local z = QuestZone(info.questID) or "其他"
+            if not buckets[z] then buckets[z] = {}; order[#order + 1] = z end
+            buckets[z][#buckets[z] + 1] = info
+        end
+        -- "其他"挪到最后（解析不出区域的任务不该插在有名区域中间）。
+        local otherAt
+        for zi = 1, #order do
+            if order[zi] == "其他" then otherAt = zi; break end
+        end
+        if otherAt and otherAt < #order then
+            table.remove(order, otherAt)
+            order[#order + 1] = "其他"
+        end
+        renderList = {}
+        for zi = 1, #order do
+            local z = order[zi]
+            renderList[#renderList + 1] = { zoneHeader = z }
+            for qi = 1, #buckets[z] do renderList[#renderList + 1] = buckets[z][qi] end
+        end
+    end
+
+    for i = 1, #renderList do
+        local info = renderList[i]
+        if info.zoneHeader then
+            local fs = AcquireHeader()
+            fs:SetText(info.zoneHeader)
+            fs:ClearAllPoints()
+            fs:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, y - 4)
+            headers[#headers + 1] = fs
+            y = y - 4 - LINE_H - 2
+        else
         local questID = info.questID
 
         local okC, complete = pcall(C_QuestLog.IsComplete, questID)
@@ -373,6 +471,7 @@ Render = function(settle)
         end
 
         y = y - ENTRY_GAP
+        end
     end
 
     -- content 是 ScrollChild，高度 = 全部追踪内容 + 标题栏占位
@@ -509,12 +608,31 @@ function M:Skin()
     minimized = not not qtDB.minimized
     PaintToggle()
 
+    -- 区域分组开关（Z）：字亮 = 按区域分组，字暗 = 日志序。只重排视图，不动观看列表。
+    local zoneBtn = CreateFrame("Button", nil, tracker)
+    zoneBtn:SetSize(13, 13)
+    Widget:Theme(zoneBtn, { thickness = 1, bgAlpha = 0.7 })
+    zoneBtn:SetPoint("RIGHT", toggleBtn, "LEFT", -4, 0)
+    zoneGlyph = Widget:Font(zoneBtn, 12, "pixel", "edge", "CENTER", nil, Media.outlineFlags)
+    zoneGlyph:SetPoint("CENTER", zoneBtn, "CENTER", 0, 0)
+    zoneGlyph:SetText("Z")
+    Widget:Highlight(zoneBtn, 0.9)
+    QuietButton(zoneBtn)
+    zoneBtn:SetScript("OnClick", function()
+        local sv = ns:DB(); sv.questTracker = sv.questTracker or {}
+        sv.questTracker.groupByZone = not sv.questTracker.groupByZone or nil
+        PaintZoneState()
+        QueueRender()
+    end)
+    EventBus:Register("MONETUI_THEME_CHANGED", PaintZoneState)
+    PaintZoneState()
+
     -- Lock glyph: clicking toggles movable / locked.  Locked = SetMovable(false), handle 不响应拖动。
-    -- 和 toggleBtn 同高度左对齐。
+    -- 和 zoneBtn 同高度左对齐。
     local lockBtn = CreateFrame("Button", nil, tracker)
     lockBtn:SetSize(13, 13)
     Widget:Theme(lockBtn, { thickness = 1, bgAlpha = 0.7 })
-    lockBtn:SetPoint("RIGHT", toggleBtn, "LEFT", -4, 0)
+    lockBtn:SetPoint("RIGHT", zoneBtn, "LEFT", -4, 0)
     local lockGlyph = Widget:Font(lockBtn, 12, "pixel", "edge", "CENTER", nil, Media.outlineFlags)
     lockGlyph:SetPoint("CENTER", lockBtn, "CENTER", 0, 0)
     Widget:Highlight(lockBtn, 0.9)
@@ -633,6 +751,48 @@ function M:SetEnabled(value)
     if tracker then
         if enabled then QueueRender() else tracker:Hide() end
     end
+end
+
+-- ---------------------------------------------------------------- 自查（`/mui questtracker [zone [on|off]]`）
+
+function M:HandleCommand(rest)
+    local sub = string.lower((rest or ""):match("^%s*(%S*)") or "")
+    local arg = string.lower((rest or ""):match("^%s*%S+%s+(%S*)") or "")
+    if sub == "zone" then
+        local db = ns:DB(); db.questTracker = db.questTracker or {}
+        local v
+        if arg == "on" or arg == "1" then v = true
+        elseif arg == "off" or arg == "0" then v = false
+        else v = not db.questTracker.groupByZone end
+        db.questTracker.groupByZone = v or nil
+        PaintZoneState()
+        QueueRender()
+        ns:Print("任务追踪：区域分组 = " .. (v and "开" or "关") .. "。")
+        return true
+    elseif sub ~= "" and sub ~= "probe" and sub ~= "diag" then
+        return false
+    end
+
+    local qt = ns:DB().questTracker or {}
+    local okNum, num = pcall(C_QuestLog.GetNumQuestLogEntries)
+    local watched = 0
+    if okNum and num then
+        for i = 1, num do
+            local ok, info = pcall(C_QuestLog.GetInfo, i)
+            if ok and info and not info.isHeader and info.questID
+                and C_QuestLog.GetQuestWatchType(info.questID) ~= nil then
+                watched = watched + 1
+            end
+        end
+    end
+    ns:Print("任务追踪：观看=" .. watched .. " | 区域分组=" .. (qt.groupByZone and "开" or "关")
+        .. " | 最小化=" .. (minimized and "是" or "否"))
+    ns:Print("区域 API：C_TaskQuest.GetQuestZoneID="
+        .. ((_G.C_TaskQuest and _G.C_TaskQuest.GetQuestZoneID) and "存在" or "不存在")
+        .. " | C_QuestLog.GetNextWaypoint=" .. (C_QuestLog.GetNextWaypoint and "存在" or "不存在")
+        .. " | C_Map.GetMapInfo=" .. ((_G.C_Map and _G.C_Map.GetMapInfo) and "存在" or "不存在"))
+    ns:Print("  ⇒ 头部 Z 钮或 /mui questtracker zone 切换分组；区域读不出的任务归\"其他\"。")
+    return true
 end
 
 ns:Register("QuestTracker", M)

@@ -563,27 +563,42 @@ local function UpdateHealth(frame)
     local healthText = frame.healthText
     if not healthText then return end -- pet frames carry no text
 
-    -- **不要拿 C_Secrets 的健康预测当门**：实测它和真实值不一致（副本内预测允许读取但 UnitHealth 是机密），
-    -- 结果血量文字整段空白。改成"先试算，算不出来再交给客户端的百分比曲线"。
-    local c, m = Secrets.Number(current), Secrets.Number(maximum)
-
+    -- 机密安全缩写优先：原始值（含机密）直传 C 侧 AbbreviateNumbers（快照 [允许污染代码传机密]），
+    -- 返回可能是机密字符串 ⇒ SetFormattedText，不 Lua concat。目标框保持百分比（既有设计）。
+    local NF = ns.NumberFormat
     local shown
-    if c and m and m > 0 then
-        -- Target frame shows percentage; others show current/max
-        if unit == "target" then
-            local pct = math.floor(c / m * 100 + 0.5)
-            shown = pcall(healthText.SetText, healthText, pct .. "%")
-        else
-            local style = (ns:DB().numberFormat == "cn") and "cn" or nil
-            shown = pcall(healthText.SetText, healthText, Math:ShortNumber(c, 1, style) .. " / "
-                .. Math:ShortNumber(m, 1, style))
+    if unit == "target" then
+        shown = Secrets.FormatHealthPercent(healthText, unit, current, maximum)
+    else
+        local a, b = NF.Abbrev(current), NF.Abbrev(maximum)
+        if a ~= nil and b ~= nil then
+            shown = pcall(healthText.SetFormattedText, healthText, "%s / %s", a, b)
         end
-        if Setting(unit, "textColorByPercent") ~= false then
+    end
+
+    if not shown then
+        -- 缩写不可用（API 缺失 / 写入被拒）：退回普通算术，再退百分比曲线。
+        -- **不要拿 C_Secrets 的健康预测当门**：实测它和真实值不一致（副本内预测允许读取但 UnitHealth 是机密）。
+        local c, m = Secrets.Number(current), Secrets.Number(maximum)
+        if c and m and m > 0 then
+            if unit == "target" then
+                shown = pcall(healthText.SetText, healthText, math.floor(c / m * 100 + 0.5) .. "%")
+            else
+                local style = (ns:DB().numberFormat == "cn") and "cn" or nil
+                shown = pcall(healthText.SetText, healthText, Math:ShortNumber(c, 1, style) .. " / "
+                    .. Math:ShortNumber(m, 1, style))
+            end
+        else
+            shown = Secrets.FormatHealthPercent(healthText, unit, current, maximum)
+        end
+    end
+
+    -- 上色仍需普通比值；机密时跳过（保留上次颜色）。
+    if Setting(unit, "textColorByPercent") ~= false then
+        local c, m = Secrets.Number(current), Secrets.Number(maximum)
+        if c and m and m > 0 then
             healthText:SetTextColor(PercentColor(c / m))
         end
-    else
-        -- 机密：具体数字拿不到，百分比还能画（引擎格式化机密值）。
-        shown = Secrets.FormatHealthPercent(healthText, unit, current, maximum)
     end
 
     if not shown then healthText:SetText("") end

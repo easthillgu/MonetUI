@@ -716,9 +716,15 @@ check('opts.dura 才建耐久字体（商人 / 邮件不受影响）',
 check('耐久走 Durability 模块的守卫读数（不另抄槽位表）',
       /ns\.Durability:ReadSlot\(slot\)/.test(skin)
       && /pcall\(btn\.GetID, btn\)/.test(skin));
-check('人物面板点名 dura / inventory，品质驱动才会更新耐久与颜色',
-      /slotInfo = \{ ilvl = true, cd = true, dura = true, inventory = true \}/.test(character)
-      && /entry\.ilvl or entry\.cd or entry\.dura/.test(skin));
+check('人物面板点名 dura / inventory / enchant，品质驱动才会更新耐久 / 附魔与颜色',
+      /slotInfo = \{ ilvl = true, cd = true, dura = true, inventory = true, enchant = true \}/.test(character)
+      && /entry\.ilvl or entry\.cd or entry\.dura or entry\.enchant/.test(skin));
+check('附魔角标：右上角 + 绿 / 缺附魔红，链接第二字段先过 CanRead 再 match',
+      /function Skin:SlotEnchantFont\(btn\)/.test(skin)
+      && /"TOPRIGHT", btn, "TOPRIGHT"/.test(skin)
+      && /if opts and opts\.enchant and not entry\.enchant then/.test(skin)
+      && /Secrets\.CanRead\(key\) then return "" end/.test(skin)
+      && /key:match\("item:%d\+:\(%d\+\)"\)/.test(skin));
 check('装备槽从 GetID + GetInventoryItemLink 解析品质 / 物品键',
       /local function InventorySlotOf/.test(skin)
       && /GetInventoryItemLink, "player", slot/.test(skin)
