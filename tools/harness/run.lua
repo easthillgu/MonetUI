@@ -762,6 +762,59 @@ function Run.Main(opts)
 
     local CLASSES = { "Combat", "Encounter", "ChallengeMode", "PvPMatch", "Map", "Chat" }
 
+    --- 设置面板（C3 惰性建页）：首开只建当前页，其余页必须能按需建出来。
+    --- 静态闸门完全看不见这条路径 —— 半成品的惰性化（占位没摆 / EnsurePage 没接）
+    --- 只会在这里以"page.body 是 nil"的形式抛出来，实机则是打开面板就空白。
+    local function configPass(tag)
+        local Cfg = ns.Config
+        if type(Cfg) ~= "table" or type(Cfg.Build) ~= "function" then
+            rep:Add("H", "warn", "H:config-missing:" .. tag, { msg = "ns.Config 不存在：设置面板没被驱动" })
+            return
+        end
+        rep:Phase("config-build[" .. tag .. "]")
+        local ok, err = pcall(Cfg.Build, Cfg)
+        if not ok then
+            rep:Add("A0", "red", "A0:config-build:" .. tag, {
+                msg = "Config:Build() 抛错：" .. tostring(err),
+            })
+            return
+        end
+        local stats = Cfg.Stats and Cfg:Stats() or nil
+        if not stats or stats.pages == 0 then
+            rep:Add("H", "warn", "H:config-pages:" .. tag, { msg = "设置面板一页都没有：Build 没登记占位" })
+            return
+        end
+        R.config = R.config or {}
+        R.config[tag] = stats
+        if stats.built ~= 1 then
+            rep:Add("A0", "red", "A0:config-eager:" .. tag, {
+                msg = string.format("首开已建 %d 页（应为 1）：惰性建页没生效", stats.built),
+            })
+        end
+
+        rep:Phase("config-pages[" .. tag .. "]")
+        local keys = Cfg.PageKeys and Cfg:PageKeys() or {}
+        for _, key in ipairs(keys) do
+            local okp, errp = pcall(Cfg.SelectPageByKey, Cfg, key)
+            if not okp then
+                rep:Add("A0", "red", "A0:config-page:" .. tostring(key) .. ":" .. tag, {
+                    msg = "打开页「" .. tostring(key) .. "」抛错：" .. tostring(errp),
+                })
+            end
+        end
+        local after = Cfg.Stats and Cfg:Stats() or {}
+        if (after.built or 0) ~= stats.pages then
+            rep:Add("A0", "red", "A0:config-unbuilt:" .. tag, {
+                msg = string.format("逐页走过之后只建出 %d/%d 页", after.built or 0, stats.pages),
+            })
+        end
+        R.config[tag .. ":after"] = after
+        -- 回到第一页并收面板，别让后续阶段的字号 / 排版判断看到一块没关的 DIALOG 层。
+        if keys[1] then pcall(Cfg.SelectPageByKey, Cfg, keys[1]) end
+        if Cfg.Hide then pcall(Cfg.Hide, Cfg) end
+        api:Pump(1, 0.5)
+    end
+
     -- Core 的 AfterCombat 排空挂在这些派发上（Core.lua:556 regen-enabled / :661-664 限制解除）。
     -- 排空窗口要标出来，否则"排空里写受保护框"会和"平时缺守卫"混成同一类 A2 —— 两者修法不同：
     -- 前者要 C_Timer.After(0, …) 挪一拍，后者要补守卫。派发抛错也要把旗子放回去。
@@ -956,6 +1009,8 @@ function Run.Main(opts)
     onShowPass("plain")
     -- 自由阶段的银行：开 → 命令重建 → 关，并核"停车真的发生了"（alpha 0 + 关鼠标）
     bankPass("plain")
+    -- 设置面板：Build 一次 + 14 页逐页首次进入（C3 惰性建页的运行时判据）
+    configPass("plain")
     api:Pump(3, 0.5)
     alphaAudit("plain")
     -- 断言四的红只在这里出（动画收敛之后仍然 α0 的挂背板容器才算"美化白挂"）
@@ -1172,6 +1227,16 @@ local function cli(args)
         return "银行：" .. one("plain", "自由") .. " · 受限 " .. table.concat(list, " ")
     end
 
+    -- C3 惰性建页的读数：首开建了几页 / 逐页走过之后建了几页 / 首开耗时。
+    local cfgPass = R.config or {}
+    local function configMeta()
+        local a = cfgPass.plain
+        if not a then return "设置面板：未跑（configPass 没执行）" end
+        local b = cfgPass["plain:after"] or {}
+        return string.format("设置面板：页 %d · 首开已建 %d · 逐页后已建 %d · 首开 %.1f ms",
+            a.pages or 0, a.built or 0, b.built or 0, a.firstBuildMs or 0)
+    end
+
     print(rep:Render({
         max = maxRows or 12,
         gaps = R.gaps,
@@ -1186,6 +1251,7 @@ local function cli(args)
             string.format("α 体检：%d 个挂过背板的容器 · Need 台账：命中 %d 条 / 缺席 %d 条",
                 R.alphaChecked or 0, R.ledgerHits or 0, R.ledgerMisses or 0),
             bankMeta(),
+            configMeta(),
             R.restrictedBootResult and string.format("受限首启 %s：解禁后动作条 %d/10 · 单位框 %d/5",
                 tostring(restrictedBoot), R.restrictedBootResult.complete, R.restrictedBootResult.units) or nil,
             samples[1] and ("样例：" .. #samples .. " 份（--selftest 用来证明断言确实会红）") or nil,

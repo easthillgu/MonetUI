@@ -23,10 +23,12 @@ local function SkinOwn(fn)
     if ns.Skin and ns.Skin.WithoutRecording then ns.Skin:WithoutRecording(fn) else fn() end
 end
 
--- 页面注册表：同文件阶段先在这里登记，下一阶段逐页搬到 Config/Pages/*.lua。
+-- 页面注册表：页面文件在加载期按 Config.xml 顺序登记（注册序 = 页签序）。
 local pageDefs = {}
 function SimpleConfig:AddPage(spec)
-    pageDefs[#pageDefs + 1] = spec
+    -- index 就是注册序：Build 按它摆占位、建页签（C3 惰性建页后也靠它定位 builder）。
+    spec.index = #pageDefs + 1
+    pageDefs[spec.index] = spec
 end
 
 local panel
@@ -38,6 +40,8 @@ local refreshZonePreview   -- 区域色预览行（"主题"组里建，开面板
 local root, view, scrollThumb, scrollTrack   -- root = 滚动内容根框；各**页**（主菜单一项一页）挂在它下面
 local scrollOffset = 0
 local setOffset        -- Build 里定义，Show/Toggle 打开面板时归零
+local selectPageRef    -- Build 里赋值；按序号切页（诊断 / 按 key 跳转共用）
+local firstBuildMs     -- 首开耗时（毫秒），Stats() 读
 
 -- 主菜单：pages 按建页顺序排列，一页 = 一个按钮 + 一块正文。
 local pages, tabButtons = {}, {}
@@ -520,9 +524,15 @@ end
 function SimpleConfig:Build()
     if panel then return panel end
 
+    local buildStart = GetTime()
     -- 页面在加载期就注册好了（Config/Pages/*.lua），这里只清面板自己的登记。
     pages, tabButtons, tinted = {}, {}, {}
     selected = 1
+    -- C3 惰性建页：先按注册序摆占位（key / 标题 / builder），页签只读 caption，顺序与数量都不变；
+    -- 正文由 EnsurePage(i) 在首次进入该页时才建 —— 首开不再一口气造 600–900 个对象。
+    for _, def in ipairs(pageDefs) do
+        pages[def.index] = { key = def.key, caption = def.title, build = def.build }
+    end
 
     panel = Widget:CreateFrame("MonetUIConfigFrame", UIParent, T.panelW, T.panelH)
     -- 面板使用直角主题背板。
@@ -606,17 +616,46 @@ function SimpleConfig:Build()
         })
     end
 
-    --- 创建一页隐藏正文；页签在全部页面建完后统一生成。
+    --- 填充一页的正文。C3 惰性建页：pageDefs 在 Build 时只登记占位（key / caption），
+    --- 正文到 EnsurePage(i) 首次进入时才由页面的 build() 调本函数创建。
     local function BeginPage(key, caption)
+        local entry
+        for i = 1, #pages do
+            if pages[i].key == key then entry = pages[i] break end
+        end
+        if not entry then return nil end
+        if entry.body then return entry end   -- 幂等：Notify 页本地惰性再调一次不重建
         local body = CreateFrame("Frame", nil, root)
         body:SetPoint("TOPLEFT", root, "TOPLEFT", 0, 0)
         body:SetPoint("TOPRIGHT", root, "TOPRIGHT", 0, 0)
         body:SetHeight(1)
         body:Hide()
-        local entry = { key = key, caption = caption, body = body, bodyHeight = 1 }
-        pages[#pages + 1] = entry
+        entry.body = body
+        entry.bodyHeight = 1
         return entry
     end
+    --- C3：首次进入某页才跑它的 builder。builder 内部经 ctx.BeginPage 建正文、EndPage 结算高度。
+    --- 失败只让这一页变空页（pcall + 一次 print），不能把整个面板拖掉。
+    local function EnsurePage(index)
+        local page = pages[index]
+        if not page or page.built then return page end
+        page.built = true
+        local ok, err = pcall(page.build)
+        if not ok then
+            ns:Print("配置页「" .. tostring(page.caption) .. "」构建失败：" .. tostring(err))
+        end
+        -- builder 因模块缺失一次都没调 BeginPage 时补一个空正文，后面的 SetShown / 量高不落空。
+        if not page.body then
+            local body = CreateFrame("Frame", nil, root)
+            body:SetPoint("TOPLEFT", root, "TOPLEFT", 0, 0)
+            body:SetPoint("TOPRIGHT", root, "TOPRIGHT", 0, 0)
+            body:SetHeight(1)
+            body:Hide()
+            page.body, page.bodyHeight = body, 1
+        end
+        return page
+    end
+
     -- 绘制页签常态、悬停与选中状态。
     local function PaintTab(i)
         local tab = tabButtons[i]
@@ -639,8 +678,10 @@ function SimpleConfig:Build()
         if not page then return end
         selected = index
         CloseDropdown()
+        EnsurePage(index)   -- C3：先建后量 —— bodyHeight / MaxOffset 都依赖这一步
         for i = 1, #pages do
-            pages[i].body:SetShown(i == index)
+            -- 未建过的页没有 body：惰性建页后这里不能再裸取。
+            if pages[i].body then pages[i].body:SetShown(i == index) end
         end
         for i = 1, #tabButtons do PaintTab(i) end
         local bodyH = page.bodyHeight
@@ -649,6 +690,7 @@ function SimpleConfig:Build()
         Widget:Height(root, bodyH)
         if setOffset then setOffset(0) end
     end
+    selectPageRef = SelectPage
 
     -- 自绘滚动条贴合正文区域，标题栏或页签栏变高时自动让位。
     scrollTrack = panel:CreateTexture(nil, "ARTWORK")
@@ -719,7 +761,8 @@ function SimpleConfig:Build()
             return ns.ConfigWidgets.IsChanged(path, get)
         end,
     }
-    for _, def in ipairs(pageDefs) do def.build() end
+    -- C3：不再在这里一次性跑完 14 个 builder（占位已在 Build 开头登记）。
+    -- 正文由 SelectPage → EnsurePage 按"首次进入"建，页签只依赖 caption。
 
     -- 标题、页签与底部操作区固定，每页正文独立结算高度并滚动。
 
@@ -839,6 +882,8 @@ function SimpleConfig:Build()
 
     BuildTabs()
     SelectPage(1)
+    -- 首开读数（C3）：/mui config stats 与离线 harness 读同一份。
+    firstBuildMs = (GetTime() - buildStart) * 1000
 
     -- 底部操作区：命令提示与重载按钮。
     HLine(panel, { side = "bottom", y = T.bottomH - 8, inset = 14, alpha = 0.45 })
@@ -863,6 +908,34 @@ function SimpleConfig:Build()
     end)
 
     return panel
+end
+
+--- C3 诊断读数：页数 / 已建正文数 / 首开耗时。`/mui config stats` 与离线 harness 共用同一份。
+function SimpleConfig:Stats()
+    local built = 0
+    for i = 1, #pages do
+        if pages[i].body then built = built + 1 end
+    end
+    return { pages = #pages, built = built, firstBuildMs = firstBuildMs or 0 }
+end
+
+--- 注册序的页面 key（诊断 / 逐页自检；C2 搜索也按这批 key 跳页）。
+function SimpleConfig:PageKeys()
+    local out = {}
+    for i = 1, #pages do out[i] = pages[i].key end
+    return out
+end
+
+--- 按 key 打开某页；首次进入会建它的正文。找不到这个 key 返回 false。
+function SimpleConfig:SelectPageByKey(key)
+    self:Build()
+    for i = 1, #pages do
+        if pages[i].key == key then
+            if selectPageRef then selectPageRef(i) end
+            return true
+        end
+    end
+    return false
 end
 
 function SimpleConfig:Toggle()

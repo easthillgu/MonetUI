@@ -8,7 +8,7 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r?
 
 const EXPECT = [
   'theme', 'chat', 'skins', 'unitFrames', 'groups', 'actionBars', 'nameplates',
-  'cooldown', 'minimap', 'infoBar', 'notify', 'tweaks', 'modules',
+  'cooldown', 'minimap', 'infoBar', 'notify', 'tweaks', 'modules', 'cvar',
 ];
 const hard = [];
 
@@ -49,13 +49,29 @@ if (!/sec = page/.test(ctxBlock) || !/row = LayoutCursor\(0\)/.test(ctxBlock)) {
   hard.push('ctx.BeginPage 没有同步 Build 的 sec/row upvalue，EndPage 会写 nil');
 }
 if (/\n    pageDefs = \{\}/.test(all)) hard.push('Build 里还有 pageDefs = {}，会清掉加载期注册的页面');
-if (!/for _, def in ipairs\(pageDefs\) do def\.build\(\) end/.test(all)) hard.push('没有按注册顺序执行页面 builder');
+const cfgSrc = read('Config/SimpleConfig.lua');
+// C3 惰性建页（2026-12-09）：Build 只摆占位 + 页签，正文由 EnsurePage 在首次进入时建。
+// 反过来说：这里必须**没有**"一口气跑完所有 builder"的循环，且 SelectPage 不许裸取未建页的 body。
+if (/for _, def in ipairs\(pageDefs\) do def\.build\(\) end/.test(all)) {
+  hard.push('Build 里还有"一次性跑完所有 builder"的循环（C3 惰性建页已撤掉它）');
+}
+if (!/pages\[def\.index\] = \{ key = def\.key, caption = def\.title, build = def\.build \}/.test(cfgSrc)) {
+  hard.push('Build 没有按注册序摆页面占位（C3）');
+}
+if (!/local function EnsurePage\(index\)/.test(cfgSrc)) hard.push('EnsurePage 不存在（C3 惰性建页）');
+if (!/EnsurePage\(index\)/.test(cfgSrc)) hard.push('SelectPage 没有调 EnsurePage（先建后量）');
+if (!/if pages\[i\]\.body then pages\[i\]\.body:SetShown/.test(cfgSrc)) {
+  hard.push('SelectPage 裸取未建页的 body（惰性化后实机就是打开面板空白）');
+}
+if (!/function SimpleConfig:SelectPageByKey/.test(cfgSrc)) {
+  hard.push('SelectPageByKey 缺失（按 key 跳页；C2 搜索也要用它）');
+}
+if (!/function SimpleConfig:Stats/.test(cfgSrc)) hard.push('Stats 缺失（首开读数 / harness 判据）');
 // 配置面板自己的控件换肤必须走 SkinOwn（不进 Skins 的 undo/added），
 // 否则关掉「界面美化」会把勾贴图 / 底衬 / 字体一起还原掉。
 const skinSrc = read('Utils/Skin.lua');
 if (!/function Skin:WithoutRecording/.test(skinSrc)) hard.push('Skin:WithoutRecording 不存在');
 // P3.4：每个 checkbox 都要登记 refresher，Toggle / Show 打开面板时统一重读
-const cfgSrc = read('Config/SimpleConfig.lua');
 if (!/checkBoxRefreshers\[#checkBoxRefreshers \+ 1\] = function\(\)/.test(cfgSrc)) {
   hard.push('MakeCheckbox 没有登记 refresher');
 }

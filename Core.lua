@@ -1313,12 +1313,23 @@ local function HandleModule(command, rest)
 end
 
 -- 玩家向命令：一条记录一个入口；帮助行直接写在记录里，PrintHelp 按注册顺序生成。
-RegisterCommand({ "", "config", "options" }, "  |cffffd100/mui|r            打开配置面板", function()
-    if ns.Config and ns.Config.Toggle then
-        ns.Config:Toggle()
-    else
+RegisterCommand({ "", "config", "options" }, "  |cffffd100/mui|r            打开配置面板", function(rest)
+    if not (ns.Config and ns.Config.Toggle) then
         ns:Print("配置面板尚未加载。")
+        return
     end
+    -- C3 惰性建页的自查读数：页数 / 已建正文数 / 首开耗时（面板没建过就先开一次）。
+    if type(rest) == "string" and rest:match("^%s*stats%s*$") then
+        local s = ns.Config.Stats and ns.Config:Stats()
+        if not s or s.pages == 0 then
+            ns:Print("配置面板还没建过：先 /mui config 打开一次再读。")
+        else
+            ns:Print(string.format("配置面板：页 %d · 已建正文 %d · 首开 %.1f ms",
+                s.pages, s.built, s.firstBuildMs))
+        end
+        return
+    end
+    ns.Config:Toggle()
 end)
 
 RegisterCommand({ "status" }, "  |cffffd100/mui status|r     显示模块与主题状态", function()
