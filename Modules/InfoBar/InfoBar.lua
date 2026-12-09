@@ -957,6 +957,16 @@ function M:HandleCommand(rest)
         return true
     end
 
+    -- 经验线 / 满级让位声望的自查（实现在 Modules/InfoBar/XP.lua）：`/mui infobar xp`。
+    if sub == "xp" or sub == "exp" then
+        if type(self.XPReport) == "function" then
+            pcall(self.XPReport, self)
+        else
+            ns:Print("经验线模块未加载（检查 InfoBar.xml 是否挂了 XP.lua）。")
+        end
+        return true
+    end
+
     -- 货币自定义监控的子命令全部住在 Currency.lua（数据层 + 面板 + 命令一体），
     -- 这里只做转发，不在核心条里再抄一份参数解析。
     if sub == "currency" or sub == "curr" then

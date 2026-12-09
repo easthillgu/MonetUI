@@ -201,7 +201,7 @@ end
 -- 读数：经验优先，满级后交给声望
 -- ============================================================================
 
---- 读经验。满级（UnitXPMax = 0）或客户端给回秘密值时返回 nil，交给声望模式。
+--- 读经验。满级（`level >= 满级上限`，或旧口径 `UnitXPMax <= 0`）或客户端给回秘密值时返回 nil，交给声望模式。
 local function ReadXP()
     local okXP, xp = pcall(_G.UnitXP, "player")
     local okMax, maximum = pcall(_G.UnitXPMax, "player")
@@ -223,6 +223,13 @@ local function ReadXP()
         local okCap, cap = pcall(_G.GetMaxLevelForPlayerExpansion)
         if okCap then maxLevel = Secrets.Number(cap) end
     end
+
+    -- **满级判定：不能只看 `maximum <= 0`**。本客户端 60 级时 `UnitXPMax` 仍然返回
+    -- 217400（上一级那条经验条的上限），于是满级玩家的线永远钉在 0% 的经验模式 ——
+    -- 表现就是"经验线三角停在最左、追踪了声望也不切换"（2026-12-09 实机读数：
+    -- level=60 / maxLevel=60 / xp=0 / xpmax=217400）。判据用 `level >= maxLevel`，
+    -- 两个数都拿得到才判；拿不到就退回旧口径（只有 max<=0 才算满级）。
+    if level and maxLevel and maxLevel > 0 and level >= maxLevel then return nil end
 
     local disabled = false
     if type(_G.IsXPUserDisabled) == "function" then
@@ -554,6 +561,71 @@ local function Tooltip()
 end
 
 -- ============================================================================
+-- 诊断：`/mui infobar xp` 印"此刻为什么这么画"
+-- ============================================================================
+
+--- 满级不切换这类问题，判据全在那几个原始读数上（尤其是 `UnitXPMax` 满级不归零），
+--- 所以这条命令把输入和判定结果一起印，别让下一个人对着 0% 的线猜。
+--- 返回值 = 同一段文本（实机探针要拿它：聊天框读不到 `ns:Print`）。
+function M:XPReport()
+    local lines = {}
+    local function Say(text)
+        lines[#lines + 1] = text
+        ns:Print(text)
+    end
+
+    local function num(fn, ...)
+        local ok, v = pcall(fn, ...)
+        if not ok then return "读不到" end
+        v = Secrets.Number(v)
+        if v == nil then return "读不到" end
+        return tostring(v)
+    end
+
+    local level    = num(_G.UnitLevel, "player")
+    local xp       = num(_G.UnitXP, "player")
+    local xpmax    = num(_G.UnitXPMax, "player")
+    local maxLevel = (type(_G.GetMaxLevelForPlayerExpansion) == "function")
+        and num(_G.GetMaxLevelForPlayerExpansion) or "无此 API"
+
+    Say(("经验线：等级 %s / 满级 %s，XP %s / %s。"):format(level, maxLevel, xp, xpmax))
+    if tostring(level) == tostring(maxLevel) then
+        Say("  已满级 → 经验线让位给声望（本客户端满级时 UnitXPMax 仍返回上限，不能拿它判满级）。")
+    end
+
+    local data = ReadProgress()
+    if not data then
+        local why
+        if M:GetSetting("xp") == false then
+            why = "设置里把经验线关了"
+        elseif M:GetSetting("xpFaction") == false then
+            why = "设置里关了声望接管，且满级没有经验可画"
+        else
+            why = "没有监视中的声望"
+        end
+        Say("  当前无线可画：" .. why .. "。")
+        return table.concat(lines, "\n")
+    end
+
+    if data.mode == "rep" then
+        Say(("  正在画：声望「%s」· %s / %s（%.1f%%）%s"):format(
+            tostring(data.name or "-"), Format(data.value), Format(data.max), data.percent * 100,
+            data.max <= 0 and "（该声望已满）" or ""))
+    else
+        Say(("  正在画：经验 · %s / %s（%.1f%%）"):format(
+            Format(data.xp), Format(data.max), data.percent * 100))
+    end
+
+    -- 画布现状：`data` 只说明"该画什么"，这三个数才是"屏幕上真的画成了什么"
+    -- （Apply 没跑到 / 动画没落位时两者会对不上，实机判据就靠这一行）。
+    Say(("  画布现状：line=%s，三角=%s，落位 %.1f%%"):format(
+        tostring(mode or "-"),
+        (marker and marker:IsShown()) and "显示" or "隐藏",
+        (displayed or 0) * 100))
+    return table.concat(lines, "\n")
+end
+
+-- ============================================================================
 -- 建
 -- ============================================================================
 
@@ -636,6 +708,21 @@ local function Build(parentBar)
     EventBus:Register("UPDATE_FACTION",        Refresh)
     EventBus:Register("PLAYER_ENTERING_WORLD", Refresh)
     EventBus:Register("DISPLAY_SIZE_CHANGED",  Refresh)
+
+    -- **低频兜底：这条线该画经验还是声望**。本客户端的事件缺口不止一次（BAG_UPDATE 那条就是），
+    -- "追踪声望一起切不过来"如果只是没发 UPDATE_FACTION，玩家看到的就是"点了没反应"。
+    -- 2 秒对一次模式 / 监视的声望，**只有真的变了才重画** —— 每拍 Apply 会把经验采样灌满重复样本。
+    local pollMode, pollFaction
+    local function PollMode()
+        if not M.active then return end
+        local data = ReadProgress()
+        local m = data and data.mode or "none"
+        local f = data and data.factionID or nil
+        if m == pollMode and f == pollFaction then return end
+        pollMode, pollFaction = m, f
+        Apply()
+    end
+    if ns.Widget then ns.Widget:PollWatch(root, PollMode, 2) end
 
     Apply()
 end
