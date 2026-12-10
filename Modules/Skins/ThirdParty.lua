@@ -197,6 +197,21 @@ local function SwapWhisperIcon(info)
     return icon
 end
 
+--- 通知钮的两态色：有新密语红、平时主体色。
+--- 判据读插件自己在 `OnListUpdate` 里写的 `button.name`（有消息 = 发信人名，没有 = nil；只读，不写它的字段）。
+--- 不用 `IsDesaturated` 判 —— 为了让顶点色生效我们得一直把它压成 false，那样就再也读不回状态了。
+--- 涂色前必须 `SetDesaturated(false)`：它"没消息"时会写成 true，灰色会把主题色一起吃掉。
+local function NotifyTint()
+    local button = rawget(_G, "WhisperPopNotifyButton")
+    local icon = button and Marked(button, "tpIcon")
+    if not icon then return end
+    pcall(icon.SetDesaturated, icon, false)
+    local key = (button.name ~= nil) and "danger" or "border"
+    if Marked(button, "tpIconTint") == key then return end
+    Mark(button, "tpIconTint", key)
+    TintTexture(icon, key)
+end
+
 --- 主题切换时只有染色的那颗要重涂（通知钮的亮/灰由插件自己管，插一脚会打架）。
 local function TintWhisperIcons()
     for i = 1, #WP_ICONS do
@@ -207,6 +222,9 @@ local function TintWhisperIcons()
             if icon then TintTexture(icon, info.tint) end
         end
     end
+    -- 主题色换了 ⇒ 通知钮的缓存色作废，下一拍按当前有无消息重涂。
+    local notify = rawget(_G, "WhisperPopNotifyButton")
+    if notify then Mark(notify, "tpIconTint", false) end
 end
 
 local function SkinWhisperPop()
@@ -237,6 +255,12 @@ local function SkinWhisperPop()
     end)
     -- 底铺完之后再换图标：stripStates 要跳过 HoverHighlight 自己那张（带 art 标记），顺序反了会把它压掉。
     for i = 1, #WP_ICONS do SwapWhisperIcon(WP_ICONS[i]) end
+    -- 通知钮的两态色：插件在自己的事件里切换状态，我们只能读回来再涂（0.2s，比它 0.5s 的闪烁快一拍）。
+    local notify = Skin:Need("WhisperPopNotifyButton")
+    if notify then
+        NotifyTint()
+        if Widget.PollWatch then Widget:PollWatch(notify, NotifyTint, 0.2) end
+    end
     -- 主题重涂要单独一个 owner：`Skin:OnTheme` 按 owner 建索引，同一 owner 再登记会顶掉上一个回调。
     local iconOwner = Skin:Need("WhisperPopFrameConfig") or Skin:Need("WhisperPopNotifyButton")
     if iconOwner and not Marked(iconOwner, "tpThemeWhisperIcon") then
