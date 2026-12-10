@@ -127,6 +127,8 @@ local WP_ARROWS = {
     "WhisperPopScrollingMessageFrameButtonEnd",
 }
 
+local WP_ICON_BUTTONS = { "WhisperPopFrameConfig", "WhisperPopNotifyButton" }
+
 --- 它的关闭钮没有原图，就是一个 "×" 字串（常态 + HIGHLIGHT 两份）：保留字形、染主题色。
 local function SkinWhisperClose(close)
     if not close then return end
@@ -147,6 +149,64 @@ local function TintWhisperSelection()
     if not hl or type(hl.SetColorTexture) ~= "function" then return end
     local r, g, b = Palette("edge")
     if r then pcall(hl.SetColorTexture, hl, r, g, b, 0.22) end
+end
+
+--- 自带图标换我们的：它的两颗图标都是暴雪彩色件 —— 设置钮是工程学锤子（`Trade_Engineering`）、
+--- 通知钮是信件（`INV_Letter_05`），和整窗的细线单色完全两套画风。
+--- 做法是**只换贴图**，不压原图、不剥三态：通知钮靠 `icon` 的 Show/Hide 闪烁 + `SetDesaturated`
+--- 表达"有没有新密语"（NotifyButton.lua 的两处切换），压掉图标等于把这条语义一起删了。
+local WP_ICONS = {
+    -- 主窗左上的设置钮：按钮 19px、图标同尺寸铺满，我们的件是细线，缩到 13 居中才不会显粗。
+    { button = "WhisperPopFrameConfig", key = "monet_gear", size = 13, tint = "bright", stripStates = true },
+    -- 通知钮：20px，闪烁 / 灰化两态由它自己切 ⇒ 不染色，单色件天然"亮 = 有新密语、灰 = 没有"。
+    { button = "WhisperPopNotifyButton", key = "monet_info", size = 15 },
+}
+
+local function SwapWhisperIcon(info)
+    local button = Skin:Need(info.button)
+    if not button then return end
+
+    local icon = Marked(button, "tpIcon")
+    if not icon then
+        -- `button.icon` 是它自己 CreateTexture 的 ARTWORK：读字段、调它的方法，不往对象上写字段。
+        icon = button.icon
+        if not icon or type(icon.SetTexture) ~= "function" then return end
+        Mark(button, "tpIcon", icon)
+        pcall(icon.SetTexture, icon, ns.Media:Texture(info.key))
+        pcall(icon.SetTexCoord, icon, 0, 1, 0, 1)   -- 原图内缩过 8%（切到图标内的方块），我们的件要整张
+        pcall(icon.SetSize, icon, info.size, info.size)
+        pcall(icon.ClearAllPoints, icon)
+        pcall(icon.SetPoint, icon, "CENTER")
+
+        -- 设置钮的悬停 / 按下是暴雪的两张方图（`ButtonHilight-Square`、`UI-Quickslot-Depress`），
+        -- 方角压在圆钮上很脏；悬停改由 HoverHighlight 表达（它在 IconButton 里已经铺过）。
+        if info.stripStates then
+            local okR, regs = pcall(function() return { button:GetRegions() } end)
+            if okR then
+                for i = 1, #regs do
+                    local reg = regs[i]
+                    if reg ~= icon and KindOf(reg) == "Texture" and not Marked(reg, "art") then
+                        pcall(reg.SetAlpha, reg, 0)
+                    end
+                end
+            end
+        end
+    end
+
+    if info.tint then TintTexture(icon, info.tint) end
+    return icon
+end
+
+--- 主题切换时只有染色的那颗要重涂（通知钮的亮/灰由插件自己管，插一脚会打架）。
+local function TintWhisperIcons()
+    for i = 1, #WP_ICONS do
+        local info = WP_ICONS[i]
+        if info.tint then
+            local button = rawget(_G, info.button)
+            local icon = button and Marked(button, "tpIcon")
+            if icon then TintTexture(icon, info.tint) end
+        end
+    end
 end
 
 local function SkinWhisperPop()
@@ -175,6 +235,14 @@ local function SkinWhisperPop()
     M:Controls({ "WhisperPopFrameConfig" }, function(button)
         IconButton(button)
     end)
+    -- 底铺完之后再换图标：stripStates 要跳过 HoverHighlight 自己那张（带 art 标记），顺序反了会把它压掉。
+    for i = 1, #WP_ICONS do SwapWhisperIcon(WP_ICONS[i]) end
+    -- 主题重涂要单独一个 owner：`Skin:OnTheme` 按 owner 建索引，同一 owner 再登记会顶掉上一个回调。
+    local iconOwner = Skin:Need("WhisperPopFrameConfig") or Skin:Need("WhisperPopNotifyButton")
+    if iconOwner and not Marked(iconOwner, "tpThemeWhisperIcon") then
+        Mark(iconOwner, "tpThemeWhisperIcon", true)
+        Skin:OnTheme(TintWhisperIcons, iconOwner)
+    end
 
     for i = 1, #WP_ARROWS do
         local button = Skin:Need(WP_ARROWS[i])
@@ -425,7 +493,7 @@ end
 
 M:Panel("whisperpop", {
     label = "WhisperPop 密语", group = GROUP, apply = SkinWhisperPop, addons = { WhisperPop = true },
-    frames = { WP_WINDOWS, "WhisperPopMessageFrameProtectCheck", "WhisperPopFrameConfig", WP_ARROWS },
+    frames = { WP_WINDOWS, "WhisperPopMessageFrameProtectCheck", WP_ICON_BUTTONS, WP_ARROWS },
 })
 
 M:Panel("postal", {
