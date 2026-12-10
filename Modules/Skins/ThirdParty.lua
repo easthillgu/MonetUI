@@ -156,10 +156,10 @@ end
 --- 做法是**只换贴图**，不压原图、不剥三态：通知钮靠 `icon` 的 Show/Hide 闪烁 + `SetDesaturated`
 --- 表达"有没有新密语"（NotifyButton.lua 的两处切换），压掉图标等于把这条语义一起删了。
 local WP_ICONS = {
-    -- 主窗左上的设置钮：按钮 19px、图标同尺寸铺满，我们的件是细线，缩到 13 居中才不会显粗。
-    { button = "WhisperPopFrameConfig", key = "monet_gear", size = 13, tint = "bright", stripStates = true },
+    -- 主窗左上的设置钮：按钮 19px、图标同尺寸铺满，我们的件是细线，留 2px 边距（17）最接近原图观感。
+    { button = "WhisperPopFrameConfig", key = "monet_gear", size = 17, tint = "bright", stripStates = true },
     -- 通知钮：20px，闪烁 / 灰化两态由它自己切 ⇒ 不染色，单色件天然"亮 = 有新密语、灰 = 没有"。
-    { button = "WhisperPopNotifyButton", key = "monet_info", size = 15 },
+    { button = "WhisperPopNotifyButton", key = "monet_info", size = 17 },
 }
 
 local function SwapWhisperIcon(info)
