@@ -20,4 +20,7 @@
     <!-- 第三方插件（Auctionator / Dungeon Master / Postal / Questie / WhisperPop）：
          只碰插件自己的框，不钩它们的方法槽；面板登记在「第三方插件」组里。 -->
     <Script file="ThirdParty.lua"/>
+    <!-- BOSS 计时条：DBM 按名字扫 DBT_Bar_<n>；BigWigs 走官方 BigWigsAPI:RegisterBarStyle。
+         两个插件没装时整档是空操作。 -->
+    <Script file="BossMods.lua"/>
 </Ui>
