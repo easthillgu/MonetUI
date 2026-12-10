@@ -156,10 +156,14 @@ end
 --- 做法是**只换贴图**，不压原图、不剥三态：通知钮靠 `icon` 的 Show/Hide 闪烁 + `SetDesaturated`
 --- 表达"有没有新密语"（NotifyButton.lua 的两处切换），压掉图标等于把这条语义一起删了。
 local WP_ICONS = {
-    -- 主窗左上的设置钮：按钮 19px、图标同尺寸铺满，我们的件是细线，留 2px 边距（17）最接近原图观感。
-    { button = "WhisperPopFrameConfig", key = "monet_gear", size = 17, tint = "bright", stripStates = true },
+    -- 两张自绘件都是 64×64 画布、图形只占中间约 36%（实测 bbox 0.31..0.69）。不裁 texcoord 的话，
+    -- 写 17px 实际只画出 6px 的形状 —— 这才是"图标显得小"的根因，也是红色看不出来的原因。
+    -- 主窗左上的设置钮：按钮 19px，图标按 17 铺（留 1px 边）。
+    { button = "WhisperPopFrameConfig", key = "monet_gear", size = 17,
+      coord = { 0.30, 0.70, 0.30, 0.70 }, tint = "bright", stripStates = true },
     -- 通知钮：20px，闪烁 / 灰化两态由它自己切 ⇒ 不染色，单色件天然"亮 = 有新密语、灰 = 没有"。
-    { button = "WhisperPopNotifyButton", key = "monet_info", size = 17 },
+    { button = "WhisperPopNotifyButton", key = "monet_info", size = 17,
+      coord = { 0.30, 0.70, 0.30, 0.70 } },
 }
 
 local function SwapWhisperIcon(info)
@@ -173,7 +177,12 @@ local function SwapWhisperIcon(info)
         if not icon or type(icon.SetTexture) ~= "function" then return end
         Mark(button, "tpIcon", icon)
         pcall(icon.SetTexture, icon, ns.Media:Texture(info.key))
-        pcall(icon.SetTexCoord, icon, 0, 1, 0, 1)   -- 原图内缩过 8%（切到图标内的方块），我们的件要整张
+        local c = info.coord
+        if c then
+            pcall(icon.SetTexCoord, icon, c[1], c[2], c[3], c[4])
+        else
+            pcall(icon.SetTexCoord, icon, 0, 1, 0, 1)   -- 原图内缩过 8%（切到图标内的方块），我们的件要整张
+        end
         pcall(icon.SetSize, icon, info.size, info.size)
         pcall(icon.ClearAllPoints, icon)
         pcall(icon.SetPoint, icon, "CENTER")
