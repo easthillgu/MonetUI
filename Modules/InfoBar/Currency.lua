@@ -368,14 +368,35 @@ function C:IconOf(entry)
     return (icon and icon > 0) and icon or nil
 end
 
+-- 金币独立块使用完整的金/银/铜分段显示；不要压缩成单一最高单位。
+function C:GoldBarText(entry)
+    if type(entry) ~= "table" or not entry.isGold then return nil end
+    local copper = Num(entry.quantity)
+    if not copper then return nil end
+    copper = math.floor(copper)
+    local gold = math.floor(copper / 10000)
+    local silver = math.floor(copper / 100) % 100
+    local small = copper % 100
+    local parts = {}
+    if gold > 0 then parts[#parts + 1] = "|cFFFFD700" .. gold .. "金|r" end
+    if silver > 0 or gold > 0 then parts[#parts + 1] = "|cFFC0C0C0" .. silver .. "银|r" end
+    parts[#parts + 1] = "|cFFB87333" .. small .. "铜|r"
+    return "|T" .. tostring(GOLD_ICON) .. ":12:12:0:0|t " .. table.concat(parts, " ")
+end
+
 --- 条身只读前 N 项（N = currencyMax），多出来的折成 "+k"，不把整条撑爆。
 function C:BarText(entries)
     local max = self:MaxOnBar()
     local parts = {}
     for i = 1, math.min(#entries, max) do
         local entry = entries[i]
-        parts[#parts + 1] = string.format("%s %s", entry.name,
-            entry.display or self:FormatQuantity(entry.quantity))
+        local icon = self:IconOf(entry)
+        local quantity = entry.display or self:FormatQuantity(entry.quantity)
+        -- 图标本身携带暴雪货币的彩色美术；数量再用轻微语义色区分金币/代币，
+        -- 名称留给鼠标提示，避免条身文字过长。
+        local color = entry.isGold and "ffd700" or "7fdfff"
+        local iconText = icon and ("|T" .. tostring(icon) .. ":12:12:0:0|t ") or ""
+        parts[#parts + 1] = iconText .. "|cFF" .. color .. tostring(quantity) .. "|r"
     end
     local more = #entries - max
     if more > 0 then parts[#parts + 1] = string.format("+%d", more) end

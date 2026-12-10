@@ -92,6 +92,11 @@ local function OpenFriends()
     if type(fn) == "function" then fn() end
 end
 
+-- 公会有原生微按钮，走安全代点坞；不能复用 ToggleFriendsFrame。
+local function OpenGuild(anchor)
+    OpenTargeted(anchor, "GuildMicroButton")
+end
+
 local ENTRIES = {
     { label = "背包", luaAction = OpenBags },
     { label = "地图", luaAction = OpenMap },
@@ -109,6 +114,7 @@ M.actions = {
     dock     = OpenMicroDock,
     character = OpenCharacter, -- 微菜单自用；信息栏「耐久」格 11-10 起只读，不再代点这里
     friends  = OpenFriends,    -- 信息栏"好友"格：直开社交窗（作者批准的例外，见 OpenFriends 头注）
+    guild    = OpenGuild,      -- 信息栏"公会"格：安全代点原生公会微按钮
 }
 
 --- 普通面板只实现 `luaAction`（纯 C_* API / 我们自己的模块），安全代点只归独立载体；

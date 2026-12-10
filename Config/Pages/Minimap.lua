@@ -6,6 +6,7 @@ local SimpleConfig = ns.Config
 -- C2 搜索别名：键必须是下面行工厂的标签原文。
 SimpleConfig:SetKeywords("minimap", {
     ["悬停小地图时显示区域名"] = "小地图 区域名 地名 悬停",
+    ["世界地图显示未探索区域"] = "世界地图 揭示 战争迷雾 未探索 reveal",
     ["战区时区域名染成危险色"] = "战区 危险 区域名 颜色",
     ["滚轮缩放（方形地图四角也够得到）"] = "滚轮 缩放 放大 缩小",
     ["右键小地图打开微型菜单"] = "右键 微型菜单 小菜单 快捷",
@@ -31,6 +32,7 @@ SimpleConfig:AddPage({ key = "minimap", title = "小地图", build = function()
     local SetRefreshZonePreview = ctx.SetRefreshZonePreview
     local content, row, sec
     local minimap = ns:GetModule("Minimap")
+    local worldMap = ns:GetModule("Map")
     if minimap then
         sec, content, row = BeginPage("minimap", "小地图")
 
@@ -40,6 +42,12 @@ SimpleConfig:AddPage({ key = "minimap", title = "小地图", build = function()
         end
 
         Group(content, row, "地图交互")
+
+        if worldMap then
+            MakeCheckbox(content, "世界地图显示未探索区域", row(T.rowH),
+                Bind("map.reveal", { apply = function() if worldMap.Apply then worldMap:Apply() end end }))
+            Hint(content, row, "仅隐藏本地世界地图的探索遮罩，不修改角色探索状态或成就。")
+        end
 
         MakeCheckbox(content, "悬停小地图时显示区域名", row(T.rowH),
             Bind("minimap.zoneText", { apply = RefreshMinimap }))

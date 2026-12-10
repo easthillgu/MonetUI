@@ -16,6 +16,7 @@ local EventBus = ns.EventBus
 local Mover    = ns.Mover
 
 local M = { name = "GroupFrames" }
+local Blizzard = ns:GetModule("UnitFrames")
 
 local PARTY_UNITS    = 5   -- 自己 + 小队 1..4
 local RAID_GROUPS    = 8
@@ -1107,20 +1108,10 @@ end
 --- 不挂 OnShow、不写字段（理由见上面的 Park）。框体仍算"显示"，语义上最接近"玩家把它调成透明"。
 --- 若退出编辑模式再报 oldR 比较错，把 `groupFrames.hideBlizzard` 关掉即可退回"完全放手"，不需要改代码。
 local function SetBlizzardHidden(cfg, partyActive, raidActive)
-    local hide = not (cfg and cfg.hideBlizzard == false)
-    local groups = BLIZZARD_GROUP_FRAMES
-
-    if not hide then
-        for _, name in ipairs(groups.party) do UnparkGroup(_G[name]) end
-        for _, name in ipairs(groups.raid)  do UnparkGroup(_G[name]) end
-        return
-    end
-
-    for _, name in ipairs(groups.party) do
-        if partyActive then ParkGroup(_G[name]) else UnparkGroup(_G[name]) end
-    end
-    for _, name in ipairs(groups.raid) do
-        if raidActive then ParkGroup(_G[name]) else UnparkGroup(_G[name]) end
+    -- 实际的暴雪框体处理集中在 UnitFrames/Blizzard.lua；这里保留兼容入口，
+    -- 让 Apply/SetEnabled 的旧调用点不再直接遍历暴雪对象。
+    if Blizzard and type(Blizzard.ReapplyBlizzardGroupFrames) == "function" then
+        Blizzard:ReapplyBlizzardGroupFrames()
     end
 end
 
@@ -1133,6 +1124,10 @@ end
 --- LoD 补做：Blizzard_CompactRaidFrames 可能在登录后才加载，且加载时会把框换成新对象（"藏一次 + 盯 OnShow"永远漏）。
 --- Park/Starve 都幂等（弱键旁表守卫），三个时机各补一次只是两次查表。
 local function ReparkBlizzardGroups()
+    if Blizzard and type(Blizzard.ReapplyBlizzardGroupFrames) == "function" then
+        Blizzard:ReapplyBlizzardGroupFrames()
+        return
+    end
     local cfg = Config()
     if not cfg then return end
     local partyCfg, raidCfg = cfg.party, cfg.raid
@@ -1144,6 +1139,17 @@ local function ReparkBlizzardGroups()
         party ~= nil and partyCfg.enabled ~= false,
         raid ~= nil and raidCfg.enabled ~= false)
     MarkMuteDirty()   -- 刚重扫过一遍整树；LoD/换区后再让 ticker 补一次 LoD 后建的子件
+end
+
+-- 编辑模式完成一次布局提交后，会在同一轮里重新锚定根框、重建部分成员
+-- 装饰和选中高亮。事件本身早于所有延迟创建完成，所以分三拍复核；只做
+-- 已有的幂等 ParkGroup 路径，不碰编辑模式驱动/管理器，也不写暴雪对象字段。
+local function ReparkAfterEditMode()
+    ReparkBlizzardGroups()
+    if type(_G.C_Timer) ~= "table" or type(_G.C_Timer.After) ~= "function" then return end
+    _G.C_Timer.After(0, ReparkBlizzardGroups)
+    _G.C_Timer.After(0.1, ReparkBlizzardGroups)
+    _G.C_Timer.After(0.5, ReparkBlizzardGroups)
 end
 
 --- 受限窗口（战斗为主）里名册变过 → 解禁后补配（白框症状见 ReconfigureHeader）。
@@ -1630,10 +1636,6 @@ function M:RegisterEvents()
         M:RefreshAll()
         ReparkBlizzardGroups()
     end)
-    EventBus:Register("ZONE_CHANGED_NEW_AREA", function() ReparkBlizzardGroups() end)
-    EventBus:Register("ADDON_LOADED", function(_, name)
-        if name == "Blizzard_CompactRaidFrames" then ReparkBlizzardGroups() end
-    end)
     -- 脱战：战斗里被跳过的 alpha / 鼠标压制在这里补做（受保护框战斗中写不了）。
     EventBus:Register("PLAYER_REGEN_ENABLED", function() MarkMuteDirty() end)
     -- 白框补配：受限窗口里名册变过 → 解禁后翻 startingIndex 强制安全头重跑 configureChildren。
@@ -1662,6 +1664,19 @@ function M:RegisterEvents()
 end
 
 function M:Initialize()
+    if Blizzard and type(Blizzard.ConfigureBlizzardGroupFrames) == "function" then
+        Blizzard:ConfigureBlizzardGroupFrames({
+            state = function()
+                local cfg = Config() or {}
+                local partyCfg, raidCfg = cfg.party, cfg.raid
+                local enabled = not (type(ns.IsModuleEnabled) == "function" and ns:IsModuleEnabled("GroupFrames") == false)
+                local hide = cfg.hideBlizzard ~= false
+                return enabled, hide,
+                    partyCfg and partyCfg.enabled ~= false,
+                    raidCfg and raidCfg.enabled ~= false
+            end,
+        })
+    end
     self:RegisterEvents()
     self:Apply()
 end

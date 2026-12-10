@@ -15,5 +15,6 @@
     <Script file="Social.lua"/>
     <Script file="Trade.lua"/>
     <Script file="System.lua"/>
+    <Script file="Deep.lua"/>
     <Script file="Forever.lua"/>
 </Ui>

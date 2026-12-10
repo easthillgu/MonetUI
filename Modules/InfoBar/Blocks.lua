@@ -37,6 +37,7 @@ local CLICK_HINT = {
     bags      = "左键开关背包",
     settings  = "打开设置",
     friends   = "打开好友列表",
+    guild     = "打开公会界面",
     dock      = "打开快捷入口（角色 / 任务 / 天赋 …）",
 }
 
@@ -91,7 +92,9 @@ local function GoldUpdate(block)
     end
     lastMoney = now
 
-    M:SetText(block, FormatMoney(now))
+    local currency = M.Currency
+    local entry = currency and currency:GoldEntry()
+    M:SetText(block, (currency and currency:GoldBarText(entry)) or FormatMoney(now))
 end
 
 local function GoldTooltip()
@@ -384,18 +387,28 @@ end
 local function SystemUpdate(block)
     local parts = {}
 
+    local function Paint(text, color)
+        return "|cFF" .. color .. tostring(text) .. "|r"
+    end
+
     local clock = LocalClock()
-    if clock then parts[#parts + 1] = clock end
+    if clock then parts[#parts + 1] = Paint(clock, "8FD8FF") end
 
     local latency = Latency()
-    if latency then parts[#parts + 1] = string.format("%dms", latency) end
+    if latency then
+        local color = latency <= 80 and "75E6A5" or (latency <= 180 and "FFD36A" or "FF7C7C")
+        parts[#parts + 1] = Paint(string.format("%dms", latency), color)
+    end
 
     local fps = Framerate()
-    if fps then parts[#parts + 1] = string.format("%d FPS", fps) end
+    if fps then
+        local color = fps >= 60 and "75E6A5" or (fps >= 30 and "FFD36A" or "FF7C7C")
+        parts[#parts + 1] = Paint(string.format("%d FPS", fps), color)
+    end
 
     -- Summing every addon takes a real pass, so it is cached and only redone every fifth tick (see SystemOnUpdate).
     if block.memory then
-        parts[#parts + 1] = string.format("%.1fM", block.memory / 1024)
+        parts[#parts + 1] = Paint(string.format("%.1fM", block.memory / 1024), "D4B5FF")
     end
 
     M:SetText(block, table.concat(parts, " · "))
@@ -635,7 +648,7 @@ M:RegisterBlock({
     events   = { "PLAYER_GUILD_UPDATE", "GUILD_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD" },
     update   = GuildUpdate,
     tooltip  = GuildTooltip,
-    onClick  = BlockClick("friends"),   -- 社交窗（公会页）；与好友格同一个动作，不新增暴雪 Lua 调用
+    onClick  = BlockClick("guild"),     -- 定向代点 GuildMicroButton，不能复用好友动作
 })
 
 -- =========================================================================

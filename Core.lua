@@ -314,6 +314,7 @@ local DEFAULTS = {
         percent   = 100,
         questBlob = true,
         hover     = true,
+        reveal    = false,
     },
     -- Info bar (信息栏, Modules/InfoBar): 屏幕边缘一条全宽数据带。anchorTop 贴顶（避开底部动作条），
     -- height 带高（14 容 12px 字），mouseover 悬停才显（系统块 position="CENTER" + always=true 常亮），

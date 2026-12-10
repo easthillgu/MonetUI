@@ -12,6 +12,122 @@ local FFD, GetFFD = ns:NewFrameData()
 local M = ns:GetModule("UnitFrames")
 if not M then return end
 
+-- 小队/团队原生框体的统一收口。Groups.lua 只提供“自绘框是否启用”的状态，
+-- 所有暴雪对象的遍历、压制和编辑模式后的复核都在这里完成，避免其它模块各自
+-- 猜测 CompactPartyFrame / PartyFrame 的生命周期。
+local GROUP_ROOTS = {
+    party = { "CompactPartyFrame", "PartyFrame" },
+    raid  = { "CompactRaidFrameContainer", "CompactRaidFrameManager" },
+}
+local groupState
+local groupParked = setmetatable({}, { __mode = "k" })
+local groupStarved = setmetatable({}, { __mode = "k" })
+local groupPending = setmetatable({}, { __mode = "k" })
+local groupTicker
+
+local function GroupRestricted()
+    if type(ns.CanRunProtectedWork) == "function" then return not ns:CanRunProtectedWork() end
+    if type(ns.IsRestricted) == "function" then return ns:IsRestricted() end
+    return InCombatLockdown and InCombatLockdown() or false
+end
+
+local function IsGroupMember(frame)
+    return type(frame) == "table" and (frame.optionTable ~= nil or type(frame.unit) == "string")
+end
+
+local function GroupChildren(frame)
+    if not frame or type(frame.GetChildren) ~= "function" then return nil end
+    local ok, children = ns.Widget:ChildrenOf(frame)
+    return ok and children or nil
+end
+
+local function GroupWalk(frame, alpha, mouse, depth)
+    if not frame or IsGroupMember(frame) then return end
+    if not GroupRestricted() then
+        if frame.SetAlpha then pcall(frame.SetAlpha, frame, alpha) end
+        if frame.EnableMouse then pcall(frame.EnableMouse, frame, mouse) end
+        if frame.EnableMouseMotion then pcall(frame.EnableMouseMotion, frame, mouse) end
+        if frame.GetRegions then
+            local ok, regions = pcall(function() return { frame:GetRegions() } end)
+            if ok then for i = 1, #regions do if regions[i].SetAlpha then pcall(regions[i].SetAlpha, regions[i], alpha) end end end
+        end
+    end
+    if depth >= 4 then return end
+    local children = GroupChildren(frame)
+    if children then for i = 1, #children do GroupWalk(children[i], alpha, mouse, depth + 1) end end
+end
+
+local function GroupParkGeometry(frame)
+    if GroupRestricted() then groupPending[frame] = true; return end
+    if frame.ClearAllPoints then pcall(frame.ClearAllPoints, frame) end
+    if frame.SetPoint then pcall(frame.SetPoint, frame, "TOPLEFT", "UIParent", "BOTTOMRIGHT", 1, -1) end
+    if frame.EnableMouse then pcall(frame.EnableMouse, frame, false) end
+    if frame.EnableMouseMotion then pcall(frame.EnableMouseMotion, frame, false) end
+    groupPending[frame] = nil
+end
+
+local function GroupApplyRoot(frame, hide)
+    if not frame then return end
+    if hide then
+        groupParked[frame] = true
+        pcall(frame.SetAlpha, frame, 0)
+        if not groupStarved[frame] then
+            groupStarved[frame] = true
+            pcall(frame.UnregisterAllEvents, frame)
+        end
+        GroupWalk(frame, 0, false, 0)
+        GroupParkGeometry(frame)
+    elseif groupParked[frame] then
+        groupParked[frame] = nil
+        groupPending[frame] = nil
+        if not GroupRestricted() then
+            GroupWalk(frame, 1, true, 0)
+            pcall(frame.SetAlpha, frame, 1)
+            pcall(frame.Show, frame)
+        end
+    end
+end
+
+local function GroupReapply()
+    if type(groupState) ~= "function" then return end
+    local ok, enabled, hide, partyActive, raidActive = pcall(groupState)
+    if not ok then return end
+    if enabled == false then hide = false end
+    for _, name in ipairs(GROUP_ROOTS.party) do GroupApplyRoot(_G[name], hide and partyActive) end
+    for _, name in ipairs(GROUP_ROOTS.raid) do GroupApplyRoot(_G[name], hide and raidActive) end
+end
+
+function M:ReapplyBlizzardGroupFrames()
+    GroupReapply()
+end
+
+local function GroupEditModeRefresh()
+    GroupReapply()
+    if type(_G.C_Timer) ~= "table" or type(_G.C_Timer.After) ~= "function" then return end
+    _G.C_Timer.After(0, GroupReapply)
+    _G.C_Timer.After(0.1, GroupReapply)
+    _G.C_Timer.After(0.5, GroupReapply)
+end
+
+function M:ConfigureBlizzardGroupFrames(provider)
+    groupState = provider and provider.state or nil
+    if groupTicker then ns.Scheduler:Unregister(groupTicker); groupTicker = nil end
+    if not groupState then return end
+    GroupReapply()
+    if ns.EventBus then
+        ns.EventBus:Register("EDIT_MODE_LAYOUTS_UPDATED", GroupEditModeRefresh)
+        ns.EventBus:Register("COMPACT_UNIT_FRAME_PROFILES_LOADED", GroupReapply)
+        ns.EventBus:Register("RAID_ROSTER_UPDATE", GroupReapply)
+        ns.EventBus:Register("ZONE_CHANGED_NEW_AREA", GroupReapply)
+        ns.EventBus:Register("PLAYER_ENTERING_WORLD", GroupReapply)
+        ns.EventBus:Register("ADDON_LOADED", function(_, name) if name == "Blizzard_CompactRaidFrames" then GroupReapply() end end)
+        ns.EventBus:Register("MONETUI_RESTRICTION_CHANGED", GroupReapply)
+    end
+    if ns.Scheduler and ns.Scheduler.Every then
+        groupTicker = ns.Scheduler:Every(1000, GroupReapply, "通用:暴雪队伍框压制")
+    end
+end
+
 -- Frame globals are PlayerFrame / TargetFrame / ... not unit.."Frame"; look them up explicitly.
 local BLIZZARD_FRAMES = {
     player       = "PlayerFrame",

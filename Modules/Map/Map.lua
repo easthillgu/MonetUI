@@ -52,6 +52,7 @@ local function DB()
     if m.percent > MAX_PCT then m.percent = MAX_PCT end
     if m.questBlob == nil then m.questBlob = true end
     if m.hover == nil then m.hover = true end
+    if m.reveal == nil then m.reveal = false end
     return m
 end
 
@@ -71,6 +72,31 @@ end
 
 local function MapFrame()
     return _G.WorldMapFrame
+end
+
+-- 战争迷雾是 MapExplorationPin 的覆盖层；这里只改变本地画面，
+-- 不写角色探索状态，也不会伪造探索成就。
+local revealAlpha = setmetatable({}, { __mode = "k" })
+local function ApplyReveal(on)
+    local wm = MapFrame()
+    if not wm or type(wm.EnumeratePinsByTemplate) ~= "function" then return 0 end
+    local n = 0
+    pcall(function()
+        for pin in wm:EnumeratePinsByTemplate("MapExplorationPinTemplate") do
+            n = n + 1
+            if on then
+                if revealAlpha[pin] == nil and type(pin.GetAlpha) == "function" then
+                    local ok, alpha = pcall(pin.GetAlpha, pin)
+                    if ok and type(alpha) == "number" then revealAlpha[pin] = alpha end
+                end
+                pcall(pin.SetAlpha, pin, 0)
+            elseif revealAlpha[pin] ~= nil then
+                pcall(pin.SetAlpha, pin, revealAlpha[pin])
+                revealAlpha[pin] = nil
+            end
+        end
+    end)
+    return n
 end
 
 local function IsMaximized(wm)
@@ -399,6 +425,7 @@ local function ApplyAll()
         if not M.active then return end
         ApplyScale()
         RefreshBlobs()
+        ApplyReveal(On() and DB().reveal)
         SyncGrip()
     end
     if after then pcall(after, 0, run) else run() end
@@ -422,6 +449,7 @@ local function MapTick()
         return
     end
     RefreshBlobs()
+    ApplyReveal(On() and DB().reveal)
     SyncGrip()
 end
 
@@ -458,11 +486,23 @@ function M:Initialize()
     end
 end
 
+function M:Apply()
+    Ensure()
+    ApplyAll()
+end
+
+function M:SetReveal(enabled)
+    DB().reveal = enabled and true or false
+    Ensure()
+    ApplyReveal(On() and DB().reveal)
+end
+
 function M:SetEnabled(value)
     if not value then
         -- 关掉时把缩放与区域强化都还原，别把玩家留在一个 120% 的地图上
         SetMapScale(MapScale(100))
         if blobApplied then ApplyQuestBlobs(false) end
+        ApplyReveal(false)
         if grip then grip:Hide() end
     else
         ApplyAll()
@@ -479,6 +519,16 @@ end
 
 function M:HandleCommand(rest)
     local sub = string.lower((rest or ""):match("^%s*(%S*)") or "")
+    if sub == "reveal" then
+        local value = string.lower((rest or ""):match("^%s*%S+%s*(%S*)") or "")
+        if value == "on" or value == "1" or value == "true" then
+            self:SetReveal(true)
+        elseif value == "off" or value == "0" or value == "false" then
+            self:SetReveal(false)
+        end
+        ns:Print("世界地图揭示：" .. (DB().reveal and "开启" or "关闭") .. "（/reload 后仍保留）")
+        return true
+    end
     if sub ~= "" and sub ~= "probe" and sub ~= "diag" and sub ~= "diagnose" then return false end
 
     local wm = MapFrame()
@@ -489,6 +539,7 @@ function M:HandleCommand(rest)
     ns:Print("特性：缩放=" .. tostring(On()) .. "（" .. DB().percent .. "%）"
         .. " | 任务区域强化=" .. tostring(DB().questBlob)
         .. " | 区域等级悬停=" .. tostring(DB().hover)
+        .. " | 地图揭示=" .. tostring(DB().reveal)
         .. " | 悬停层=" .. (hover and "已建" or "未建")
         .. " | 把手=" .. (grip and (grip:IsShown() and "显示" or "隐藏") or "未建"))
     ns:Print("与 OpenMap 冲突：" .. tostring(Conflicting()))
