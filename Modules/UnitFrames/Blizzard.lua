@@ -5,6 +5,7 @@
 local ADDON_NAME, ns = ...
 
 local Widget = ns.Widget
+local Secrets = ns.Secrets
 local Mark   = function(o, k, v) return ns:Mark(o, k, v) end
 local Marked = function(o, k) return ns:Marked(o, k) end
 local FFD, GetFFD = ns:NewFrameData()
@@ -41,8 +42,33 @@ local function GroupChildren(frame)
     return ok and children or nil
 end
 
+-- 紧凑队伍框的选中描边挂在成员按钮自己身上，并设置了 IgnoreParentAlpha；
+-- 因此不能只压容器 alpha。只处理这一个明确的功能贴图，绝不写成员按钮本身或其它血量/文字 region。
+local function GroupMuteSelectionRegion(frame, alpha)
+    if not frame or not frame.GetRegions then return end
+    local ok, regions = pcall(function() return { frame:GetRegions() } end)
+    if not ok or type(regions) ~= "table" then return end
+    for i = 1, #regions do
+        local region = regions[i]
+        local atlas
+        if region and type(region.GetAtlas) == "function" then
+            local got, value = pcall(region.GetAtlas, region)
+            if got and type(value) == "string" and not (Secrets and Secrets.IsSecret and Secrets.IsSecret(value)) then
+                atlas = value
+            end
+        end
+        if atlas == "RaidFrame-TargetFrame" or atlas == "raidframe-targetframe" then
+            pcall(region.SetAlpha, region, alpha)
+        end
+    end
+end
+
 local function GroupWalk(frame, alpha, mouse, depth)
-    if not frame or IsGroupMember(frame) then return end
+    if not frame then return end
+    if IsGroupMember(frame) then
+        if not GroupRestricted() then GroupMuteSelectionRegion(frame, alpha) end
+        return
+    end
     if not GroupRestricted() then
         if frame.SetAlpha then pcall(frame.SetAlpha, frame, alpha) end
         if frame.EnableMouse then pcall(frame.EnableMouse, frame, mouse) end
