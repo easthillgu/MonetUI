@@ -1779,7 +1779,7 @@ function Widget:Icon(parent, size, layer, sublevel)
 end
 
 --- A FontString using the addon fonts.
--- @param key font key in Media.font ("pixel" / "wenkai" / "cooldown"); @param colorKey "edge" | "neutral" | "highlight" | "border" | "health" | "danger" | {r,g,b}
+-- @param key font key in Media.font ("pixel" / "large" / "cooldown"); @param colorKey "edge" | "neutral" | "highlight" | "border" | "health" | "danger" | {r,g,b}
 -- @param flags 传 Media.fontFlags / outlineFlags（"默认口径"）或不传时按字号换挡；自定义 flags 尊重调用方。
 function Widget:Font(parent, size, key, colorKey, justify, layer, flags)
     local fs = parent:CreateFontString(nil, layer or "OVERLAY")

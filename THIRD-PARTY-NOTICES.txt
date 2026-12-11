@@ -31,9 +31,14 @@ directory listing on 2026-11-05):
   are recorded in Assets/Fonts/NOTICE.md (section 点阵苹方授权). Shipping it in a
   public release is therefore permitted and needs no replacement. The licence text
   lives in our NOTICE table, not inside the .ttf.
-- LXGWWenKai-Regular.ttf - LXGW WenKai v1.530, Copyright (c) 2021-2026 LXGW
-  (https://github.com/lxgw/LxgwWenKai), SIL Open Font License 1.1, full text shipped
-  as Assets/Fonts/OFL-LXGWWenKai.txt. Used for body text above 14px.
+- Nowar-UI-GB18030.ttf - "有愛銳方 UI GB18030 Condensed Medium" (Nowar Typeface,
+  https://github.com/nowar-fonts), SIL Open Font License 1.1 with Reserved Font
+  Name "Nowar", "有爱", "有愛"; full text shipped as Assets/Fonts/OFL-Nowar.txt.
+  Bundled unmodified from the client's local Fonts folder on 2026-12-11 and used
+  for the large text track (>14px). The reserved names mean a modified copy must
+  be renamed - do not subset or re-hint it in place.
+  LXGWWenKai-Regular.ttf (the previous large-track font) was removed on
+  2026-12-11 together with its OFL text, shrinking the package by 25.9MB.
 - super-effective.ttf - Super Effective v1.0, (c) 2012 The Ender (FontStruct),
   CC BY-SA 3.0 (http://creativecommons.org/licenses/by-sa/3.0/) - attribution
   required, and the font file itself is redistributed under the same license.
@@ -72,8 +77,8 @@ Blizzard.
     ⇒ **可以随公开 Release 分发，转公开前不需要替换**。（本文件此前写的「不可再分发、
     发 Release 前必须换成 OFL 字体」是 11-01 之前的旧口径，2026-11-05 订正 ——
     随包声明与仓库内声明互相矛盾时，玩家读到的是前者，所以这份必须跟着事实改。）
-  * LXGWWenKai-Regular.ttf（霞鹜文楷 v1.530）：SIL OFL 1.1，随包附全文
-    OFL-LXGWWenKai.txt；>14px 正文用它。
+  * Nowar-UI-GB18030.ttf（有愛銳方 UI GB18030 Condensed Medium）：SIL OFL 1.1 +
+    保留字名 Nowar/有爱/有愛，随包附全文 OFL-Nowar.txt；>14px 正文用它，文件原样未改。
   * super-effective.ttf：CC BY-SA 3.0，需署名，字体文件须以同协议分发；倒计时数字专用。
 - 在仓库但**不进包**（Assets-src/Fonts/，部署脚本不拷）：fusion-pixel-12.ttf /
   ark-pixel-12.ttf / zhuque-fangsong.ttf（均 SIL OFL 1.1，作替代候选）。

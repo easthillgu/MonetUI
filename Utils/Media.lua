@@ -14,14 +14,19 @@ Media.texturesDir  = ASSET .. "Textures\\"
 
 -- 字体双轨制：按**字号**换字体与渲染标志，Media:FontFor / FlagsFor / EffectiveFlags 是唯一漏斗
 -- （字号与字体必须同源解析，否则小字号塞楷体会发虚）。
---   ≥12px LXGW WenKai（霞鹜文楷）+ OUTLINE：笔画有粗细与笔锋，抗锯齿才舒展；OFL 1.1 可分发。
+--   >14px 大字轨 + OUTLINE：随包携带的有愛銳方（Nowar）；矢量字体抗锯齿才舒展。
 --   <12px 点阵苹方（PingFangPixel）+ OUTLINE, MONOCHROME 硬边：楷体小字号 + AA 实机发虚（2026-10-28 判例）；
 --        **无授权声明**，只许私有包携带（NOTICE.md 记档），转公开前必须处理。
 --   cooldown 键例外：任何字号都用 super-effective 自己的字体。键与字体一一对应，未知键回落 pixel。
+--- 大字轨字体：**有愛銳方 UI GB18030 Condensed Medium**（Nowar，SIL OFL 1.1，见 OFL-Nowar.txt）。
+-- 2026-12-11 玩家指定换掉霞鹜文楷。必须随包携带，**不能引用游戏根目录 Fonts\**：
+-- 实测 `SetFont("Fonts\\2.ttf")` 在本客户端不报错但拿不到字体（宽度与默认字体一致，GetFileIDFromPath 返回 nil），
+-- 只有 Interface\AddOns\ 下的文件才认。这几个数字是 1.60.1 · 71346 实测。
 Media.font = {
     -- 正文默认字体：点阵苹方（12px 网格，12 号字最清晰）。键名与字体必须一一对应（2026-11-01 玩家定）。
     pixel    = ASSET .. "Fonts\\Pingfangpixel.ttf",
-    wenkai   = ASSET .. "Fonts\\LXGWWenKai-Regular.ttf",
+    -- 大字轨。键名是"轨道"不是字体名（换成有爱后仍叫 large，别再写 wenkai 免得两处漂）。
+    large    = ASSET .. "Fonts\\Nowar-UI-GB18030.ttf",
     cooldown = ASSET .. "Fonts\\super-effective.ttf",
 }
 
@@ -283,12 +288,13 @@ function Media:Font(key)
 end
 
 --- 字体政策（`FontFor` 是唯一执行点）：**冷却时间**是唯一例外，任何字号都用 `Media.font.cooldown`（Super
---- Effective）；**≤ 14px** → Pingfangpixel 硬边；**> 14px** → LXGWWenKai 抗锯齿。即**字号说了算，key 不再
---- 决定字体**（`FontFor("wenkai", 10)` 照样给点阵苹方），保留 key 参数只为 cooldown 例外与"钉死字体"的口子。
+--- Effective）；**≤ 14px** → Pingfangpixel 硬边；**> 14px** → 大字轨（本机是有爱字体，回落文楷）+ 抗锯齿。
+--- 即**字号说了算，key 不再决定字体**（`FontFor("large", 10)` 照样给点阵苹方），保留 key 参数只为 cooldown 例外
+--- 与"钉死字体"的口子。
 function Media:FontFor(key, size)
     size = tonumber(size) or 12
     if key == "cooldown" then return self.font.cooldown end
-    if size > self.sizeThreshold then return self.font.wenkai end
+    if size > self.sizeThreshold then return self.font.large end
     return self.font.pixel
 end
 
@@ -320,4 +326,28 @@ do
             EventBus:Register(event, function() Media:InvalidateMult() end)
         end
     end
+end
+
+--- 登录一次性关掉 UseSlug：它是渲染层的后处理开关，开着时点阵字会被再加工一遍，硬边就发虚。
+-- 只写一次、只写这一个 CVar；顺序按本仓口径 —— 先走 Utils/CVar 的唯一实现（自带 locked/readonly 守卫），
+-- 写不进去再退回 ConsoleExec（部分渲染项走 SetCVar 不落地，控制台命令更直接），最后才裸调 SetCVar。
+-- 本客户端认不出这条 CVar 时不再 ConsoleExec（避免登录喷一行"未知命令"），只留一次静默 pcall。
+do
+    local frame = CreateFrame("Frame")
+    frame:RegisterEvent("PLAYER_LOGIN")
+    frame:SetScript("OnEvent", function(self)
+        self:UnregisterEvent("PLAYER_LOGIN")
+        local CVar = ns.CVar
+        local known = (CVar and CVar.Exists and CVar.Exists("UseSlug")) and true or false
+        local ok = false
+        if known and CVar.Write then
+            ok = CVar.Write("UseSlug", "0", { verify = false })
+        end
+        if not ok and known and _G.ConsoleExec then
+            ok = pcall(_G.ConsoleExec, "UseSlug 0")
+        end
+        if not ok and _G.C_CVar and _G.C_CVar.SetCVar then
+            pcall(_G.C_CVar.SetCVar, "UseSlug", "0")
+        end
+    end)
 end

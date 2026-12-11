@@ -250,7 +250,7 @@ local DEFAULTS = {
         smooth          = true,
         forcePlateSize  = true,
     },
-    -- Blizzard panel beautification (Modules/Skins): each window is a switch under `panels`.  `font` is an optional global override: "off" (Blizzard faces) or "pixel" (dual-track per Media's funnel: WenKai + AA at >=12px, PingFangPixel hard-edged below).
+    -- Blizzard panel beautification (Modules/Skins): each window is a switch under `panels`.  `font` is an optional global override: "off" (Blizzard faces) or "pixel" (dual-track per Media's funnel: Nowar + AA above 14px, PingFangPixel hard-edged at or below).
     skins = {
         font   = "pixel",
         panels = {},

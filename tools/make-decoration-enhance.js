@@ -11,7 +11,7 @@ const { createCanvas, GlobalFonts, loadImage } = require("@napi-rs/canvas");
 
 const ROOT = path.join(__dirname, "..");
 const OUT = path.join(ROOT, "docs", "texture-preview", "decoration-enhance.png");
-GlobalFonts.registerFromPath(path.join(ROOT, "Assets", "Fonts", "LXGWWenKai-Regular.ttf"), "LXGW");
+GlobalFonts.registerFromPath(path.join(ROOT, "Assets", "Fonts", "Nowar-UI-GB18030.ttf"), "LXGW");
 const FONT = "LXGW";
 
 const W = 1320, H = 1320;

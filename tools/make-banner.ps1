@@ -1,4 +1,4 @@
-﻿# 发布徽标合成：图标 + "MonetUI" 横排 → 240×40。
+# 发布徽标合成：图标 + "MonetUI" 横排 → 240×40。
 # 源 = Assets-src/Textures/monet_addon_icon.tga（先用 tools/tga-to-png.js 转 docs/monet_addon_icon.png）。
 # 产出两份：
 #   docs/monet_logo_240x40.png           深青底 + 暖白字（任何背景上都可读，发布页首选）
@@ -10,7 +10,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $iconPath = Join-Path $root "docs\monet_addon_icon.png"
 if (-not (Test-Path $iconPath)) { throw "missing $iconPath -- run: node tools/tga-to-png.js Assets-src/Textures/monet_addon_icon.tga docs/monet_addon_icon.png" }
-$fontPath = Join-Path $root "Assets\Fonts\LXGWWenKai-Regular.ttf"
+$fontPath = Join-Path $root "Assets\Fonts\Nowar-UI-GB18030.ttf"
 
 $W, $H = 240, 40
 $src = [System.Drawing.Image]::FromFile($iconPath)
@@ -24,7 +24,7 @@ try {
     $fmt.LineAlignment = [System.Drawing.StringAlignment]::Center
     $fmt.Alignment = [System.Drawing.StringAlignment]::Near
     $fmt.FormatFlags = [System.Drawing.StringFormatFlags]::NoClip   # 不裁剪，垂直居中按行盒算，肉眼偏了再调 $textDy
-    $textDy = -1                                                    # 光学校正（WenKai 行盒大，居中略偏低）
+    $textDy = -1                                                    # 光学校正（有爱字体行盒大，居中略偏低）
 
     function Render([string]$out, [bool]$withBg, [System.Drawing.Color]$textColor) {
         $bmp = [System.Drawing.Bitmap]::new($W, $H, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)

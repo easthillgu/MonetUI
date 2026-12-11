@@ -161,7 +161,8 @@ MonetUI/
 - **随包第三方组件**保留各自许可：`LibStub`（公有领域）。逐条清单见 [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt)（发行时随包分发），细节见 [`Libs/NOTICE.md`](Libs/NOTICE.md) 与 [`Assets/Fonts/NOTICE.md`](Assets/Fonts/NOTICE.md)。
 - **随包字体**各自授权（随包只有三份，`Assets/Fonts/` 实测）：正文小字轨 `Pingfangpixel.ttf`
   （点阵苹方，**作者 2026-11-01 已授权我们再分发 ⇒ 公开 Release 不需要替换**，条款见
-  `Assets/Fonts/NOTICE.md`）、正文大字 `LXGWWenKai-Regular.ttf`（SIL OFL 1.1，随包附全文）、
+  `Assets/Fonts/NOTICE.md`）、正文大字 `Nowar-UI-GB18030.ttf`（有愛銳方，SIL OFL 1.1 + 保留字名，
+  随包附全文，文件原样未改）、
   倒计时数字 `super-effective.ttf`（CC BY-SA 3.0，需署名）。像素轨替代候选（Fusion / Ark Pixel）
   与朱雀仿宋放在 `Assets-src/Fonts/`，**不进包**；`roadway.ttf` 无授权声明、代码不引用、不分发。
 

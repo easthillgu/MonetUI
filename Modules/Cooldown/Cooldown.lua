@@ -403,9 +403,9 @@ end
 -- 小格子（buff 图标 28px）放不下 5 个字符，颜色 / 放大 / 缩放逻辑完全一样。
 
 --- 矢量字体（要抗锯齿 + OUTLINE 描边）vs 点阵字体（要 MONOCHROME 硬边）。
-local function OutlineFont(key) return key == "wenkai" end
+local function OutlineFont(key) return key == "large" end
 
---- @param font Media.font 的键（"cooldown" 倒计时数字 / "pixel" 点阵 / "wenkai" 文楷）
+--- @param font Media.font 的键（"cooldown" 倒计时数字 / "pixel" 点阵 / "large" 大字轨）
 function M:Attach(cd, size, compact, font)
     if not cd then return nil end
     size = tonumber(size) or BASE_SIZE
