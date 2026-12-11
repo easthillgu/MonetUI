@@ -3,6 +3,54 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.15.0 (2026-12-11)
+
+- Skins: new "third-party addons" group for Auctionator, Dungeon Master, Postal, Questie and
+  WhisperPop — window plates for their main frames plus control-level treatment (Postal's mail
+  buttons and checkboxes, Auctionator's tabs and search box). Each panel follows the theme and is
+  re-checked every three seconds while visible; nothing is written onto those addons' frames and
+  none of their methods are hooked.
+- Skins: DBM and BigWigs boss timers are adopted. DBM's `DBT_Bar_*` frames get our own status bar
+  over the fill (re-applied after every tick, because DBM rewrites its texture and fonts), a
+  repainted background and a 1 px theme border; BigWigs gets an `LSM` status bar and a registered
+  bar style, so the skin wins after each redraw without polling, and the previous bar style is
+  recorded so it can be rolled back.
+- Skins: the character pane, trade window and world map are covered as well. Reused list rows
+  (merchant, mailbox, auction house, group loot) now repaint the moment their content changes
+  instead of waiting for the next poll — a controlled post-hook on the content `Set*` methods only
+  — which also let that poll drop from one second to three.
+- Config: cross-page settings search. Rows register themselves while their page is built;
+  `/mui find` (alias `/mui search`, or the Search button at the bottom of the panel) ranks label
+  over section over page name over alias and lists ten hits; clicking one opens that page and
+  scrolls the row into view. Pages are built lazily, so the target page is created before it is
+  measured.
+- Config: the CVar page lists only the commonly changed entries, supports filtering, and now
+  actually saves. A written value is read back and confirmed, and the module that owns that CVar
+  is told to stand down so it does not write the old value back on the next login; character-scoped
+  CVars that lock after the first write are refused with a message instead of failing silently.
+- New module: world map enhancement. A 50 %–150 % scale handle in the bottom-right corner
+  (right-click resets to 100 %) steps in 5 % and compensates the anchor so the map grows in place;
+  quest area pins get a brighter fill and a thicker outline, restored to the client's values when
+  turned off; hovering anywhere on the map shows the region name, its level range and whether it
+  is explored.
+- New module: merchant assistant — repair all with the cost shown (red when you cannot afford it),
+  sell junk behind a second click within six seconds, and restock the first eight items at their
+  unit price (left click buys one, right click buys five).
+- New tools: auto-upgrade (switch action bar buttons from a low rank to the higher rank you have
+  learned, after combat and never while the cursor holds something), quest dialog keys (space for
+  the main button, 1–9 for numbered options, options labelled in place), zone grouping for the
+  quest tracker (off by default), and enchant marks on the character pane's equipment slots.
+- Info bar: three new read-only blocks — hearthstone cooldown, professions and instance lockout
+  (this client only exposes the current instance's remaining lockout, so that block defaults off).
+- Info bar: at max level the XP line now hands over to reputation. The old test
+  (`UnitXPMax <= 0`) never fires on this client — at 60 it still reports 217400 — so the line stayed
+  pinned at 0 % and the reputation mode was never reached.
+- Minimap: the addon drawer is folded into the existing "addon tray" button instead of sitting next
+  to it, and also picks up loose third-party buttons that place themselves on the minimap. Its
+  panel could not be clicked before because the click catcher sat above it in the same strata.
+- Config: pages are built on first visit instead of at login, and each page records its own first
+  open time in `/mui perf`.
+
 ## 0.14.0 (2026-12-07)
 
 - Init: first-run confirmation gate. On first use MonetUI now shows a self-built welcome

@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](#-协议)
 ![Interface](https://img.shields.io/badge/Interface-16001-orange.svg)
-![Version](https://img.shields.io/badge/version-0.14.0-informational.svg)
+![Version](https://img.shields.io/badge/version-0.15.0-informational.svg)
 ![Lua](https://img.shields.io/badge/Lua-5.1-2C2D72.svg)
 ![Status](https://img.shields.io/badge/status-1.60_实机已验-brightgreen.svg)
 [![CurseForge](https://img.shields.io/badge/CurseForge-MonetUI-F16436.svg)](https://www.curseforge.com/wow/addons/monetui)
@@ -50,7 +50,7 @@
 
 ## 📦 安装
 
-**CurseForge（推荐）**：<https://www.curseforge.com/wow/addons/monetui> —— 当前 `0.14.0`，
+**CurseForge（推荐）**：<https://www.curseforge.com/wow/addons/monetui> —— 当前 `0.15.0`，
 Forever `1.60.1` / Release；首版 `0.12.0` 的文件 ID 是 `9506208`。用 CurseForge 客户端可直接订阅更新。
 自动发版走 GitHub tag：纯数字 tag 触发 Actions 打包上传，见 `docs/HANDOFF.md` §8.69.4；
 新版本上传后通常要过 CF 审核才会在公开文件页出现，期间可从
