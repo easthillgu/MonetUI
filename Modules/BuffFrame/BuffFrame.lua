@@ -75,9 +75,12 @@ local function SetCollapsed(on)
 end
 
 --- 战斗容器的显示上限：折叠时只留短时 buff + 附魔槽，展开时恢复满格。
-local function ApplyCombatCap()
+--- `cap` 显式给出时按它写（常态化路径按实时数量算，见 UpdateEngineCollapse）。
+local function ApplyCombatCap(cap)
     if not combatAurasEnabled or not combatBuffs then return end
-    local cap = Collapsed() and COLLAPSE_VISIBLE_CAP or (MAX_AURAS - 3)
+    if cap == nil then
+        cap = Collapsed() and COLLAPSE_VISIBLE_CAP or (MAX_AURAS - 3)
+    end
     pcall(combatBuffs.SetAuraGroupMaxFrameCount, combatBuffs, COLLAPSE_GROUP_KEY, cap)
 end
 
@@ -938,6 +941,42 @@ local function CombatCollapseCounts()
     return total, hidden
 end
 
+--- 常态化引擎容器下的折叠计数：脱战直接数自己的光环（与自绘那条 90 秒 / 永久口径一致），
+--- 战斗里光环硬禁读，退回暴雪 BuffFrame 的账本（它照旧在后台数）。
+--- 返回 总数, 可折叠数。
+local function EngineCollapseCounts()
+    if Secrets.CanReadAuras() then
+        local list = CollectAuras("player", "HELPFUL")
+        local total, foldable = 0, 0
+        for i = 1, #list do
+            total = total + 1
+            local aura = list[i]
+            local duration = Secrets.Number(aura.duration)
+            local expiration = Secrets.Number(aura.expirationTime)
+            local longer = true
+            if duration ~= nil and expiration ~= nil then -- TAINT-OK: Secrets.Number 已过 canaccessvalue
+                if duration > 0 and expiration > 0 then
+                    longer = (expiration - GetTime()) > COLLAPSE_THRESHOLD
+                end
+            end
+            if longer then foldable = foldable + 1 end
+        end
+        return total, foldable
+    end
+    return CombatCollapseCounts()
+end
+
+--- 引擎容器常态化之后的折叠："+N" / "-" 由引擎容器的**格数上限**实现。
+--- 折叠时上限 = 非折叠数量（引擎按到期时间排，长时的落在末尾，收掉的就是它们）；
+--- 展开时放开到满格。按钮按实际显示格数落在第 visible 格之后。
+local function UpdateEngineCollapse()
+    local total, foldable = EngineCollapseCounts()
+    local collapsed = Collapsed()
+    local visible = collapsed and math.max(0, total - foldable) or total
+    ApplyCombatCap(collapsed and visible or (MAX_AURAS - 3))
+    UpdateCollapseButton(visible, collapsed and foldable or 0, foldable)
+end
+
 -- ============================================================================
 -- 常态化引擎容器（本轮交互性改造）
 -- ----------------------------------------------------------------------------
@@ -964,7 +1003,8 @@ local function UseEngineAlways()
     HideContainer(debuffContainer)
     HideContainer(enchantContainer)
     StopEnchantPoll()
-    if collapseButton then pcall(collapseButton.Hide, collapseButton) end
+    -- 折叠按钮**保留**：常态化之后它是"格数上限"的唯一开关（见 UpdateEngineCollapse），
+    -- 藏掉它就等于把长时 buff 永久收进一个看不见的口袋 —— 实机表现是"buff 显示不全"。
 
     -- 交互闸门：这是左键提示 / 右键取消**唯一**的入口。创建时为了"脱战不吃鼠标"关掉了，
     -- 常态化之后必须打开，否则按钮看得见点不着。容器本体也放开（alpha 1 时它才吃鼠标）。
@@ -988,7 +1028,10 @@ function M:Update()
     -- 常态化引擎容器（见 UseEngineAlways）：容器没建先补建（只有脱战合法），建好就整段接管
     -- —— 脱战、战斗都走它，下面那套"自绘 ↔ 战斗引擎"的互斥切换整段不再执行。
     if not EngineCombatReady() and not InCombat() then EnsureCombatAuras() end
-    if UseEngineAlways() then return end
+    if UseEngineAlways() then
+        UpdateEngineCollapse()
+        return
+    end
 
     if not Secrets.CanReadAuras() then
         -- 加密/受限环境（战斗中）：**插件被硬禁读**——GetAuraDataByIndex 直接拒，
