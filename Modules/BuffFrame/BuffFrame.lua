@@ -938,8 +938,57 @@ local function CombatCollapseCounts()
     return total, hidden
 end
 
+-- ============================================================================
+-- 常态化引擎容器（本轮交互性改造）
+-- ----------------------------------------------------------------------------
+-- 自绘网格那套自己负责分组（SplitBuffs 分"光环/触发"两排）、重排（ShowAura 按 index
+-- 算列/行）、时长文本、左键提示、右键取消 —— 交互面全是二次实现，慢一拍、也可能错一格。
+-- 引擎容器里的按钮是客户端自己的 aura 按钮：时长由冷却帧直写（**准确**），左键提示 /
+-- 右键取消由 SetMouseClickEnabled(true) 一次打开（**快而准**）。
+-- 所以常态化：脱战也走引擎容器，自绘网格整段保留为"引擎不可用时的兜底"。
+-- 代价（明确取舍）：脱战不再折进 "+N"、附魔行与折叠按钮退场 —— 引擎容器自己接管了
+-- 三个武器槽（AddItemEnchantment，仅临时附魔）。
+-- ============================================================================
+local engineAlways = false
+
+local function UseEngineAlways()
+    if engineAlways then return true end
+    if not EngineCombatReady() then return false end
+    if not combatBuffs or not combatDebuffs then return false end
+
+    -- 自绘那套退场：只藏按钮与容器，对象全留着（引擎不可用时能原样回来）。
+    for _, list in ipairs({ buffButtons, procButtons, debuffButtons, enchantButtons }) do
+        for i = 1, #list do pcall(list[i].Hide, list[i]) end
+    end
+    HideContainer(procContainer)
+    HideContainer(debuffContainer)
+    HideContainer(enchantContainer)
+    StopEnchantPoll()
+    if collapseButton then pcall(collapseButton.Hide, collapseButton) end
+
+    -- 交互闸门：这是左键提示 / 右键取消**唯一**的入口。创建时为了"脱战不吃鼠标"关掉了，
+    -- 常态化之后必须打开，否则按钮看得见点不着。容器本体也放开（alpha 1 时它才吃鼠标）。
+    for _, container in ipairs({ combatBuffs, combatDebuffs }) do
+        if type(container.SetMouseClickEnabled) == "function" then
+            pcall(container.SetMouseClickEnabled, container, true)
+        end
+        pcall(container.EnableMouse, container, true)
+    end
+    SetCombatContainersAlpha(1)
+    SuppressBlizzard()
+
+    engineAlways = true
+    combatMode = false   -- 常态 = "不在战斗切换态"，SetCombatMode 的两套互斥逻辑整段绕过
+    return true
+end
+
 function M:Update()
     if not ns:IsModuleEnabled("BuffFrame") or not buffContainer then return end
+
+    -- 常态化引擎容器（见 UseEngineAlways）：容器没建先补建（只有脱战合法），建好就整段接管
+    -- —— 脱战、战斗都走它，下面那套"自绘 ↔ 战斗引擎"的互斥切换整段不再执行。
+    if not EngineCombatReady() and not InCombat() then EnsureCombatAuras() end
+    if UseEngineAlways() then return end
 
     if not Secrets.CanReadAuras() then
         -- 加密/受限环境（战斗中）：**插件被硬禁读**——GetAuraDataByIndex 直接拒，
@@ -1153,6 +1202,7 @@ function M:SetEnabled(enabled)
         self:Update()
     else
         combatAurasEnabled = false
+        engineAlways = false   -- 关模块就退出常态化；重新开启时 Update 会重新接管（交互闸门一并重开）
         -- 引擎容器保持 Show 状态，但必须真正退出刷新；alpha=0 不是禁用。
         if combatBuffs then pcall(combatBuffs.SetAlpha, combatBuffs, 0) end
         if combatDebuffs then pcall(combatDebuffs.SetAlpha, combatDebuffs, 0) end
