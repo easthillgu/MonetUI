@@ -64,8 +64,8 @@ local TEXT_LAYOUT = {
 }
 
 local TEXT_GAP   = Widget.TEXT_GAP   -- gap between the frame's top edge and the text row
+-- 兜底字号：真正用的字号由尺寸档位给（见下面的 TextSize：大框架 11 / 一般框架 10）。
 local NAME_SIZE  = 10
-local SMALL_SIZE = 10
 -- 团队标记：暴雪自带的 4×4 图标表，索引原样交给 SetSpriteSheetCell（允许机密值）；格子数 4 由 `Compat:SetRaidTargetIcon` 自己持有。
 local RAID_ICON_SIZE   = 14
 local RAID_ICON_SHEET  = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
@@ -90,12 +90,12 @@ local function Setting(unit, key)
     return Shared(key)
 end
 
--- 尺寸档位（配置页「单位框架 → 框架尺寸」，**重载生效**）：宽度与条高一起走，避免"宽了但条还薄"的半档。
--- large = 大框架（主框 170 宽、血 6 + 能 2），normal = 一般框架（原 Andromeda 数值 160 / 4 / 1）。
+-- 尺寸档位（配置页「单位框架 → 框架尺寸」，**重载生效**）：宽度、条高、字号一起走，避免"宽了但条还薄 / 字还小"的半档。
+-- large = 大框架（主框 170 宽、血 6 + 能 2、字 11），normal = 一般框架（原 Andromeda 数值 160 / 4 / 1 / 字 10）。
 -- 小框（目标的目标 / 宠物 / 焦点）按同档缩窄；位置不受影响（仍是玩家拖的）。
 local SIZE_PRESETS = {
-    large  = { width = 170, small = 66, health = 6, power = 2 },
-    normal = { width = 160, small = 60, health = 4, power = 1 },
+    large  = { width = 170, small = 66, health = 6, power = 2, text = 11 },
+    normal = { width = 160, small = 60, health = 4, power = 1, text = 10 },
 }
 local SMALL_UNITS = { targettarget = true, pet = true, focus = true }
 
@@ -112,6 +112,12 @@ local function UnitGeometry(unit)
     return width,
            Setting(unit, "health") or preset.health,
            Setting(unit, "power")  or preset.power
+end
+
+--- 文字字号跟着档位走：大框架 11px（条厚了之后 10px 压在条上偏小），一般框架仍 10px。
+--- 名字 / 等级 / 血量三处共用这一个数；建文字那一刻定死（Mark 记账），改档 /reload 生效。
+local function TextSize()
+    return SizePreset().text or NAME_SIZE
 end
 
 -- ---- 宠物框"悬停 / 选中才显示" ----
@@ -544,7 +550,7 @@ local function UpdateName(frame)
         if levelW + healthW > 0 then
             maxW = math.min(maxW, W - levelW - healthW - 6)
         end
-        Widget:FitText(nameText, rawName or frame.label, maxW, NAME_SIZE, nil, 6)
+        Widget:FitText(nameText, rawName or frame.label, maxW, Marked(frame, "textSize") or NAME_SIZE, nil, 6)
     end
 
     local r, g, b = Color:ClassColor(classFile)
@@ -831,11 +837,15 @@ end
 local function BuildUnitTexts(frame, unit)
     local layout = TEXT_LAYOUT[unit] or {}
     frame.nameCap = layout.cap
+    -- 字号按尺寸档位取（大框架 11 / 一般框架 10），名字、等级、血量三处**必须同一个数**，
+    -- 否则同一行会一大一小；UpdateName 的 FitText 也从 Mark 里读回它。
+    local textSize = TextSize()
+    Mark(frame, "textSize", textSize)
 
     -- New layout: [Name(LEFT)] ...... [2px] [Health%] [2px] [Level(RIGHT)]
 
     if layout.name then
-        frame.name = Widget:Font(frame, NAME_SIZE, "pixel", "edge",
+        frame.name = Widget:Font(frame, textSize, "pixel", "edge",
             layout.name == "CENTER" and "CENTER" or layout.name)
         if layout.name == "LEFT" then
             frame.name:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 0, TEXT_GAP)
@@ -847,13 +857,13 @@ local function BuildUnitTexts(frame, unit)
     end
 
     if layout.name and layout.level then
-        frame.level = Widget:Font(frame, SMALL_SIZE, "pixel", "neutral", "RIGHT")
+        frame.level = Widget:Font(frame, textSize, "pixel", "neutral", "RIGHT")
         frame.level:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", 0, TEXT_GAP)
     end
 
     if layout.healthText then
-        -- white 键：血量数字恒纯白、不随主题变（HUD 数字语义）；SMALL_SIZE 功能字号不动。
-        frame.healthText = Widget:Font(frame, SMALL_SIZE, "pixel", "white", "RIGHT")
+        -- white 键：血量数字恒纯白、不随主题变（HUD 数字语义）；字号跟档位走（与名字同一颗）。
+        frame.healthText = Widget:Font(frame, textSize, "pixel", "white", "RIGHT")
         -- Health% sits 2px left of Level (or right of Name if no Level); the level must exist first.
         if frame.level then
             frame.healthText:SetPoint("RIGHT", frame.level, "LEFT", -2, 0)
