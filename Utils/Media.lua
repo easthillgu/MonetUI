@@ -280,6 +280,12 @@ Media.texture = {
     -- 选中染主色）。两张都是 STENCIL 模具，图里只许有 alpha（audit-pixels 强制）；侧页签族不吃这两张。
     ["monet_round_well"]      = ASSET .. "Textures\\monet_round_well",
     ["monet_round_ring"]      = ASSET .. "Textures\\monet_round_ring",
+
+    -- 柔光外沿（2026-12-12 自绘，tools/regen-textures.js 的 drawSoftOutline）：64×64、外沿带 12px、
+    -- alpha 由外边缘 0 线性升到内沿 1 的纯白模具。消费者是单位框的**悬停光环角块**（四角用它取 12×12
+    -- 角区、9×9 铺开；边条走 SetGradient 解析渐变，两者剖面同为线性所以接缝无坎）。
+    -- 注意：**新增 .blp 必须完全重启客户端**索引才认（/reload 不重建文件索引）。
+    ["monet_soft_outline"]    = ASSET .. "Textures\\monet_soft_outline",
 }
 
 --- Resolve a font key to a path (unknown keys fall back to the pixel font).

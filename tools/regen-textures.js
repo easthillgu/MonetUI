@@ -1274,6 +1274,34 @@ function glyphScrollThumb(ctx, w, h) {
   renderGlyph(ctx, w, h, [{ pts: [[cx, 0], [cx, h]], w: 3, open: true }]);
 }
 
+// 柔和外沿：纯白模具 + 一条**向外衰减**的 alpha 带（贴框那一侧最实，往外渐隐到 0）。
+// 用途：单位框的悬停光环 —— 四边用解析 SetGradient，四个角取这张贴图的 12×12 角区。
+// 带宽 12px 与角块边长（REACH = 9）无关，角块是把 12 texel 压进 9px 靠采样插值成连续值的。
+// 剖面必须是**线性**：边条是解析线性渐变，角块若用 smoothstep 就会在接缝处出现亮/暗的坎。
+// （历史：9 宫格 edgeFile 路线在这里栽过两次 —— 带宽 ≠ edgeSize 出亮齿；带宽 = edgeSize 出 12 级台阶 + 斜锯齿。）
+const SOFT_OUTLINE_BAND = 12;
+function drawSoftOutline(ctx, w, h) {
+  const img = ctx.createImageData(w, h);
+  const d = img.data;
+  const B = SOFT_OUTLINE_BAND;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // 到外边缘的距离（像素）：矩形边界的等距线，四角自然成直角。
+      const dist = Math.min(x, y, w - 1 - x, h - 1 - y);
+      let a = 0;
+      if (dist < B) {
+        // 0 = 外边缘（全透），1 = 带内沿（最实）—— 最内那一行正好落在框的边框下面。
+        const t = B > 1 ? dist / (B - 1) : 1;
+        a = t;                       // 线性：与 SetGradient 的边条同一条曲线
+      }
+      const i = (y * w + x) * 4;
+      d[i] = 255; d[i + 1] = 255; d[i + 2] = 255;  // 纯白模具，色相一律由 SetVertexColor 决定
+      d[i + 3] = Math.round(a * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
 // ============================================================
 // 批量生成
 // ============================================================
@@ -1331,6 +1359,8 @@ const generators = {
   'monet_hairline':      (ctx, w, h) => drawHairline(ctx, w, h),
   'monet_scrollbar_track': (ctx, w, h) => glyphScrollTrack(ctx, w, h),
   'monet_scrollbar_thumb': (ctx, w, h) => glyphScrollThumb(ctx, w, h),
+  // 柔光外沿：悬停光环的角块（alpha 带由 drawSoftOutline 逐像素写）
+  'monet_soft_outline':  (ctx, w, h) => drawSoftOutline(ctx, w, h),
 };
 // close 三态从 2026-11-03 起回到本脚本绘制（同一几何 + 各档 CLOSE 颜色）；
 // 它此前来自仓库外的 glyphgen，源已不在仓库里。
@@ -1353,6 +1383,7 @@ const SIZES = {
   'monet_hairline':      { w: 256, h: 1 },
   'monet_scrollbar_track': { w: 8, h: 64 },
   'monet_scrollbar_thumb': { w: 8, h: 64 },
+  'monet_soft_outline':  { w: 64, h: 64 },   // 外沿带宽 12px（SOFT_OUTLINE_BAND；角块 9px 见 UnitFrames 的 REACH）
 };
 
 // 默认尺寸：图标类 64x64

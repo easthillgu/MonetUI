@@ -691,18 +691,20 @@ local function UpdateThreat(frame)
     end
 end
 
---- Hover: the border washes to the highlight slot. The secure frame is observed by Widget:HoverWatch; no scripts.
+--- Hover: a soft halo outside the frame (not a hard stroke). Entered = show, left = hide; the secure frame is
+--- observed by Widget:HoverWatch, so no scripts and no border-state writes on it.
 local function HoverBorder(frame, enter)
     if not Shared("hoverGlow") then return end
     if frame.threatStatus and frame.threatStatus > 0 then return end
-
-    frame.monetBorderOverride = enter and true or false
+    local hl = Marked(frame, "ufGlow")
+    if not hl then return end
     if enter then
-        local r, g, b, a = Color:GetHighlight()
-        Widget:SetBorderState(frame, r, g, b, a)
+        -- The theme colour may have moved (zone / palette): repaint gradients + corner caps on entry.
+        local paint = Marked(frame, "ufGlowPaint")
+        if paint then pcall(paint) end
+        pcall(hl.Show, hl)
     else
-        -- The hover is over: the state layer's colour comes back.
-        RestoreDynamicBorder(frame)
+        pcall(hl.Hide, hl)
     end
 end
 
@@ -732,11 +734,15 @@ end
 local function UnitHoverEnter(frame)
     UnitTipEnter(frame)
     HoverBorder(frame, true)
+    local glow = Marked(frame, "ufGlow")
+    if glow then pcall(glow.Show, glow) end
 end
 
 local function UnitHoverLeave(frame)
     UnitTipHide()
     HoverBorder(frame, false)
+    local glow = Marked(frame, "ufGlow")
+    if glow then pcall(glow.Hide, glow) end
 end
 
 --- The state layer (LibMonetColor-Anim-1.0) drives the border colour (combat brightening, entry flash, low-health red,
@@ -842,6 +848,91 @@ end
 -- 收尾：主题 / 轮询提示与悬停边框 / 拖动登记 / 位置记忆。
 local function FinishUnitFrame(frame, unit, position, border)
     Widget:Theme(frame, { thickness = border, bgAlpha = 0.9 })
+
+    -- Hover halo: **four analytic gradient edges + four textured corners** (2026-12-12). Why this shape:
+    --   ① A 9-slice edgeFile either slices mid-band (bright teeth) or, when band == edgeSize, shows the
+    --      texture's quantised ramp plus a stair-stepped distance field on the diagonals.
+    --   ② Four full-width SetGradient strips are smooth but must overlap at the corners, and 1-(1-a)²
+    --      makes all four corners brighter. Keeping them apart leaves gaps.
+    --   ③ So: edges are analytic (pixel-continuous, no steps), corners are the texture's 12×12 corner
+    --      region (a distance field — never doubled, never broken). The texture ramp is linear, i.e. the
+    --      same curve as the gradients, so the two meet without a bright or dark seam.
+    -- Geometry: reach 9px outside the frame; strips span only the middle (corners are 9×9 caps);
+    -- brightest (0.90) against the frame, fading linearly to 0 at the outer edge.
+    -- Drawn one level below the frame and mouse-transparent: secure clicks / right-click menus unaffected.
+    do
+        local REACH = 9
+        local tex = Media:Texture("monet_soft_outline")
+        if tex then
+            local glow = CreateFrame("Frame", nil, frame)
+            glow:SetPoint("TOPLEFT", frame, "TOPLEFT", -REACH, REACH)
+            glow:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", REACH, -REACH)
+            pcall(glow.EnableMouse, glow, false)
+            pcall(glow.SetFrameLevel, glow, math.max(0, frame:GetFrameLevel() - 1))
+
+            local white = Media.texture.blank
+            local function Strip()
+                local t = glow:CreateTexture(nil, "ARTWORK")
+                t:SetTexture(white)
+                return t
+            end
+            local top, bottom, left, right = Strip(), Strip(), Strip(), Strip()
+            top:SetPoint("TOPLEFT", glow, "TOPLEFT", REACH, 0)
+            top:SetPoint("TOPRIGHT", glow, "TOPRIGHT", -REACH, 0)
+            top:SetHeight(REACH)
+            bottom:SetPoint("BOTTOMLEFT", glow, "BOTTOMLEFT", REACH, 0)
+            bottom:SetPoint("BOTTOMRIGHT", glow, "BOTTOMRIGHT", -REACH, 0)
+            bottom:SetHeight(REACH)
+            left:SetPoint("TOPLEFT", glow, "TOPLEFT", 0, -REACH)
+            left:SetPoint("BOTTOMLEFT", glow, "BOTTOMLEFT", 0, REACH)
+            left:SetWidth(REACH)
+            right:SetPoint("TOPRIGHT", glow, "TOPRIGHT", 0, -REACH)
+            right:SetPoint("BOTTOMRIGHT", glow, "BOTTOMRIGHT", 0, REACH)
+            right:SetWidth(REACH)
+
+            -- Corner caps: SetTexCoord(left, right, top, bottom); each cap's outer corner is a texture corner.
+            local UV = 12 / 64
+            local CAPS = {
+                { "TOPLEFT",     0,       UV,    0,       UV    },
+                { "TOPRIGHT",    1 - UV,  1,     0,       UV    },
+                { "BOTTOMLEFT",  0,       UV,    1 - UV,  1     },
+                { "BOTTOMRIGHT", 1 - UV,  1,     1 - UV,  1     },
+            }
+            local caps = {}
+            for i = 1, 4 do
+                local c = CAPS[i]
+                local t = glow:CreateTexture(nil, "ARTWORK")
+                t:SetTexture(tex)
+                t:SetSize(REACH, REACH)
+                t:SetTexCoord(c[2], c[3], c[4], c[5])
+                t:SetPoint(c[1], glow, c[1], 0, 0)
+                caps[i] = t
+            end
+
+            -- Repainted on every hover entry so a palette change is picked up without a reload.
+            -- SetGradient endpoint order on this client: VERTICAL min is the BOTTOM, HORIZONTAL min the LEFT.
+            local function paint()
+                local r, g, b = Color:GetEdge()
+                local A = 0.90
+                if type(CreateColor) == "function" then
+                    local clear, solid = CreateColor(r, g, b, 0), CreateColor(r, g, b, A)
+                    pcall(top.SetGradient, top, "VERTICAL", solid, clear)      -- solid on the frame side
+                    pcall(bottom.SetGradient, bottom, "VERTICAL", clear, solid)
+                    pcall(left.SetGradient, left, "HORIZONTAL", clear, solid)
+                    pcall(right.SetGradient, right, "HORIZONTAL", solid, clear)
+                else
+                    for _, t in ipairs({ top, bottom, left, right }) do
+                        pcall(t.SetVertexColor, t, r, g, b, A * 0.55)
+                    end
+                end
+                for i = 1, 4 do pcall(caps[i].SetVertexColor, caps[i], r, g, b, A) end
+            end
+            paint()
+            Mark(frame, "ufGlow", glow)
+            Mark(frame, "ufGlowPaint", paint)
+            glow:Hide()
+        end
+    end
     -- SecureUnitButtonTemplate 不写 OnEnter/OnLeave：提示与边框统一走轮询；Mouse 必须打开才能悬停，显隐只由 driver 控制。
     frame:EnableMouse(true)
     Widget:HoverWatch(frame, UnitHoverEnter, UnitHoverLeave)
