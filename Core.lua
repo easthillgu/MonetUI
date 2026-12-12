@@ -111,20 +111,23 @@ local DEFAULTS = {
     -- 暴雪原生 HUD 的**现状基线**（2026-12-12 从本机实时读出：`UIParent` scale 0.64）：
     -- 冷却管理器四个视图 + 伤害统计框的位置与样式设置。这是"初始化用的默认值"，**init 只读不写**——
     -- 不给暴雪 Edit Mode 抢方向盘（它们的坐标存在角色级 cooldownmanager.txt / 设置表里，玩家随时会改）。
-    -- 消费方式：皮肤 / 锚点代码要跟暴雪现成布局对齐时读这里，别再各自写死一份猜测值。
-    -- 数值语义：anchor 是相对 UIParent 的锚点，x / y 是 `GetPoint` 原样偏移；尺寸是 UI 单位（像素 = ×0.64）。
+    -- 消费方式：`/mui blizzard align` 按 `dx / dy`（相对玩家框左下角的偏移）把它们摆一次，见 Core 里
+    -- AlignBlizzardHUD；皮肤 / 锚点代码要跟暴雪现成布局对齐时也读这里，别再各自写死一份猜测值。
+    -- 数值语义：anchor / x / y / width / height 是 2026-12-12 的绝对基线（相对 UIParent）；
+    -- dx / dy 由该基线换算成"相对玩家框左下角"的偏移，宽度与高度都是 UI 单位（像素 = ×0.64）。
     blizzardLayout = {
         uiScale = 0.64,
         cooldownViewer = {
             -- 全局名：EssentialCooldownViewer / UtilityCooldownViewer / BuffIconCooldownViewer / BuffBarCooldownViewer
-            essential = { anchor = "CENTER", x = -29,  y = -220, width = 98,  height = 50 },
-            utility   = { anchor = "BOTTOM", x = -135, y = 402,  width = 56,  height = 30 },
-            buffIcon  = { anchor = "TOP",    x = -17,  y = -702, width = 122, height = 40 },
-            buffBar   = { anchor = "CENTER", x = 232,  y = -200, width = 220, height = 63 },
+            essential = { global = "EssentialCooldownViewer", anchor = "CENTER", x = -29,  y = -220, width = 98,  height = 50, dx = 7,     dy = -59.58 },
+            utility   = { global = "UtilityCooldownViewer",   anchor = "BOTTOM", x = -135, y = 402,  width = 56,  height = 30, dx = -78,   dy = -12.58 },
+            buffIcon  = { global = "BuffIconCooldownViewer",  anchor = "TOP",    x = -17,  y = -702, width = 122, height = 40, dx = 7,     dy = 43.42  },
+            buffBar   = { global = "BuffBarCooldownViewer",   anchor = "CENTER", x = 232,  y = -200, width = 220, height = 63, dx = 207,   dy = -46.08 },
         },
         damageMeter = {
             -- 本体 `DamageMeter`（shown=false，由会话窗显示）；会话窗 DamageMeterSessionWindow1 与本体全对齐。
-            anchor = "BOTTOM", x = -862, y = 342, width = 219, height = 120,
+            global = "DamageMeter",
+            anchor = "BOTTOM", x = -862, y = 342, width = 219, height = 120, dx = -886.5, dy = -72.58,
             barHeight = 16, barSpacing = 2,
             backgroundAlpha = 0.5, windowAlpha = 1,     -- transparency 50 / 100
             textScale = 1, textSize = 100,
@@ -1470,6 +1473,83 @@ RegisterCommand({ "init" }, {
     else
         ns.Init:Status()
     end
+end)
+
+--- 暴雪原生 HUD 一次性对位（`/mui blizzard align [meter|all]`）。
+--- 只写**一次**、绝不常驻锚定：冷却管理器四个视图与伤害统计都是编辑模式系统，登录 / 进出编辑模式 /
+--- 改分辨率时管理器会重放自己的锚点；常驻锚定还会把受保护的安全按钮拉进锚定家族（见 DEFAULTS.blizzardLayout）。
+--- 做法：按 `dx / dy`（相对玩家框左下角）算出绝对坐标，写成 UIParent 锚点 —— 与编辑模式自己那套写法一致，
+--- 不引用玩家框，所以不留任何家族关系；位置也不随玩家框移动，改完玩家框再按一次即可。
+local function AlignBlizzardHUD(which)
+    if ns:InCombat() or ns:IsRestricted() then
+        ns:Print("战斗中 / 受限窗口里不写暴雪布局，脱战后再来。")
+        return
+    end
+    local player = _G.MonetUIPlayerFrame
+    if not player then
+        ns:Print("玩家框还没建出来（单位框架关着？），没法取基准。")
+        return
+    end
+    local okL, pl = pcall(player.GetLeft, player)
+    local okB, pb = pcall(player.GetBottom, player)
+    if not (okL and okB and pl and pb) then
+        ns:Print("玩家框还没有矩形（刚登录没摆好？），过一拍再试。")
+        return
+    end
+
+    local layout = ns.DEFAULTS.blizzardLayout
+    local done, failed = {}, {}
+    local function Move(spec, label)
+        local f = spec and spec.global and _G[spec.global]
+        if not f or not spec.dx or not spec.dy then
+            failed[#failed + 1] = label .. "（不存在）"
+            return
+        end
+        local x, y = pl + spec.dx, pb + spec.dy
+        -- ClearAllPoints + SetPoint 都包 pcall：编辑模式可能正握着这个框，写失败要看得见而不是静默。
+        local okClear = pcall(f.ClearAllPoints, f)
+        local okSet   = pcall(f.SetPoint, f, "BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
+        if okClear and okSet then
+            done[#done + 1] = string.format("%s → 左 %.0f 底 %.0f", label, x, y)
+        else
+            failed[#failed + 1] = label
+        end
+    end
+
+    if which ~= "meter" then
+        for _, key in ipairs({ "essential", "utility", "buffIcon", "buffBar" }) do
+            local spec = layout.cooldownViewer[key]
+            Move(spec, spec.global or key)
+        end
+    end
+    if which == "meter" or which == "all" then
+        Move(layout.damageMeter, layout.damageMeter.global or "DamageMeter")
+    end
+
+    if #done > 0 then
+        ns:Print("暴雪 HUD 已对到玩家框（相对偏移，写一次）：")
+        for _, line in ipairs(done) do ns:Print("  " .. line) end
+    end
+    if #failed > 0 then
+        ns:Print("没写成：" .. table.concat(failed, "、") .. "（编辑模式里改过布局的要先退出编辑模式）")
+    end
+    ns:Print("提示：暴雪在下次登录 / 进出编辑模式 / 改分辨率时会按自己的存档重放位置，位置变了再跑一次本命令。")
+end
+-- 供实机探针调用（wuxian run：`local _, ns = ...; return ns.AlignBlizzardHUD("")`），命令与探针同一入口。
+ns.AlignBlizzardHUD = AlignBlizzardHUD
+
+RegisterCommand({ "blizzard" }, {
+    "  |cffffd100/mui blizzard align|r  把冷却管理器四个视图按玩家框位置摆一次（不常驻锚定）",
+    "  |cffffd100/mui blizzard align meter|r  同上，另外把伤害统计框也摆一次",
+    "  |cffffd100/mui blizzard align all|r    四个冷却视图 + 伤害统计一起摆",
+}, function(rest)
+    local sub = string.lower(rest or "")
+    local which = sub:match("^align%s*(%a*)$")
+    if not which then
+        ns:Print("用法：/mui blizzard align [meter|all]")
+        return
+    end
+    AlignBlizzardHUD(which)
 end)
 
 RegisterCommand({ "theme" }, "  |cffffd100/mui theme|r      重算当前区域配色并重涂（mapID 查表，不采像素）", function()
