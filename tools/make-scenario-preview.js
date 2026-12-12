@@ -6,8 +6,9 @@
  * so every number below is a direct copy of the code, not a "looks about right".
  *
  * Where each number comes from:
- *   Core.lua DEFAULTS.unitFrames       player/target/targettarget/pet anchors, 160-160-60-60, health 4
- *   UnitFrames.lua                     border 1, separator 1, power 1, TEXT_GAP 3, name 10 / level 10
+ *   Core.lua DEFAULTS.unitFrames       player/target/targettarget/pet anchors；尺寸来自档位
+ *                                      （UnitFrames.lua SIZE_PRESETS：large = 170-170-66-66, health 6 / power 2）
+ *   UnitFrames.lua                     border 1, separator 1, TEXT_GAP 3, name 10 / level 10
  *                                      target aura 18x14, gap 22, 8 per row (ComputeAuraLayout)
  *                                      cast spark 4x2, 1px under the power bar
  *   Groups.lua                         party width 110, health 18, power 4, spacing 2, BORDER 1 -> 25 tall

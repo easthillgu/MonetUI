@@ -108,13 +108,17 @@ local DEFAULTS = {
         tenthsTH     = 10,   -- below 10s show one decimal (Andromeda's TenthTH)
         mmssTH       = 60,   -- at/above 60s show mm:ss       (Andromeda's MmssTH)
     },
-    -- Unit frames in a slim-bar layout (see docs/mockup), sized per unit so target / focus / pet can follow the player frame.
-    -- 4px health / 1px power / widths 160-160-60-60-60（Andromeda 数值；织纹底需要这个厚度）。
+    -- Unit frames in a slim-bar layout (see docs/mockup). 尺寸走"档位"而不是每个单位写死数字：
+    --   frameSize = "large"  → 大框架：主框 170 宽 / 血 6 / 能 2，小框（目标的目标 / 宠物 / 焦点）66 宽
+    --   frameSize = "normal" → 一般框架：160 / 4 / 1，小框 60（原来的 Andromeda 数值）
+    -- 档位只决定宽度与条高；位置仍是玩家拖出来的（point / relativeTo / x / y）。
+    -- **改档位要 /reload**：条高变化牵动文字行与光环几何，建框时一次算死（见 UnitFrames 的 SIZE_PRESETS）。
     -- fillColor/lostColor/powerColor 决定条色（inverse = edge 反相 + lost = 暗织纹；class = 职业色;
     -- black = 缺失段当背景; type = 按 UnitPowerType）; smoothBars 客户端平滑，值被隐藏时仍生效。
     -- classPower 在 player 框下画连击点；threatGlow / hoverGlow 经 Widget:SetBorderState 染色。
     unitFrames = {
         hideBlizzard = true,
+        frameSize    = "large",
         -- 1px Monet border, then the gap Andromeda keeps between its health and power bars (its C.MULT, ~1px at 1440p).
         border = 1,
         split  = 1,
@@ -123,7 +127,7 @@ local DEFAULTS = {
         textColorByPercent = true,
         smoothBars = true,
         -- 血条刻度线（B1，DESIGN-LANGUAGE.md §10.1）：25/50/75 三道 1px hairline（edge 低 alpha）。
-        -- 只画在条高 ≥10px 的血条上 —— 默认单位框 4px 不画，小队 18 / 团队 24 / 首领 16 画；
+        -- 只画在条高 ≥10px 的血条上 —— 单位框 6px（大框架）仍不画，小队 18 / 团队 24 / 首领 16 画；
         -- 姓名板不接（4px 条，Nameplates 不调 Widget:BarTicks）。开关同时管单位 / 小队 / 团队 / 首领框。
         healthTicks = true,
         powerColor = "class",
@@ -139,15 +143,15 @@ local DEFAULTS = {
         -- Target auras: reparent Blizzard's own TargetFrame aura list onto our target frame (Andromeda's layout, growing up) and anchor it above.  Only the position is borrowed, never the data -- C_UnitAuras is hidden mid-fight, so this is the same ForeverUI trick the Nameplates module uses.
         showTargetAuras = true,
         targetAuraGap   = 22,
-        player = { width = 160, health = 4, power = 1, fillColor = "inverse", lostColor = "weave",
+        player = { fillColor = "inverse", lostColor = "weave",
                    point = "CENTER", relativeTo = "UIParent", relativePoint = "CENTER", x = 0,    y = -180 },
-        target = { width = 160, health = 4, power = 1, fillColor = "class", lostColor = "weave",
+        target = { fillColor = "class", lostColor = "weave",
                    point = "LEFT",   relativeTo = "player",   relativePoint = "RIGHT",  x = 40,   y = 40 },
-        targettarget = { width = 60, health = 4, power = 1, fillColor = "inverse", lostColor = "weave",
+        targettarget = { fillColor = "inverse", lostColor = "weave",
                    point = "LEFT",   relativeTo = "target",   relativePoint = "RIGHT",  x = 6,    y = 0 },
-        pet    = { width = 60,  health = 4, power = 1, fillColor = "inverse", lostColor = "weave",
+        pet    = { fillColor = "inverse", lostColor = "weave",
                    point = "RIGHT",  relativeTo = "player",   relativePoint = "LEFT",   x = -6,   y = 0 },
-        focus  = { width = 60,  health = 4, power = 1, fillColor = "class", lostColor = "weave",
+        focus  = { fillColor = "class", lostColor = "weave",
                    point = "RIGHT",  relativeTo = "player",   relativePoint = "LEFT",   x = -100, y = -40 },
     },
     -- 小队 / 团队框架（Modules/UnitFrames/Groups.lua）：暴雪安全头 + Monet 皮肤，位置交给 Utils/Mover.lua。
@@ -423,7 +427,7 @@ local function StripDefaults(dst, src)
 end
 
 --- Database schema.  Bumping this re-applies the settings that changed their meaning in the shipped defaults (see Migrate).
-local SCHEMA = 9
+local SCHEMA = 10
 
 --- One-off adjustments to a database written by an older MonetUI: MergeDefaults only fills in *missing* keys, so a value whose number changed has to be pushed explicitly.  Stored positions are the player's and are never touched here.
 --- One entry per schema version, keyed by the version it migrates *to*; the loop below runs exactly the entries newer than the stored schema, in version order.  Adding a setting whose meaning changed = append MIGRATIONS[SCHEMA + 1] and bump SCHEMA -- never a new if-block inside a previous entry.
@@ -507,7 +511,22 @@ MIGRATIONS[9] = function(db)
     end
 end
 
---- 把老存档迁到 to（默认 SCHEMA）。每一步单独 pcall：任何一步失败就**不写 schema**，
+-- v10: 单位框尺寸改成档位（unitFrames.frameSize："large" / "normal"），每单位不再存 width/health/power。
+-- 老库里这三个键被 MergeDefaults 补成了旧默认值（v2/v3 还显式推过 health/power），留着就会永远压住档位
+-- → 全部剥掉，让 SIZE_PRESETS 说话；玩家真在别处改过宽度的极少数档也一并归位（页面上没有这三个数的入口）。
+MIGRATIONS[10] = function(db)
+    if type(db.unitFrames) ~= "table" then return end
+    for _, unit in ipairs({ "player", "target", "targettarget", "pet", "focus" }) do
+        local stored = db.unitFrames[unit]
+        if type(stored) == "table" then
+            stored.width  = nil
+            stored.health = nil
+            stored.power  = nil
+        end
+    end
+    if db.unitFrames.frameSize == nil then db.unitFrames.frameSize = "large" end
+end
+
 --- 下次登录从原版本重试，而不是带着半迁移的库继续跑。
 --- 全新库（schema 为 nil）直接写 SCHEMA：MergeDefaults 已填满当前默认，逐版本步骤对它全是 no-op。
 function ns:Migrate(db, from, to)

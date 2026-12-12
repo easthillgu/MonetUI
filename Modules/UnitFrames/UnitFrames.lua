@@ -90,10 +90,28 @@ local function Setting(unit, key)
     return Shared(key)
 end
 
+-- 尺寸档位（配置页「单位框架 → 框架尺寸」，**重载生效**）：宽度与条高一起走，避免"宽了但条还薄"的半档。
+-- large = 大框架（主框 170 宽、血 6 + 能 2），normal = 一般框架（原 Andromeda 数值 160 / 4 / 1）。
+-- 小框（目标的目标 / 宠物 / 焦点）按同档缩窄；位置不受影响（仍是玩家拖的）。
+local SIZE_PRESETS = {
+    large  = { width = 170, small = 66, health = 6, power = 2 },
+    normal = { width = 160, small = 60, health = 4, power = 1 },
+}
+local SMALL_UNITS = { targettarget = true, pet = true, focus = true }
+
+local function SizePreset()
+    local stored = (ns:DB().unitFrames or {}).frameSize
+    local key = stored or (ns.DEFAULTS.unitFrames or {}).frameSize
+    return SIZE_PRESETS[key] or SIZE_PRESETS.large
+end
+
 local function UnitGeometry(unit)
-    return Setting(unit, "width")  or 160,
-           Setting(unit, "health") or 4,
-           Setting(unit, "power")  or 1
+    local preset = SizePreset()
+    local width = Setting(unit, "width")
+    if width == nil then width = SMALL_UNITS[unit] and preset.small or preset.width end
+    return width,
+           Setting(unit, "health") or preset.health,
+           Setting(unit, "power")  or preset.power
 end
 
 -- ---- 宠物框"悬停 / 选中才显示" ----

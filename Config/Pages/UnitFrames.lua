@@ -17,6 +17,7 @@ SimpleConfig:SetKeywords("unitFrames", {
     ["空槽（损失部分）"] = "空槽 损失 缺口 背景",
     ["颜色"] = "能量 怒气 法力 颜色",
     ["连击点（盗贼 / 德鲁伊）"] = "连击点 盗贼 德鲁伊 星",
+    ["尺寸"] = "尺寸 大框架 一般框架 框架大小 宽度 条高",
 })
 
 SimpleConfig:AddPage({ key = "unitFrames", title = "单位框架", build = function()
@@ -46,6 +47,16 @@ SimpleConfig:AddPage({ key = "unitFrames", title = "单位框架", build = funct
                 ns:Print("取消隐藏需要 /reload 才能恢复暴雪框架。")
             end
         end }))
+
+    -- 尺寸档位：宽度与条高一起换（SIZE_PRESETS），位置不动。条高牵着文字行与光环几何，建框时算死 → 重载生效。
+    Group(content, row, "框架尺寸（重载生效）")
+    MakeDropdown(content, row(T.dropH), "尺寸", {
+        { value = "large",  text = "大框架（170 宽 / 血 6 / 能 2）" },
+        { value = "normal", text = "一般框架（160 宽 / 血 4 / 能 1）" },
+    }, Bind("unitFrames.frameSize", { apply = function()
+        ns:Notify("框架尺寸已保存，/reload 后生效。")
+    end }))
+    Hint(content, row, "小框（目标的目标 / 宠物 / 焦点）跟着缩窄；只改宽度与条高，位置仍按你拖的。")
 
     -- 相关单位共用一组血条与空槽配色，预览使用模块实际上色函数。
     local COLOR_GROUPS = {
