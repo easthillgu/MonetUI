@@ -108,6 +108,33 @@ local DEFAULTS = {
         tenthsTH     = 10,   -- below 10s show one decimal (Andromeda's TenthTH)
         mmssTH       = 60,   -- at/above 60s show mm:ss       (Andromeda's MmssTH)
     },
+    -- 暴雪原生 HUD 的**现状基线**（2026-12-12 从本机实时读出：`UIParent` scale 0.64）：
+    -- 冷却管理器四个视图 + 伤害统计框的位置与样式设置。这是"初始化用的默认值"，**init 只读不写**——
+    -- 不给暴雪 Edit Mode 抢方向盘（它们的坐标存在角色级 cooldownmanager.txt / 设置表里，玩家随时会改）。
+    -- 消费方式：皮肤 / 锚点代码要跟暴雪现成布局对齐时读这里，别再各自写死一份猜测值。
+    -- 数值语义：anchor 是相对 UIParent 的锚点，x / y 是 `GetPoint` 原样偏移；尺寸是 UI 单位（像素 = ×0.64）。
+    blizzardLayout = {
+        uiScale = 0.64,
+        cooldownViewer = {
+            -- 全局名：EssentialCooldownViewer / UtilityCooldownViewer / BuffIconCooldownViewer / BuffBarCooldownViewer
+            essential = { anchor = "CENTER", x = -29,  y = -220, width = 98,  height = 50 },
+            utility   = { anchor = "BOTTOM", x = -135, y = 402,  width = 56,  height = 30 },
+            buffIcon  = { anchor = "TOP",    x = -17,  y = -702, width = 122, height = 40 },
+            buffBar   = { anchor = "CENTER", x = 232,  y = -200, width = 220, height = 63 },
+        },
+        damageMeter = {
+            -- 本体 `DamageMeter`（shown=false，由会话窗显示）；会话窗 DamageMeterSessionWindow1 与本体全对齐。
+            anchor = "BOTTOM", x = -862, y = 342, width = 219, height = 120,
+            barHeight = 16, barSpacing = 2,
+            backgroundAlpha = 0.5, windowAlpha = 1,     -- transparency 50 / 100
+            textScale = 1, textSize = 100,
+            numberDisplayType = 1, style = 1,
+            padding = { left = -2, right = 2, top = 2, bottom = -2 },
+            showBarIcons = true, useClassColor = true,
+            windowCount = 1, maxWindows = 3,
+            minimized = true, sessionType = 0, damageMeterType = 1,
+        },
+    },
     -- Unit frames in a slim-bar layout (see docs/mockup). 尺寸走"档位"而不是每个单位写死数字：
     --   frameSize = "large"  → 大框架：主框 170 宽 / 血 6 / 能 2，小框（目标的目标 / 宠物 / 焦点）66 宽
     --   frameSize = "normal" → 一般框架：160 / 4 / 1，小框 60（原来的 Andromeda 数值）
