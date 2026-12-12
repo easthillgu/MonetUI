@@ -299,7 +299,9 @@ end
 local function ApplyWeaveDensity(frame)
     if not frame.health then return end
     -- 方案 B：暗织纹空槽的布纹压到 0.35（0.85 会把 lost(16) 抬回灰褐），实色空槽 0.15 只留一点质感。
-    local alpha = Setting(frame.unit, "lostColor") == "weave" and 0.35 or 0.15
+    -- 12-12 亮度：暗织纹再降到 0.20 —— 织纹是"空槽"那一侧的提亮源，压低它等于把 lost 压回去，
+    -- 空槽档位不动（受 1.4 阶梯合同），对比从织纹这一层省出来。
+    local alpha = Setting(frame.unit, "lostColor") == "weave" and 0.20 or 0.15
     if GetFFD(frame).weaveAlpha == alpha then return end
     GetFFD(frame).weaveAlpha = alpha
     ns.Widget:BarWeaveDensity(frame.health, alpha)
@@ -847,7 +849,9 @@ end
 
 -- 收尾：主题 / 轮询提示与悬停边框 / 拖动登记 / 位置记忆。
 local function FinishUnitFrame(frame, unit, position, border)
-    Widget:Theme(frame, { thickness = border, bgAlpha = 0.9 })
+    -- 12-12 亮度：底衬走 `fillFull`（不再乘 SURFACE_FILL.panel 0.60），落地 1.0 实底。
+    -- 小面积板换来的是"条与底"的对比，不像整面窗底那样吃掉通透感。
+    Widget:Theme(frame, { thickness = border, bgAlpha = 1, fillFull = true })
 
     -- Hover halo: **four analytic gradient edges + four textured corners** (2026-12-12). Why this shape:
     --   ① A 9-slice edgeFile either slices mid-band (bright teeth) or, when band == edgeSize, shows the

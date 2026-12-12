@@ -2091,7 +2091,9 @@ function Widget:Refresh(frame, opts)
         if bgAlpha == 0.92 and Color:HudBorrowed() then
             bgAlpha = 0.96
         end
-        local fill = bgAlpha * (SURFACE_FILL[base] or 1)
+        local fill = bgAlpha * (opts.fillFull and 1 or (SURFACE_FILL[base] or 1))
+        -- 12-12：`fillFull = true` 的框跳过 panel 折扣（0.60）。只给单位框这种"小面积、衬托血条"的板用 ——
+        -- 大块窗底不走这条，否则 11-14 拍板的通透感会被整面抹平。
         frame:SetBackdropColor(pr, pg, pb, fill)
 
         local state = opts.borderState

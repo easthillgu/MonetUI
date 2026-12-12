@@ -209,7 +209,8 @@ local function StyleHealthBars(button, inner, healthHeight)
     button.health:SetSize(inner, healthHeight)
     button.health:ClearAllPoints()
     button.health:SetPoint("TOPLEFT", button, "TOPLEFT", BORDER, -BORDER)
-    Widget:BarWeave(button.health, { height = healthHeight, alpha = 0.35 })
+    -- 12-12 亮度：织纹 0.35 → 0.20，和单位框同口径（织纹是空槽一侧的提亮源，压低它才留得住填充对比）。
+    Widget:BarWeave(button.health, { height = healthHeight, alpha = 0.20 })
 
     -- B1 血条刻度线（25/50/75%）：几何 = inner / healthHeight（配置数字），开关读配置总闸。
     -- 本函数被 RestyleParty / RestyleRaid / 首领框 StyleButton 反复调用，所以配置开关改了
