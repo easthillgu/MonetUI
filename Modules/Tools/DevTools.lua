@@ -962,6 +962,11 @@ function DevTools:Mem()
     end
     ns:Print(string.format("MonetUI 内存 %.1f MB · Lua 堆 %.0f KB（已强制 GC，这是活数据）",
         kb and kb / 1024 or -1, liveKB or -1))
+    -- 口径提醒（2026-12-13 实机定案）：这个 MB 数是**归因上限**，不是我们的净占。
+    -- 证据两组：① 300 框 × 9 region 只 +186 KB（贴图 66 B/张）；② 换肤 59 档整趟净驻留 +3133 KB，
+    -- 而同一时刻在窗口之间它能在 23.4↔31.5 MB 之间跳、整机 Lua 堆却几乎不动 —— 差的是
+    -- "在我们调用栈里出生的暴雪对象"被记到我们账上。要判断值不值得砍，看「换肤开销」那行的净驻留。
+    ns:Print("口径：上面的 MB 是归因上限（含在我们栈里出生的暴雪对象）；换肤实占看启动时那行「换肤开销 … 净驻留」。")
     -- 占用归因第二段：对象普查。AddOnMemoryUsage 里大头是引擎对象（框 / region / 贴图），
     -- 不是 Lua 表；只报一个 MB 数字没法判断该砍哪一刀。
     if Widget and type(Widget.Census) == "function" then
