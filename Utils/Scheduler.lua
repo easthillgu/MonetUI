@@ -17,6 +17,8 @@ local masterRunning = false
 local masterAnimLast = 0
 local subs = {}   -- id -> { intervalSec, fn, acc, active }
 local pending = {}   -- 本拍注册的订阅（下一拍才并入 subs）
+local frameSubs = {} -- id -> 每帧订阅；有每帧工作时才遍历这张表
+local timedSubs = {} -- id -> 定频订阅；没有每帧工作时由 AnimationGroup 驱动
 local nextSubId = 1
 local ticking = false
 
@@ -130,10 +132,14 @@ local function MasterTick(elapsed)
         pending = {}
         for id, sub in pairs(fresh) do
             -- 注册完又被自己摘掉的（active=false）不并入。
-            if sub.active then subs[id] = sub end
+            if sub.active then
+                subs[id] = sub
+                if sub.intervalSec <= 0 then frameSubs[id] = sub else timedSubs[id] = sub end
+            end
         end
     end
-    for id, sub in pairs(subs) do
+    local function tickSet(set)
+      for id, sub in pairs(set) do
         if sub.active then
             sub.acc = sub.acc + elapsed
             if sub.intervalSec <= 0 or sub.acc >= sub.intervalSec then
@@ -146,7 +152,12 @@ local function MasterTick(elapsed)
                 end
             end
         end
+      end
     end
+    -- When a frame subscriber exists, both sets must advance.  Otherwise the
+    -- animation driver only wakes for timed work, so skip frameSubs entirely.
+    if next(frameSubs) ~= nil then tickSet(frameSubs); tickSet(timedSubs)
+    else tickSet(timedSubs) end
     ticking = false
 end
 
@@ -275,6 +286,7 @@ function Scheduler:Every(intervalMs, fn, label)
         pending[id] = sub
     else
         subs[id] = sub
+        if sub.intervalSec <= 0 then frameSubs[id] = sub else timedSubs[id] = sub end
     end
     EnsureRunning()
     return id
@@ -292,7 +304,11 @@ function Scheduler:Unregister(id)
     if sub then sub.active = false end
     sub = subs[id]
     subs[id] = nil
-    if sub then sub.active = false end
+    if sub then
+        sub.active = false
+        frameSubs[id] = nil
+        timedSubs[id] = nil
+    end
     -- 明细跟着订阅走，聚合账留着。
     timings[id] = nil
     failures[id] = nil
@@ -301,6 +317,8 @@ end
 
 function Scheduler:StopAll()
     for id, sub in pairs(subs) do sub.active = false subs[id] = nil end
+    for id in pairs(frameSubs) do frameSubs[id] = nil end
+    for id in pairs(timedSubs) do timedSubs[id] = nil end
     for id, sub in pairs(pending) do sub.active = false pending[id] = nil end
     SyncRunning()
 end
