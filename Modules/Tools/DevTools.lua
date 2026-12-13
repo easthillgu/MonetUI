@@ -941,6 +941,8 @@ function DevTools:Mem()
         rows[#rows + 1] = { tostring(key), EstimateSize(value, seen, 0) }
     end
     table.sort(rows, function(a, b) return a[2] > b[2] end)
+    -- 先刷一次统计：GetAddOnMemoryUsage 读的是上一次快照，不刷会读到几分钟前的数。
+    if type(UpdateAddOnMemoryUsage) == "function" then pcall(UpdateAddOnMemoryUsage) end
     local kb = GetAddOnMemoryUsage and GetAddOnMemoryUsage("MonetUI") or nil
     local top = {}
     for i = 1, math.min(20, #rows) do
@@ -1026,54 +1028,79 @@ end
 function DevTools:MemProbe(arg)
     local n = math.floor(tonumber(arg) or 200)
     if n < 20 or n > 2000 then n = 200 end
-    local function usage()
+    -- 采样必须**先** UpdateAddOnMemoryUsage()：GetAddOnMemoryUsage 读的是上一次统计的快照，
+    -- 不刷新就永远是旧数（2026-12-13 实机判例：刚建的 2700 张贴图读出 0 KB，就是这么来的）。
+    local function sample()
         if collectgarbage then pcall(collectgarbage, "collect") end
+        if type(UpdateAddOnMemoryUsage) == "function" then pcall(UpdateAddOnMemoryUsage) end
         local ok, kb = pcall(GetAddOnMemoryUsage, "MonetUI")
-        return (ok and type(kb) == "number") and kb or 0
+        local okL, luaKB = pcall(collectgarbage, "count")
+        return (ok and tonumber(kb) or 0) or 0, (okL and tonumber(luaKB) or 0) or 0
     end
     local media = ns.Media
     local blank = (media and media.texture and media.texture.blank) or "Interface\\Buttons\\WHITE8X8"
     local edge = (media and type(media.Mult) == "function") and media:Mult() or 1
 
-    local before = usage()
-    local made = {}
-    local okAll, err = pcall(function()
-        for i = 1, n do
-            local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
-            f:SetSize(120, 28)
-            f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0)
-            f:Hide()
-            f:SetBackdrop({
-                bgFile = blank,
-                edgeFile = blank,
-                edgeSize = edge,
-                insets = { left = edge, right = edge, top = edge, bottom = edge },
-            })
-            made[i] = f
-        end
-    end)
-    local mid = usage()
-    for i = 1, #made do
-        pcall(made[i].SetParent, made[i], nil)
-        made[i] = nil
+    local function makeFrame()
+        local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+        f:SetSize(120, 28)
+        f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0)
+        f:Hide()
+        return f
     end
-    made = nil
-    local after = usage()
 
-    if not okAll then
-        ns:Print("|cffff6b6b底衬探针中途失败：|r" .. tostring(err))
-        return
+    -- 三组对照，回答的是**两个不同的问题**：
+    --   bare —— 光一个框多少钱（框自身对象）；
+    --   nineslice —— 旧口径 SetBackdrop，一框 9 region；
+    --   light —— now 的做法，一框 1 底 + 4 条边。
+    -- 若 bare 与 nineslice 都是 0 KB（只有 Lua 堆在动），说明 GetAddOnMemoryUsage 只算 Lua 内存、
+    -- 根本不计 region 对象 —— 那 12 MB 的换肤净重就**不是贴图数量**，得去 Lua 表里找。
+    local groups = {
+        { key = "bare", label = "光框（无底衬）" },
+        { key = "nineslice", label = "九宫格底衬（9 region）" },
+        { key = "light", label = "轻量底衬（1 底 + 4 边）" },
+    }
+    for _, g in ipairs(groups) do
+        local before, luaBefore = sample()
+        local made = {}
+        local okAll, err = pcall(function()
+            for i = 1, n do
+                local f = makeFrame()
+                if g.key == "nineslice" then
+                    f:SetBackdrop({
+                        bgFile = blank, edgeFile = blank, edgeSize = edge,
+                        insets = { left = edge, right = edge, top = edge, bottom = edge },
+                    })
+                elseif g.key == "light" then
+                    local fill = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+                    fill:SetTexture(blank)
+                    fill:SetAllPoints(f)
+                    for _, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
+                        local t = f:CreateTexture(nil, "BORDER")
+                        t:SetTexture(blank)
+                        t:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+                        t:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
+                    end
+                end
+                made[i] = f
+            end
+        end)
+        local mid, luaMid = sample()
+        for i = #made, 1, -1 do
+            pcall(made[i].SetParent, made[i], nil)
+            made[i] = nil
+        end
+        made = nil
+        local after, luaAfter = sample()
+        if not okAll then
+            ns:Print("|cffff6b6b底衬探针中途失败（" .. g.label .. "）：|r" .. tostring(err))
+            return
+        end
+        ns:Print(string.format("%s × %d：插件内存 %+.0f KB（%.0f B/框）· Lua 堆 %+.0f KB · 释放回落 %.0f KB",
+            g.label, n, mid - before, (mid - before) * 1024 / n, luaMid - luaBefore, mid - after))
     end
-    local grew = mid - before
-    local released = mid - after
-    local perFrame = grew / n
-    local perTex = grew / (n * 9)
-    ns:Print(string.format("底衬探针：%d 个框 × 9 region = %d 张贴图 ⇒ 实占 %.0f KB（每框 %.2f KB，每张约 %d B）",
-        n, n * 9, grew, perFrame, math.floor(perTex * 1024)))
-    ns:Print(string.format("  释放后回落 %.0f KB（残留 %d KB）；按每框 %.2f KB 推算：591 个底衬 ≈ %.1f MB",
-        released, math.floor(mid - after + 0.5), perFrame, perFrame * 591 / 1024))
-    ns:Print(string.format("  对照：换成「1 张底 + 4 条 1px 边」= 5 region，591 个底衬 ≈ %.1f MB（省 %.1f MB）",
-        perTex * 5 * 591 / 1024, (perFrame - perTex * 5) * 591 / 1024))
+    ns:Print("判读：三行里插件内存都在 0 附近 ⇒ GetAddOnMemoryUsage 不计 region 对象，换肤那 12 MB 不在贴图数量上；")
+    ns:Print("      只有九宫格那行明显为正 ⇒ 贴图对象确实计入，按（九宫格 − 轻量）÷ n 就是每框省下的量。")
 end
 
 --- Core 的模块名兜底走这里：`/mui devtools perf|closes|inset|arrows` 与顶层 `/mui perf`、`/mui skins <探针>` 互为别名。
