@@ -137,6 +137,8 @@ end
 local pending
 -- 上一轮成功渲染的结果：读取被机密光环打断时用它兜底，免得整块 Buff 跟着 proc 一起闪没。
 local lastBuffs, lastDebuffs = {}, {}
+-- 折叠分流只在一次 Update 内使用；复用容器，避免 UNIT_AURA burst 时每趟再造两张表。
+local collapseVisible, collapseHidden = {}, {}
 
 --- Read + sort the auras of one unit.
 --- 逐索引 pcall：机密光环（不少 proc）会让 GetAuraDataByIndex 直接抛。
@@ -1061,9 +1063,11 @@ function M:Update()
     if debuffsComplete then lastDebuffs = debuffs end
 
     -- 脱战折叠：与暴雪同款 90 秒门槛，长时增益收进 "+N"，短时 / 临时 buff 照常显示。
-    local hiddenBuffs = {}
+    for i = #collapseVisible, 1, -1 do collapseVisible[i] = nil end
+    for i = #collapseHidden, 1, -1 do collapseHidden[i] = nil end
+    local hiddenBuffs = collapseHidden
     if Collapsed() then
-        local visibleBuffs = {}
+        local visibleBuffs = collapseVisible
         for i = 1, #buffs do
             local aura = buffs[i]
             local duration = Secrets.Number(aura.duration)
