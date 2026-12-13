@@ -17,6 +17,9 @@
     <Script file="System.lua"/>
     <Script file="Deep.lua"/>
     <Script file="Forever.lua"/>
+    <!-- 冷却管理器（Blizzard_CooldownViewer）：只改 item 已有 region 的颜色与字体，
+         不新增子框 / 不动几何（机密与池化的边界见 docs/cdm-skin-research.md）。 -->
+    <Script file="CooldownViewer.lua"/>
     <!-- 第三方插件（Auctionator / Dungeon Master / Postal / Questie / WhisperPop）：
          只碰插件自己的框，不钩它们的方法槽；面板登记在「第三方插件」组里。 -->
     <Script file="ThirdParty.lua"/>
