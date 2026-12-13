@@ -1017,13 +1017,29 @@ end
 --- 单拍超过 8ms 就打一行"遍历 N · 真读 M"，定位是"框太多"还是"真读太贵"。
 local POLL_SLOW_SEC = 0.008
 local pollSlowReportAt = 0
+--- 单拍预算（2026-12-13 · 1.60.1 · 71346 主城实测）：6778 拍累计 10.64s、峰值 49.3ms，平均 1.6ms/拍
+--- ⇒ 常规拍一趟走完 765 个框只需 1.6ms，问题只在"偶尔一拍 49ms 掉整帧"。所以按预算切片而不是
+--- 固定分批：常规拍照旧一次走完（延迟一毫秒都不变），只有重拍才**带游标**摊到后面几拍接着走；
+--- 游标不清零，摊开期间每个框都轮得到（否则每次都从第一个框开始、末尾永远饿着）。
+local POLL_BUDGET = 0.004
+local POLL_BUDGET_STEP = 16
+local pollCursor = 1
 local function PollPass(now)
+    local keys = Keys(pollWatch)
+    local total = #keys
+    if total == 0 then pollCursor = 1 return end
     local probeT0 = ns.dev and GetTime() or nil
+    local t0 = probeT0 or GetTime()
     local probedReads = 0
     local probedTotal = 0
-    for _, f in pairs(Keys(pollWatch)) do
+    local visited = 0
+    local idx = pollCursor
+    if idx < 1 or idx > total then idx = 1 end
+    while visited < total do
+        local f = keys[idx]
         probedTotal = probedTotal + 1
-        local cbs = pollWatch[f]
+        -- 键快照这一拍可能正好被重建（BumpKeys）⇒ 取不到就空转一步，游标照样前进。
+        local cbs = f and pollWatch[f]
         -- 回调里可能把这一整个框的订阅都摘掉（`Unwatch(f)` 不带 fn）⇒ 下一拍再说。
         if cbs then
             -- 先问"这一拍有没有到期的回调"：没到期就连可见性都不读。
@@ -1069,12 +1085,20 @@ local function PollPass(now)
                 end
             end
         end
+        visited = visited + 1
+        idx = (idx % total) + 1
+        pollCursor = idx
+        -- 预算判定与探针无关：分片看的是"这一拍已经花了多少"，发布版（ns.dev 为假）同样生效。
+        if visited % POLL_BUDGET_STEP == 0 and visited < total and (GetTime() - t0) >= POLL_BUDGET then
+            break
+        end
     end
     if probeT0 then
         local dur = (GetTime() or 0) - probeT0
         if dur >= POLL_SLOW_SEC and now >= pollSlowReportAt then
             pollSlowReportAt = now + 10
-            ns:Print(("  [poll 慢拍] %.0fms · 遍历 %d 框 · 真读 %d 框"):format(dur * 1000, probedTotal, probedReads))
+            ns:Print(("  [poll 慢拍] %.0fms · 遍历 %d/%d 框 · 真读 %d 框%s"):format(
+                dur * 1000, visited, total, probedReads, visited < total and " · 已分片" or ""))
         end
     end
 end
