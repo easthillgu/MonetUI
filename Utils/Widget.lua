@@ -1958,47 +1958,142 @@ function Widget:CloseButton(parent, size)
     return btn
 end
 
---- (Re)build the backdrop table and push it to the frame.  Split out of Theme so it can re-run on its own:
---- every value here is derived from Media:Mult(), so a UI scale change invalidates all of them -- otherwise
---- widgets built before the slider moved keep their old physical width (two border widths on screen at once).
+--- 我们自己的轻量底衬：替掉 Blizzard 九宫格的 9 个 region。
+--- 为什么动它（2026-12-13 实测）：`SetBackdrop` 一次铺 Center + 八条边，本客户端 `Backdrop.lua`
+--- 的 `textureUVs` 是写死的 9 项、`NineSliceUtil.ApplyLayout` 全建 —— 而我们只用 1px 直角细线。
+--- 实机 591 个底衬 = 5,319 张贴图；关掉美化后占用从 26.1 MB 掉到 8.6 MB，这 17.5 MB 的大头就是它们。
+--- **第一版做错过一次**（14:23 实机「背景变得很扎眼」）：把描边色铺成整框一张、填充半透明压在上面，
+--- 描边色从填充底下透出来，整块背景被抬亮。所以描边必须是**真的环**：
+---   底部 1 张填充（BACKGROUND 层，内缩 edge 像素）+ 4 条 1px 边条（BORDER 层，与旧九宫格的边同层）。
+--- 两张表都**按需创建**：`borderAlpha = 0` 的框只留填充 1 张；`bgAlpha = 0` 的只留边条。
+--- 典型成本：有框的 5 张 / 无框的 1 张（旧口径一律 9 张）。
+--- 几何全靠 SetPoint 偏移交给引擎，Lua 侧不做 `width - edgeSize` 算术，机密尺寸的框也不再走
+--- SetupTextureCoordinates 那条抛错路径。
+local surfaces = setmetatable({}, { __mode = "k" })
+
+local function TrackAdded(tex)
+    local Sk = ns.Skin
+    if Sk and type(Sk.Track) == "function" then Sk:Track(tex) end
+end
+
+--- 填充（底）：第一次真的要用（alpha > 0）时才建。
+local function EnsureFill(frame, s)
+    if s.fill then return s.fill end
+    local edge = s.edgeSize or 1
+    local t = frame:CreateTexture(nil, "BACKGROUND")
+    t:SetPoint("TOPLEFT", frame, "TOPLEFT", edge, -edge)
+    t:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -edge, edge)
+    s.fill = t
+    TrackAdded(t)
+    return t
+end
+
+--- 四条边条（上 / 下 / 左 / 右），同样按需建；四角各画一遍也无所谓（都是实色）。
+local function EnsureEdges(frame, s)
+    if s.edges then return s.edges end
+    local edge = s.edgeSize or 1
+    local top = frame:CreateTexture(nil, "BORDER")
+    top:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+    top:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    top:SetHeight(edge)
+    local bottom = frame:CreateTexture(nil, "BORDER")
+    bottom:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+    bottom:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+    bottom:SetHeight(edge)
+    local left = frame:CreateTexture(nil, "BORDER")
+    left:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -edge)
+    left:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, edge)
+    left:SetWidth(edge)
+    local right = frame:CreateTexture(nil, "BORDER")
+    right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -edge)
+    right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, edge)
+    right:SetWidth(edge)
+    s.edges = { top, bottom, left, right }
+    for i = 1, 4 do TrackAdded(s.edges[i]) end
+    return s.edges
+end
+
+--- 重排几何（UI 缩放变了要重跑：edgeSize 是物理像素）。
+local function LayoutSurface(frame, s)
+    local edge = s.edgeSize or 1
+    if s.fill then
+        s.fill:ClearAllPoints()
+        s.fill:SetPoint("TOPLEFT", frame, "TOPLEFT", edge, -edge)
+        s.fill:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -edge, edge)
+    end
+    if s.edges then
+        local top, bottom, left, right = s.edges[1], s.edges[2], s.edges[3], s.edges[4]
+        top:ClearAllPoints();   top:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+        top:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0);   top:SetHeight(edge)
+        bottom:ClearAllPoints(); bottom:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+        bottom:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0); bottom:SetHeight(edge)
+        left:ClearAllPoints();  left:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -edge)
+        left:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, edge);  left:SetWidth(edge)
+        right:ClearAllPoints(); right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -edge)
+        right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, edge); right:SetWidth(edge)
+    end
+end
+
+--- (Re)build the surface geometry.  Split out of Theme so it can re-run on its own: every value here is
+--- derived from Media:Mult(), so a UI scale change invalidates all of them.
 function Widget:ApplyBackdrop(frame, opts)
-    if not frame or not frame.SetBackdrop then return end
-    -- 机密尺寸的框**不能**在这里建九宫格：Backdrop 的 `SetupTextureCoordinates` 会拿机密宽/高做
-    -- `width - edgeSize` 的算术，抛 "... (a secret number value, while execution tainted by 'MonetUI')"
-    -- （2026-11-30 实机：战斗里右键单位框弹的保护菜单）。记一笔 pending 直接跳过，Refresh 再补建。
-    -- 只问 `issecretvalue` 不够：那是"值是不是机密"，不是"此刻能不能做算术"（CanRead 的区别）——
-    -- 统一走 Secrets.Number；没有 Secrets 的老构建退回 issecretvalue 判据，行为不变。
-    local readable
-    if Secrets then
-        local okW, w = pcall(frame.GetWidth, frame)
-        local okH, h = pcall(frame.GetHeight, frame)
-        readable = okW and okH and Secrets.Number(w) ~= nil and Secrets.Number(h) ~= nil
+    -- 覆盖面与以前逐帧一致：只给**本来就会挂背板**的框（BackdropTemplate）做底衬。
+    -- 没模板的框以前就没有底、现在也不新加 —— 否则等于顺手给它们补了一块深色板，外观会变。
+    if not frame or type(frame.CreateTexture) ~= "function" or not frame.SetBackdrop then return end
+    local s = surfaces[frame]
+    if not s then
+        s = { edgeSize = (opts and opts.thickness or 1) * Media:Mult() }
+        surfaces[frame] = s
     else
-        readable = true
-        local isSecret = _G.issecretvalue
-        if type(isSecret) == "function" then
-            local okW, w = pcall(frame.GetWidth, frame)
-            local okH, h = pcall(frame.GetHeight, frame)
-            readable = okW and okH and not isSecret(w) and not isSecret(h)
-        end
+        s.edgeSize = (opts and opts.thickness or 1) * Media:Mult()
     end
-    if not readable then
-        Mark(frame, "backdropPending", true)
-        return
-    end
+    LayoutSurface(frame, s)
+    -- 普查仍按这个键数：语义 = "这个框挂的是我们自己的底衬"（不再是 SetBackdrop）。
+    Mark(frame, "backdrop", s)
     Mark(frame, "backdropPending", nil)
-    local bd = Marked(frame, "backdrop")
-    if not bd then
-        bd = {}
-        Mark(frame, "backdrop", bd)
+end
+
+--- 底衬底色的唯一写入点。接过轻量底衬的框写我们那张填充贴图；其余（暴雪自己带背板的框、
+--- 提示框 / 菜单）仍走它自己的 `SetBackdropColor` —— 未接管的框行为一个字节都不变。
+--- alpha = 0 时不建贴图（无底的框不该为"透明"付一张 region）。
+function Widget:BackdropColor(frame, r, g, b, a)
+    local s = frame and surfaces[frame]
+    if s then
+        local alpha = a or 1
+        if alpha <= 0 and not s.fill then return true end
+        local t = EnsureFill(frame, s)
+        t:SetShown(true)
+        t:SetColorTexture(r, g, b, alpha)
+        return true
     end
-    bd.bgFile = Media.texture.blank
-    -- Square corners: a continuous line of WHITE8X8; edgeSize / insets are physical pixels (thickness * Media:Mult()).
-    local edge = opts.thickness * Media:Mult()
-    bd.edgeFile = Media.texture.blank
-    bd.edgeSize = edge
-    bd.insets = { left = edge, right = edge, top = edge, bottom = edge }
-    frame:SetBackdrop(bd)
+    if frame and type(frame.SetBackdropColor) == "function" then
+        return (pcall(frame.SetBackdropColor, frame, r, g, b, a))
+    end
+    return false
+end
+
+--- 描边色（边框）的唯一写入点，口径同上：alpha = 0 就不建那 4 条边条。
+function Widget:BorderColor(frame, r, g, b, a)
+    local s = frame and surfaces[frame]
+    if s then
+        local alpha = a or 1
+        if alpha <= 0 then
+            if s.edges then
+                for i = 1, #s.edges do s.edges[i]:Hide() end
+            end
+            return true
+        end
+        local edges = EnsureEdges(frame, s)
+        for i = 1, #edges do
+            edges[i]:Show()
+            edges[i]:SetColorTexture(r, g, b, alpha)
+        end
+        return true
+    end
+    if frame and type(frame.SetBackdropBorderColor) == "function" then
+        return (pcall(frame.SetBackdropBorderColor, frame, r, g, b, a))
+    end
+    return false
 end
 
 --- 账本自查：主题过的框里，谁的宽 / 高**此刻**读不出普通数字。
@@ -2066,7 +2161,7 @@ function Widget:Refresh(frame, opts)
         end
     elseif opts.kind == "text" then
         Widget:ColorText(frame, opts.colorKey)
-    elseif frame.SetBackdropColor then
+    elseif surfaces[frame] or frame.SetBackdropColor then
         -- 底色的阶梯档：默认 panel（常规窗底），正文凹槽这类要"比窗口亮一档"的传 bgSurface = "lost"。
         -- 悬停档（hover）也走**命名档**，不在这里现算乘数：实测 D +3 时有效底 L* 12.6 → 15.0、正文对比度
         -- 5.72 → 5.38，仍在线内（天花板是 +10）；`hover` 是在 panel 之上定义的一档，所以只对常态底生效。
@@ -2094,12 +2189,13 @@ function Widget:Refresh(frame, opts)
         local fill = bgAlpha * (opts.fillFull and 1 or (SURFACE_FILL[base] or 1))
         -- 12-12：`fillFull = true` 的框跳过 panel 折扣（0.60）。只给单位框这种"小面积、衬托血条"的板用 ——
         -- 大块窗底不走这条，否则 11-14 拍板的通透感会被整面抹平。
-        frame:SetBackdropColor(pr, pg, pb, fill)
+        -- 轻量底衬：写我们那两张贴图（未接管的框在这里回落到它自己的 SetBackdropColor，行为不变）。
+        Widget:BackdropColor(frame, pr, pg, pb, fill)
 
         local state = opts.borderState
         if state then
             -- A live state (threat glow ...) outranks the themed colour and lives in this opts table, so a theme-refresh broadcast re-applies *it* instead of stomping it.
-            frame:SetBackdropBorderColor(state.r, state.g, state.b, state.a or 1)
+            Widget:BorderColor(frame, state.r, state.g, state.b, state.a or 1)
         else
             -- alpha 只从**常态那一份**取（opts.borderAlpha → edge 的 a），highlight 只贡献 RGB：GetHighlight 自带 a=0.5（高亮文字强度），当边框 alpha 会让悬停边框更暗。
             local r, g, b = BorderColor(opts)
@@ -2117,7 +2213,7 @@ function Widget:Refresh(frame, opts)
                 -- 以下：显式 borderAlpha=1 的窗不因借档越权变全不透明。
                 ba = math.min(1, ba * Color:EdgeAlphaLift())
             end
-            frame:SetBackdropBorderColor(r, g, b, ba)
+            Widget:BorderColor(frame, r, g, b, ba)
         end
 
         -- 面板 / 凹槽的装饰织纹也跟着主题走：themed 登的是 kind="frame"，上面的 "bar" 分支够不着（以前换地图后斜纹停在旧色）。不传 blend：BarWeave 从 weaveBlend mark 读回 ADD。
@@ -2243,19 +2339,10 @@ function Widget:ApplyBorder(frame, thickness, borderKey)
     end
     local _, _, _, a = Color:GetEdge()
     thickness = thickness or 1
-    local edge = thickness * Media:Mult()   -- N physical pixels at any scale
-    if not frame.backdrop then
-        frame.backdrop = {}
-    end
-    frame.backdrop.bgFile = Media.texture.blank
-    frame.backdrop.edgeFile = Media.texture.blank
-    frame.backdrop.edgeSize = edge
-    frame.backdrop.insets = { left = edge, right = edge, top = edge, bottom = edge }
-    if frame.SetBackdrop then
-        frame:SetBackdrop(frame.backdrop)
-        frame:SetBackdropColor(0, 0, 0, 0)
-        frame:SetBackdropBorderColor(r, g, b, a or 1)
-    end
+    -- 只画边、不画底：同一套两张贴图，填充涂成全透明即可（旧的 9 片 NineSlice 在这里同样只用 1 张、白烧 8 张）。
+    Widget:ApplyBackdrop(frame, { thickness = thickness })
+    Widget:BackdropColor(frame, 0, 0, 0, 0)
+    Widget:BorderColor(frame, r, g, b, a or 1)
     return frame
 end
 
@@ -2284,15 +2371,15 @@ local pulseSubId = nil
 
 --- Put a border back to whatever it should show when not hovered: its live dynamic state (quality, threat) if it has one, otherwise the theme slot.
 local function RestoreBorder(frame)
-    if not frame or not frame.SetBackdropBorderColor then return end
+    if not frame or not (surfaces[frame] or frame.SetBackdropBorderColor) then return end
     local opts = themed[frame]
     local st = opts and opts.borderState
     if st then
-        frame:SetBackdropBorderColor(st.r, st.g, st.b, st.a or 1)
+        Widget:BorderColor(frame, st.r, st.g, st.b, st.a or 1)
     else
         local r, g, b = BorderColor(opts)
         local _, _, _, a = Color:GetEdge()
-        frame:SetBackdropBorderColor(r, g, b, a or 1)
+        Widget:BorderColor(frame, r, g, b, a or 1)
     end
 end
 
@@ -2326,8 +2413,7 @@ PulseTick = function(elapsed)
         else
             st.t = st.t + elapsed
             local wave = 0.5 + 0.5 * math.sin(st.t * (2 * math.pi) / PULSE_PERIOD)
-            frame:SetBackdropBorderColor(st.r, st.g, st.b,
-                st.amax * (0.4 + 0.6 * wave))
+            Widget:BorderColor(frame, st.r, st.g, st.b, st.amax * (0.4 + 0.6 * wave))
         end
     end
     -- 账被自己清空了（框藏了 / 传送了，没收到 OnLeave）：这一拍起没有活，把订阅摘掉。
@@ -2348,9 +2434,9 @@ end
 --- Start the border breath on a frame.  Public so hand-written hover scripts (bag slots also drive a tooltip) breathe exactly like Widget:Highlight -- one driver, one look.
 --   r,g,b 色相;  amax 峰值 alpha（默认 1）
 function Widget:Pulse(frame, r, g, b, amax)
-    if not frame or not frame.SetBackdropBorderColor then return end
+    if not frame or not (surfaces[frame] or frame.SetBackdropBorderColor) then return end
     pulsing[frame] = { r = r, g = g, b = b, amax = amax or 1, t = 0 }
-    frame:SetBackdropBorderColor(r, g, b, amax or 1)
+    Widget:BorderColor(frame, r, g, b, amax or 1)
     SyncPulse()
 end
 
@@ -2838,4 +2924,48 @@ function Widget:TableStats()
     for _ in pairs(visHooked) do n.visHooked = n.visHooked + 1 end
     for _ in pairs(hoverHooked) do n.hoverHooked = n.hoverHooked + 1 end
     return n
+end
+
+--- 区域普查（诊断用，`/mui perf mem` 打一行）。占用大头是引擎对象（框 / region / 贴图），
+--- Lua 表通常只占零头 —— 所以先数对象，再谈优化。
+--- `themed` 是本层认领过的框（弱键）；`backdrop` 是其中真挂了 SetBackdrop 的：本客户端一次
+--- `SetBackdrop` 铺 9 张边缘贴图（八边 + 底），是**每框固定成本**，数字大了就该换轻量边框。
+--- `named` = 全量扫描里名字以 MonetUI 开头的框（我们自己造的）；`regions` = 它们的直接 region 数，
+--- 不含"挂在暴雪框上我们加的贴图" —— 那部分只能按 themed / backdrop 估。
+function Widget:Census()
+    local c = { themed = 0, backdrop = 0, named = 0, regions = 0, frames = 0, themedRegions = 0, top = {} }
+    -- 主题框身上的 region 才是"我方开销"的真正分母：这些是暴雪窗口（我们换皮的对象），
+    -- 它们身上的 region 一半是暴雪的、一半是我们加的，但两种情况都计在 MonetUI 名下。
+    -- 以前只数"我方命名框"（229 个 / 1435 个 region），漏掉了 1540 个主题框身上的那一大坨。
+    local worst = {}
+    for f in pairs(themed) do
+        c.themed = c.themed + 1
+        -- 归我们管的轻量底衬（两张贴图）；以前这里是 Marked(f,"backdrop") 的九宫格计数。
+        if surfaces[f] then c.backdrop = c.backdrop + 1 end
+        local okN, n = pcall(function() return select("#", f:GetRegions()) end)
+        if okN and type(n) == "number" then
+            c.themedRegions = c.themedRegions + n
+            if n >= 10 then worst[#worst + 1] = { frame = f, n = n } end
+        end
+    end
+    table.sort(worst, function(a, b) return a.n > b.n end)
+    for i = 1, math.min(#worst, 8) do
+        c.top[i] = { label = Widget:FrameLabel(worst[i].frame), n = worst[i].n }
+    end
+    if type(EnumerateFrames) == "function" then
+        local f = EnumerateFrames()
+        while f do
+            c.frames = c.frames + 1
+            local ok, name = pcall(f.GetName, f)
+            if ok and type(name) == "string" and #name >= 7 and name:sub(1, 7) == "MonetUI" then
+                c.named = c.named + 1
+                if type(f.GetRegions) == "function" then
+                    local okR, n = pcall(function() return select("#", f:GetRegions()) end)
+                    if okR and type(n) == "number" then c.regions = c.regions + n end
+                end
+            end
+            f = EnumerateFrames(f)
+        end
+    end
+    return c
 end

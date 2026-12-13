@@ -988,7 +988,7 @@ local function CastTick(plate)
     if plate.castFlashUntil then
         if now < plate.castFlashUntil then
             local lit = (math.floor(now * 10) % 2) == 0
-            cast:SetBackdropBorderColor(0.95, 0.16, 0.12, lit and 1 or 0.35)
+            Widget:BorderColor(cast, 0.95, 0.16, 0.12, lit and 1 or 0.35)
             return
         end
         plate.castFlashUntil = nil
@@ -1421,12 +1421,8 @@ function UpdateBorder(plate)
         r, g, b = TARGET_GOLD[1], TARGET_GOLD[2], TARGET_GOLD[3]
     end
 
-    if plate.SetBackdropBorderColor then
-        plate:SetBackdropBorderColor(r, g, b, 1)
-    end
-    if plate.cast and plate.cast.SetBackdropBorderColor then
-        plate.cast:SetBackdropBorderColor(r, g, b, 1)
-    end
+    Widget:BorderColor(plate, r, g, b, 1)
+    if plate.cast then Widget:BorderColor(plate.cast, r, g, b, 1) end
 end
 
 --- Blizzard can show its own UnitFrame again on any update; keep it faded (never hidden — the

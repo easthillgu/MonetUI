@@ -111,21 +111,17 @@ end
 local function ApplyColors()
     if not bar then return end
 
-    if bar.SetBackdropColor then
-        local ar, ag, ab = Color:GetAmbient()
-        -- Same shape Widget:Refresh uses, but with the *animated* opacity: 0.25 resting / 0.5 hovered / 0.65 always-on.
-        bar:SetBackdropColor(ar * 0.35, ag * 0.35, ab * 0.35, barAlpha)
-    end
+    local ar, ag, ab = Color:GetAmbient()
+    -- Same shape Widget:Refresh uses, but with the *animated* opacity: 0.25 resting / 0.5 hovered / 0.65 always-on.
+    Widget:BackdropColor(bar, ar * 0.35, ag * 0.35, ab * 0.35, barAlpha)
 
-    if bar.SetBackdropBorderColor then
-        local br, bg, bb, ba = Color:GetEdge()
-        if pulseColor then
-            br, bg, bb = pulseColor[1], pulseColor[2], pulseColor[3]
-            -- Sine keeps the edge in the light: a slow breath, not a blink.
-            ba = 0.35 + 0.65 * math.abs(math.sin(pulsePhase * math.pi))
-        end
-        bar:SetBackdropBorderColor(br, bg, bb, ba or 1)
+    local br, bg, bb, ba = Color:GetEdge()
+    if pulseColor then
+        br, bg, bb = pulseColor[1], pulseColor[2], pulseColor[3]
+        -- Sine keeps the edge in the light: a slow breath, not a blink.
+        ba = 0.35 + 0.65 * math.abs(math.sin(pulsePhase * math.pi))
     end
+    Widget:BorderColor(bar, br, bg, bb, ba or 1)
 
     for i = 1, #blocks do
         local block = blocks[i]
@@ -491,9 +487,7 @@ local function BuildBlockFrame(block)
         -- Counted first: the fade must survive the hand-off between two blocks.
         OnEnter()
         local r, g, b = Color:GetAmbient()
-        if frame.SetBackdropColor then
-            frame:SetBackdropColor(r * 0.35, g * 0.35, b * 0.35, 0.25)
-        end
+        Widget:BackdropColor(frame, r * 0.35, g * 0.35, b * 0.35, 0.25)
         M:ShowTooltip(frame)
         if block.tooltip then pcall(block.tooltip, block) end
         local tip = _G.GameTooltip
@@ -508,7 +502,7 @@ local function BuildBlockFrame(block)
 
     frame:SetScript("OnLeave", function()
         OnLeave()
-        if frame.SetBackdropColor then frame:SetBackdropColor(0, 0, 0, 0) end
+        if frame.SetBackdropColor or Widget.BackdropColor then Widget:BackdropColor(frame, 0, 0, 0, 0) end
         M:HideTooltip()
     end)
 

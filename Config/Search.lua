@@ -87,8 +87,14 @@ local resultRows = {} -- 复用的行按钮
 --- 传 0.98 实际只有 0.588 —— 压在正文上就是"半透明、两行字叠在一起"（2026-12-09 实机）。
 --- 所以 Theme 之后单独把底色写实，主题重涂时也补同一笔。
 local function SolidBackground(frame, alpha)
-    if not frame or not frame.SetBackdropColor then return end
+    if not frame then return end
     local r, g, b = ns.Color:GetSurface("panel")
+    -- Widget:BackdropColor 会先认我们自己的轻量底衬（两张贴图），没接管的框才落回原方法。
+    if ns.Widget and type(ns.Widget.BackdropColor) == "function" then
+        ns.Widget:BackdropColor(frame, r, g, b, alpha or 0.98)
+        return
+    end
+    if not frame.SetBackdropColor then return end
     frame:SetBackdropColor(r, g, b, alpha or 0.98)
 end
 

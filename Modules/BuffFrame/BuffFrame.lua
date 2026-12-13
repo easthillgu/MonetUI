@@ -329,8 +329,8 @@ local function ShowAura(button, aura, index, filter)
     if Secrets.Bool(aura.isHarmful, false) then
         r, g, b = Color:GetDanger()
     end
-    if button.SetBackdropBorderColor then
-        button:SetBackdropBorderColor(r, g, b, 0.9)
+    if button.SetBackdropBorderColor or Widget.BorderColor then
+        Widget:BorderColor(button, r, g, b, 0.9)
     end
 
     button.auraInstanceID = aura.auraInstanceID
@@ -834,8 +834,8 @@ local function ShowEnchant(button, entry, index)
     end
 
     -- 语义紫边框（见 ENCHANT_PURPLE 注释）：1px 边框机制沿用 Widget:Theme，只换色。
-    if button.SetBackdropBorderColor then
-        button:SetBackdropBorderColor(ENCHANT_PURPLE.r, ENCHANT_PURPLE.g, ENCHANT_PURPLE.b, 0.9)
+    if button.SetBackdropBorderColor or Widget.BorderColor then
+        Widget:BorderColor(button, ENCHANT_PURPLE.r, ENCHANT_PURPLE.g, ENCHANT_PURPLE.b, 0.9)
     end
 
     button.slot = entry.slot

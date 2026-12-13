@@ -1493,9 +1493,11 @@ function Skin:HoverHighlight(control, opts)
     Widget:HoverWatch(control, function()
         local bg = plate()
         if not bg then return end
-        if not Widget:SetHoverLift(bg, true) and bg.SetBackdropBorderColor then
+        if not Widget:SetHoverLift(bg, true) then
+            -- 边框写入统一走 Widget:BorderColor：接过轻量底衬的框写我们那张描边贴图，
+            -- 没有底衬的（暴雪自己带背板的控件）它内部仍调原方法 —— 与以前逐字节一致。
             local r, g, b = Color:GetHighlight()
-            bg:SetBackdropBorderColor(r, g, b, opts.alpha or 1)
+            Widget:BorderColor(bg, r, g, b, opts.alpha or 1)
         end
     end, function()
         local bg = plate()
@@ -1518,7 +1520,7 @@ function Skin:ControlState(control, opts)
 
     local function apply()
         local bg = Marked(control, "controlBg") or Marked(control, "skinBg")
-        if not bg or type(bg.SetBackdropBorderColor) ~= "function" then return end
+        if not bg then return end
 
         local enabled = true
         if type(control.IsEnabled) == "function" then
@@ -1529,27 +1531,23 @@ function Skin:ControlState(control, opts)
         if not enabled then
             -- 禁用靠**明度**读出来（美术提升 ⑤/⑥）：底色走命名 surface `disabled` （比 panel 低一档、neutral 色相），边框 neutral 保留可见 alpha，不再把底压成纯黑 0.25、也不靠 alpha 0.3 把整块抹成透明残片。
             local r, g, b = Color:GetSurface("disabled")
-            if bg.SetBackdropColor then
-                pcall(bg.SetBackdropColor, bg, r, g, b, opts.disabledBgAlpha or opts.bgAlpha or 0.9)
-            end
+            Widget:BackdropColor(bg, r, g, b, opts.disabledBgAlpha or opts.bgAlpha or 0.9)
             r, g, b = Color:GetNeutral()
-            bg:SetBackdropBorderColor(r, g, b, opts.disabledAlpha or opts.alpha or 1)
+            Widget:BorderColor(bg, r, g, b, opts.disabledAlpha or opts.alpha or 1)
             return
         end
 
         if pressed then
             local r, g, b = Color:GetBorder()
-            bg:SetBackdropBorderColor(r, g, b, 0.35)
-            if bg.SetBackdropColor then
-                pcall(bg.SetBackdropColor, bg, 0, 0, 0, (opts.bgAlpha or 0.9) * 0.6)
-            end
+            Widget:BorderColor(bg, r, g, b, 0.35)
+            Widget:BackdropColor(bg, 0, 0, 0, (opts.bgAlpha or 0.9) * 0.6)
             return
         end
 
         -- Widget:IsMouseOver, not a bare IsMouseOver: this client can return a SECRET boolean from it (SecretWhenAnchoringSecret), and `value and true` on a secret raises.
         if Widget:IsMouseOver(control) then
             local r, g, b = Color:GetHighlight()
-            bg:SetBackdropBorderColor(r, g, b, opts.alpha or 1)
+            Widget:BorderColor(bg, r, g, b, opts.alpha or 1)
             return
         end
 
