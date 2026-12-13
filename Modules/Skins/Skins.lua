@@ -237,6 +237,8 @@ function M:ApplyAll()
     -- 代价是每档两次 collectgarbage("count")（不触发回收，纯读数），59 档完全可以忽略。
     -- 读数会被期间发生的 GC 冲淡（可能出负数），看的是**总量与相对排序**，不是单档绝对值。
     local costs, total = {}, 0
+    local okBase, baseKB = pcall(collectgarbage, "count")
+    if not okBase or type(baseKB) ~= "number" then baseKB = nil end
     local function runOne(entry)
         local okB, before = pcall(collectgarbage, "count")
         M:Apply(entry)
@@ -254,8 +256,18 @@ function M:ApplyAll()
         for i = 1, math.min(6, #costs) do
             parts[i] = string.format("%s=%dKB", costs[i].key, math.floor(costs[i].d + 0.5))
         end
-        ns:DevPrint(string.format("换肤开销：%d 档共 +%d KB（Lua 堆，读数含 GC 噪声）· 最重：%s",
-            #costs, math.floor(total + 0.5), table.concat(parts, " · ")))
+        -- 上面那份逐档增量是"分配量"，期间一旦发生 GC 就会把前面的正数冲掉（本次实机总量是 -7065 KB）。
+        -- 真正要砍的是**驻留**：整趟跑完强制收一次，再和开工前的基线比 —— 这个数才是"装上去以后多占多少"。
+        local live = "n/a"
+        if baseKB then
+            pcall(collectgarbage, "collect")
+            local okL, afterKB = pcall(collectgarbage, "count")
+            if okL and type(afterKB) == "number" then
+                live = string.format("%+d KB", math.floor(afterKB - baseKB + 0.5))
+            end
+        end
+        ns:DevPrint(string.format("换肤开销：%d 档 · 整趟净驻留 %s（强制 GC 后）· 逐档分配合计 %+d KB（含 GC 噪声）· 最重：%s",
+            #costs, live, math.floor(total + 0.5), table.concat(parts, " · ")))
     end
     if not (Async and type(Async.Each) == "function") then
         for i = 1, #self.registry do
