@@ -198,6 +198,24 @@ local DevTools = { name = "DevTools" }
 
 function DevTools:Perf(arg)
     local S = ns.Scheduler
+    -- `/mui perf mem`：只打内存分解（AddOnMemoryUsage + 对象普查），不跑调度器报告。
+    -- 2026-12-13：玩家按帮助里写的 `/mui perf mem` 输入，结果被这里静默当成裸 perf，
+    -- 一层层等不到普查数字 —— 参数先在这里截住。
+    if type(arg) == "string" and string.lower(arg) == "mem" then
+        self:Mem()
+        return
+    end
+    -- `/mui perf mem probe [N]`：实测一个九宫格底衬实占多少（见 MemProbe 头注释）。
+    local memSub = type(arg) == "string" and string.match(string.lower(arg), "^mem%s+(.+)$") or nil
+    if memSub then
+        local what, num = string.match(memSub, "^(%S+)%s*(%S*)$")
+        if what == "probe" then
+            self:MemProbe(num)
+        else
+            ns:Print("perf mem 目前只有一个子命令：/mui perf mem probe [N]")
+        end
+        return
+    end
     if type(S) ~= "table" then
         ns:Print("Scheduler 没加载，perf 读不到。")
         return
@@ -932,8 +950,34 @@ function DevTools:Mem()
         local db = ns:DB()
         if type(db) == "table" then db.perfMem = { when = Stamp(), kb = kb, top = top } end
     end
-    ns:Print(string.format("MonetUI 内存 %.1f MB · Lua 堆 %.0f KB（GC 后不降就是活数据）",
-        kb and kb / 1024 or -1, collectgarbage("count")))
+    -- 先强制回收一次再读堆：`collectgarbage("count")` 含未回收的垃圾，登录后几十秒读到的
+    -- "增长"大半是这些垃圾，不先收一次会把"分配速率"误读成"活数据在涨"。
+    local liveKB
+    if collectgarbage then
+        pcall(collectgarbage, "collect")
+        local okK, k = pcall(collectgarbage, "count")
+        liveKB = okK and k or nil
+    end
+    ns:Print(string.format("MonetUI 内存 %.1f MB · Lua 堆 %.0f KB（已强制 GC，这是活数据）",
+        kb and kb / 1024 or -1, liveKB or -1))
+    -- 占用归因第二段：对象普查。AddOnMemoryUsage 里大头是引擎对象（框 / region / 贴图），
+    -- 不是 Lua 表；只报一个 MB 数字没法判断该砍哪一刀。
+    if Widget and type(Widget.Census) == "function" then
+        local okC, c = pcall(Widget.Census, Widget)
+        if okC and type(c) == "table" then
+            ns:Print(("区域普查：全客户端框 %d · 我方命名框 %d（持 region %d）· 主题框 %d · 其中轻量底衬 %d（每个 1–5 张贴图，按有无底/边按需建）"):format(
+                c.frames or -1, c.named or -1, c.regions or -1, c.themed or -1, c.backdrop or -1))
+            if (c.themedRegions or 0) > 0 then
+                local parts = {}
+                for _, row in ipairs(c.top or {}) do
+                    parts[#parts + 1] = string.format("%s×%d", tostring(row.label or "?"), row.n or 0)
+                end
+                ns:Print(("主题框 region 合计 %d（均 %.1f/框）· 单框最多：%s"):format(
+                    c.themedRegions, c.themedRegions / math.max(1, c.themed or 1),
+                    #parts > 0 and table.concat(parts, " · ") or "无 ≥10 的"))
+            end
+        end
+    end
     ns:Print("顶层表占用：" .. table.concat(top, " · "))
     for _, name in ipairs({ "Skin", "AB", "Skins", "InfoBar" }) do
         local target = ns[name]
@@ -965,6 +1009,64 @@ function DevTools:Mem()
         end
         ns:Print(string.format("Skin.added 条目 %d · Track 来源：" .. table.concat(line, " · "), total))
     end
+end
+
+--- `/mui perf mem probe [N]`：实测「一个九宫格底衬」在本客户端到底占多少内存。
+--- 为什么要实测：`SetBackdrop` 一次铺 9 个 region（Backdrop.lua 的 textureUVs：Center + 八条边），
+--- 全仓 591 个底衬就是 5,319 张贴图 —— 但「一张贴图对象值多少字节」只能问客户端，估不出来。
+--- 做法：临时造 N 个隐藏框、每个挂一次和我们一模一样的底衬，量 `GetAddOnMemoryUsage` 的增量，
+--- 然后解引用再量一次（同时回答"删掉能不能还回来"）。全程不碰任何暴雪框，帧都挂 UIParent 且不显示。
+function DevTools:MemProbe(arg)
+    local n = math.floor(tonumber(arg) or 200)
+    if n < 20 or n > 2000 then n = 200 end
+    local function usage()
+        if collectgarbage then pcall(collectgarbage, "collect") end
+        local ok, kb = pcall(GetAddOnMemoryUsage, "MonetUI")
+        return (ok and type(kb) == "number") and kb or 0
+    end
+    local media = ns.Media
+    local blank = (media and media.texture and media.texture.blank) or "Interface\\Buttons\\WHITE8X8"
+    local edge = (media and type(media.Mult) == "function") and media:Mult() or 1
+
+    local before = usage()
+    local made = {}
+    local okAll, err = pcall(function()
+        for i = 1, n do
+            local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+            f:SetSize(120, 28)
+            f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0)
+            f:Hide()
+            f:SetBackdrop({
+                bgFile = blank,
+                edgeFile = blank,
+                edgeSize = edge,
+                insets = { left = edge, right = edge, top = edge, bottom = edge },
+            })
+            made[i] = f
+        end
+    end)
+    local mid = usage()
+    for i = 1, #made do
+        pcall(made[i].SetParent, made[i], nil)
+        made[i] = nil
+    end
+    made = nil
+    local after = usage()
+
+    if not okAll then
+        ns:Print("|cffff6b6b底衬探针中途失败：|r" .. tostring(err))
+        return
+    end
+    local grew = mid - before
+    local released = mid - after
+    local perFrame = grew / n
+    local perTex = grew / (n * 9)
+    ns:Print(string.format("底衬探针：%d 个框 × 9 region = %d 张贴图 ⇒ 实占 %.0f KB（每框 %.2f KB，每张约 %d B）",
+        n, n * 9, grew, perFrame, math.floor(perTex * 1024)))
+    ns:Print(string.format("  释放后回落 %.0f KB（残留 %d KB）；按每框 %.2f KB 推算：591 个底衬 ≈ %.1f MB",
+        released, math.floor(mid - after + 0.5), perFrame, perFrame * 591 / 1024))
+    ns:Print(string.format("  对照：换成「1 张底 + 4 条 1px 边」= 5 region，591 个底衬 ≈ %.1f MB（省 %.1f MB）",
+        perTex * 5 * 591 / 1024, (perFrame - perTex * 5) * 591 / 1024))
 end
 
 --- Core 的模块名兜底走这里：`/mui devtools perf|closes|inset|arrows` 与顶层 `/mui perf`、`/mui skins <探针>` 互为别名。
