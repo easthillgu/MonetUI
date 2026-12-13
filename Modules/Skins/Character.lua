@@ -292,6 +292,45 @@ local function InstallDisclosureAcquired(panel)
     su.AddAcquiredFrameCallback(box, OnRow, box, true)
 end
 
+--- 右栏开关（`CharacterFrame.RightPaneToggleButton`，22×22）的方向箭头：本 build 上那支 file 贴图
+--- 读出来是空白的（按钮在、框里什么都没有），而且 `UpdateRightPaneToggleButton` 每趟还 `SetTexture`
+--- 换向 —— 跟它抢那张图没意义（下一趟就被顶回）。改成自己画一支：借 `monet_chevron_up`
+--- （`Widget:Arrow` 一条路翻向：上下靠贴图镜像、左右靠 `SetRotation`），方向读右栏自己的显隐。
+--- 暴雪那张图整张让位（`opts.ownArrow`），否则两份箭头会叠在一起。
+local RIGHT_ARROW_SIZE = 10
+
+local function StyleRightPaneArrow(toggle, host)
+    if not toggle then return end
+
+    local arrow = ns:Marked(toggle, "rightPaneArrow")
+    if not arrow then
+        arrow = toggle:CreateTexture(nil, "OVERLAY")
+        if not arrow then return end
+        arrow:SetTexture(Media:Texture("monet_chevron_up"))
+        arrow:SetSize(RIGHT_ARROW_SIZE, RIGHT_ARROW_SIZE)
+        arrow:SetPoint("CENTER", toggle, "CENTER", 0, 0)
+        ns:Mark(toggle, "rightPaneArrow", arrow)
+        -- 右栏显隐一变就当拍翻向：`RightPaneHost` 不是受保护框，钩它的 OnShow/OnHide 只读显隐。
+        if host and type(host.HookScript) == "function" then
+            local function Flip() StyleRightPaneArrow(toggle, host) end
+            pcall(host.HookScript, host, "OnShow", Flip)
+            pcall(host.HookScript, host, "OnHide", Flip)
+        end
+    end
+
+    -- 每趟重染：主题换色跟得上（2 秒轮询的频率，够用，不用另挂 OnTheme 记账）。
+    local r, g, b = Widget:PaletteColor("edge")
+    if r then pcall(arrow.SetVertexColor, arrow, r, g, b, 1) end
+
+    local shown = false
+    if host and type(host.IsShown) == "function" then
+        local okS, v = pcall(host.IsShown, host)
+        shown = (okS and v) and true or false
+    end
+    -- 右栏展开 ⇒ 指右（点了往右收）；收起 ⇒ 指左（点了拉回来）。
+    pcall(Widget.Arrow, Widget, arrow, shown and "right" or "left")
+end
+
 local function StyleDisclosureRows()
     for i = 1, #DISCLOSURE_PANELS do
         local panel = Skin:Need(DISCLOSURE_PANELS[i])
@@ -302,7 +341,8 @@ local function StyleDisclosureRows()
     if cf then
         local rightToggle = Skin:Need("CharacterFrameRightPaneToggleButton") or cf.RightPaneToggleButton
         if rightToggle then
-            pcall(Skin.DisclosureButton, Skin, rightToggle, { bgAlpha = 0.6 })
+            pcall(Skin.DisclosureButton, Skin, rightToggle, { bgAlpha = 0.6, ownArrow = true })
+            pcall(StyleRightPaneArrow, rightToggle, cf.RightPaneHost)
         end
     end
     StyleChoiceButtons()
