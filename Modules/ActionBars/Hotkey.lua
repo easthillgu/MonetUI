@@ -52,18 +52,17 @@ local function ShortenKey(text)
 end
 
 --- 把热键写在按钮角上（没有绑定、或面板里关了就藏起来）。
+--- 热键**不再垫底衬**（2026-12-13 作者点名去掉那个框，可读性交给字体描边），
+--- 所以这里只剩文字的显隐；底衬那条同步逻辑随 `hotkeyPill` 一起删掉了。
 local function SetHotkey(button)
     if not button or not button.hotkey then return end
     local key = Toggle("showHotkey") and BindingFor(button.bindName) or nil
     if key then
         pcall(button.hotkey.SetText, button.hotkey, ShortenKey(key))
         pcall(button.hotkey.Show, button.hotkey)
-        -- 底衬显隐与文字同步（审查员 P1 判例）；nil 前置：实参求值在 pcall 之外。
-        if button.hotkeyPill then pcall(button.hotkeyPill.SetShown, button.hotkeyPill, true) end
     else
         pcall(button.hotkey.SetText, button.hotkey, "")
         pcall(button.hotkey.Hide, button.hotkey)
-        if button.hotkeyPill then pcall(button.hotkeyPill.SetShown, button.hotkeyPill, false) end
     end
 end
 

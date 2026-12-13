@@ -509,7 +509,8 @@ local function ApplyAdoptedTextStyle(btn, data)
     local tcol = AB.ButtonTextColor()
     if btn.HotKey then
         RememberAdoptedText(btn.HotKey, data)
-        pcall(Widget.SetFont, Widget, btn.HotKey, HOTKEY_SIZE, "pixel")
+        -- 热键与自绘条同口径：pixel + 描边（自绘条的底衬在 2026-12-13 按作者要求去掉了，可读性靠描边）
+        pcall(Widget.SetFont, Widget, btn.HotKey, HOTKEY_SIZE, "pixel", Media.outlineFlags)
         if btn.HotKey.SetTextColor then pcall(btn.HotKey.SetTextColor, btn.HotKey, tcol.r, tcol.g, tcol.b, tcol.a) end
     end
     if btn.Count then
