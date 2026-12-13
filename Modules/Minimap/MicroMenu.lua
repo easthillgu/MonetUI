@@ -92,8 +92,17 @@ local function OpenFriends()
     if type(fn) == "function" then fn() end
 end
 
--- 公会有原生微按钮，走安全代点坞；不能复用 ToggleFriendsFrame。
+-- 公会格：原生公会微按钮确实是捷径，但"定向代点"要两击 —— 第一击只弹出只有一行的菜单
+-- （玩家看到的是一个写着「公会」的空框），再点那行才真开窗。改成与好友格一致的直开：
+-- `_G.ToggleGuildFrame` 是暴雪 Lua 全局（`Blizzard_Game/Classic/Game.lua`），内部只做
+-- CVar 分流（`useClassicGuildUI` ⇒ 好友窗的公会页）与阵营判定，不读机密值 —— 与好友格同一档
+-- 风险。函数缺席时**退回**原代点坞，不静默什么都不做。
 local function OpenGuild(anchor)
+    local fn = _G.ToggleGuildFrame
+    if type(fn) == "function" then
+        local ok = pcall(fn)
+        if ok then return end
+    end
     OpenTargeted(anchor, "GuildMicroButton")
 end
 

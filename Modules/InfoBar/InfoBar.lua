@@ -828,6 +828,7 @@ end
 local PROBED = {
     "GetMoney", "GetFramerate", "GetNetStats",
     "C_AddOns.GetNumAddOns", "C_AddOns.GetAddOnName",
+    "GetNumAddOns", "GetAddOnName",
     "GetAddOnMemoryUsage", "UpdateAddOnMemoryUsage",
     "C_CurrencyInfo.GetCurrencyListSize", "C_CurrencyInfo.GetCurrencyListInfo",
     "C_CurrencyInfo.GetCurrencyInfo", "C_CurrencyInfo.GetBackpackCurrencyInfo",

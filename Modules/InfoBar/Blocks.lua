@@ -340,17 +340,26 @@ local function Framerate()
     return value and math.floor(value + 0.5) or nil
 end
 
--- No "total addon memory" call exists: the total is summed from `GetAddOnMemoryUsage(name)`, and the count/name calls live in `C_AddOns` -- the bare globals of that name do not exist on this client.
-local function MemoryUsage()
+-- No "total addon memory" call exists: the total is summed from `GetAddOnMemoryUsage(name)`, and the
+-- count/name calls live in `C_AddOns` on this build -- but the bare globals of the same name are also
+-- probed, because a `/mui infobar diagnose` report from before showed this chain coming back empty
+-- (the strip printed clock/latency/FPS and nothing for memory). Every link is feature-detected and
+-- either source is accepted, so a missing half degrades to "one number less", not a blank cell.
+local function AddOnEnum()
     local api = _G.C_AddOns
-    if not api then return nil end
+    local numFn  = (api and type(api.GetNumAddOns) == "function") and api.GetNumAddOns or _G.GetNumAddOns
+    local nameFn = (api and type(api.GetAddOnName) == "function") and api.GetAddOnName or _G.GetAddOnName
+    if type(numFn) ~= "function" or type(nameFn) ~= "function" then return nil end
+    return numFn, nameFn
+end
 
-    local numFn    = api.GetNumAddOns
-    local nameFn   = api.GetAddOnName
-    local usageFn  = _G.GetAddOnMemoryUsage
-    if type(numFn) ~= "function" then return nil end
-    if type(nameFn) ~= "function" then return nil end
+--- @return totalKB, addOnCount, topName, topKB
+local function MemoryUsage()
+    local usageFn = _G.GetAddOnMemoryUsage
     if type(usageFn) ~= "function" then return nil end
+
+    local numFn, nameFn = AddOnEnum()
+    if not numFn then return nil end
 
     local okCount, count = pcall(numFn)
     if not okCount then return nil end
@@ -361,18 +370,23 @@ local function MemoryUsage()
         pcall(_G.UpdateAddOnMemoryUsage)
     end
 
-    local total = 0
+    local total, used, topName, topKB = 0, 0, nil, 0
     for i = 1, count do
         local okName, name = pcall(nameFn, i)
         if okName and type(name) == "string" then
             local okUsage, kb = pcall(usageFn, name)
             if okUsage then
                 kb = Secrets.Number(kb)
-                if kb then total = total + kb end
+                if kb and kb > 0 then
+                    total = total + kb
+                    used  = used + 1
+                    if kb > topKB then topName, topKB = name, kb end
+                end
             end
         end
     end
-    return total > 0 and total or nil
+    if total <= 0 then return nil end
+    return total, used, topName, topKB
 end
 
 --- 玩家机器的现实时间（24h HH:MM，定宽）。本客户端没有 os 表，date 是全局；
@@ -422,10 +436,12 @@ local function SystemOnUpdate(block, elapsed)
     -- 内存每 60 秒算一次（5 → 15 → 60）：`UpdateAddOnMemoryUsage()` 让引擎重算全部插件，
     -- 单次 24.5–32.7ms 且随插件内存总量涨 —— 降频治不了尖峰，只能降频率。
     -- 60 秒一次摊薄 0.55ms/s，一分钟掉一帧，肉眼无感；内存本来也不是突变量。
-    block.memoryTick = (block.memoryTick or 59) + 1
+    -- 首次进条就立刻算一遍（memoryTick 初值 = 60 ⇒ 这一拍就够阈值）：玩家关心的是"打开就有数"，
+    -- 不是"等一分钟才出现"。
+    block.memoryTick = (block.memoryTick or 60) + 1
     if block.memoryTick >= 60 then
         block.memoryTick = 0
-        block.memory = MemoryUsage()
+        block.memory, block.addonCount, block.topName, block.topKB = MemoryUsage()
     end
 
     M:RefreshBlock("system")
@@ -444,6 +460,16 @@ local function SystemTooltip(block)
     if fps then pcall(tip.AddDoubleLine, tip, "帧率", fps .. " FPS", 1, 1, 1, 1, 1, 1) end
     if block.memory then
         pcall(tip.AddDoubleLine, tip, "插件内存", string.format("%.1f MB", block.memory / 1024), 1, 1, 1, 1, 1, 1)
+        if block.addonCount then
+            pcall(tip.AddDoubleLine, tip, "已占用插件", tostring(block.addonCount) .. " 个", 1, 1, 1, 1, 1, 1)
+        end
+        if block.topName and block.topKB then
+            pcall(tip.AddDoubleLine, tip, "最大一笔",
+                string.format("%s %.1f MB", block.topName, block.topKB / 1024), 1, 1, 1, 1, 1, 1)
+        end
+    else
+        -- 取不到就说出来（以前是整行静默消失，分不清"没插件"和"API 断了"）。
+        pcall(tip.AddLine, tip, "插件内存：这一版读不到（/mui infobar diagnose 看哪一环缺）", 1, 0.6, 0.6)
     end
 end
 
