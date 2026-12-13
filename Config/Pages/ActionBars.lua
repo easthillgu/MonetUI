@@ -60,31 +60,35 @@ SimpleConfig:AddPage({ key = "actionBars", title = "动作条", build = function
         COUNT_ITEMS[#COUNT_ITEMS + 1] = { value = count, text = count .. " 组" }
     end
 
+    -- 下面这些只对"MonetUI 自己的动作条"有意义：关掉 ownBars 后它们一律降亮、不可点，
+    -- 免得玩家以为改了尺寸/快捷键还有效果（真正生效的是暴雪那套条）。
+    local OwnBars = ctx.Requires("actionBars", "ownBars")
+
     MakeDropdown(content, row(T.dropH), "按钮尺寸", SIZE_ITEMS,
-        Bind("actionBars.buttonSize", { apply = RefreshActionBarsLayout }))
+        Bind("actionBars.buttonSize", { apply = RefreshActionBarsLayout, depends = OwnBars }))
 
     MakeDropdown(content, row(T.dropH), "按钮间距", SPACING_ITEMS,
-        Bind("actionBars.spacing", { apply = RefreshActionBarsLayout }))
+        Bind("actionBars.spacing", { apply = RefreshActionBarsLayout, depends = OwnBars }))
 
     MakeDropdown(content, row(T.dropH), "显示动作条数量", COUNT_ITEMS,
-        Bind("actionBars.barCount", { apply = RefreshActionBarsLayout }))
+        Bind("actionBars.barCount", { apply = RefreshActionBarsLayout, depends = OwnBars }))
 
     MakeCheckbox(content, "显示快捷键", row(T.rowH),
-        Bind("actionBars.showHotkey", { apply = RefreshActionBars }))
+        Bind("actionBars.showHotkey", { apply = RefreshActionBars, depends = OwnBars }))
 
     MakeCheckbox(content, "显示堆叠数量", row(T.rowH),
-        Bind("actionBars.showCount", { apply = RefreshActionBars }))
+        Bind("actionBars.showCount", { apply = RefreshActionBars, depends = OwnBars }))
 
     MakeCheckbox(content, "显示宏名", row(T.rowH),
-        Bind("actionBars.showMacro", { apply = RefreshActionBars }))
+        Bind("actionBars.showMacro", { apply = RefreshActionBars, depends = OwnBars }))
 
     Group(content, row, "宠物与姿态")
 
     MakeCheckbox(content, "宠物动作条悬停高亮（平时 30%）", row(T.rowH),
-        Bind("actionBars.petHover", { apply = RefreshActionBars }))
+        Bind("actionBars.petHover", { apply = RefreshActionBars, depends = OwnBars }))
 
     MakeCheckbox(content, "姿态条悬停高亮（平时 30%）", row(T.rowH),
-        Bind("actionBars.stanceHover", { apply = RefreshActionBars }))
+        Bind("actionBars.stanceHover", { apply = RefreshActionBars, depends = OwnBars }))
 
         EndPage()
     end })

@@ -34,7 +34,14 @@ SimpleConfig:AddPage({ key = "infoBar", title = "信息栏", build = function()
     if infobar then
         sec, content, row = BeginPage("infoBar", "信息栏")
 
-        Group(content, row, "位置与外观")
+        -- 四段：位置与外观 / 经验与声望 / 货币显示 / 信息格。原来一条长列表要滚两屏，
+        -- 而且「信息格」12 个开关和「贴边 / 高度」挤在同一屏里，很容易点错。
+        local tabs = ctx.SubTabs(content, row, {
+            { label = "位置与外观" }, { label = "经验与声望" },
+            { label = "货币显示" }, { label = "信息格" },
+        })
+
+        content, row = tabs:Enter(1)
 
         -- 设置变化只重新锚定和测量，不重建信息栏。
         local function ApplyBar()
@@ -62,39 +69,51 @@ SimpleConfig:AddPage({ key = "infoBar", title = "信息栏", build = function()
                 if infobar.RefreshPulse then infobar.RefreshPulse() end
             end }))
 
-        Group(content, row, "经验与声望")
+        content, row = tabs:Enter(2)
 
         MakeCheckbox(content, "底部经验线（悬停三角看数值）", row(T.rowH),
             Bind("infobar.xp", { apply = ApplyBar }))
 
         MakeCheckbox(content, "满级后这条线改显示声望", row(T.rowH),
-            Bind("infobar.xpFaction", { apply = ApplyBar }))
+            Bind("infobar.xpFaction", { apply = ApplyBar,
+                depends = ctx.Requires("infobar", "xp") }))
 
         -- 货币格仅提供模式、上限和零值设置；动态监控清单在货币格右键面板中。
-        Group(content, row, "货币显示")
+        content, row = tabs:Enter(3)
 
         local currency = infobar.Currency
         if currency then
+            -- 三项都走 Bind：改了小点会出现、右键能还原，搜索也能按路径定位
+            -- （以前是裸 getter/setter，改了看不出、还原不了）。
             MakeDropdown(content, row(T.dropH), "货币来源", {
                 { value = "backpack", text = "跟随背包显示" },
                 { value = "custom",   text = "自定义监控清单" },
                 { value = "all",      text = "全部已发现货币" },
             },
-                function() return currency:Mode() end,
-                function(value) currency:SetMode(value) end)
+                Bind("infobar.currencyMode", {
+                    get = function() return currency:Mode() end,
+                    set = function(value) currency:SetMode(value) end,
+                    apply = ApplyBar,
+                }))
 
             local maxItems = {}
             for i = 1, 8 do maxItems[i] = { value = i, text = i .. " 项" } end
             MakeDropdown(content, row(T.dropH), "条上最多", maxItems,
-                function() return currency:MaxOnBar() end,
-                function(value) currency:SetMax(value) end)
+                Bind("infobar.currencyMax", {
+                    get = function() return currency:MaxOnBar() end,
+                    set = function(value) currency:SetMax(value) end,
+                    apply = ApplyBar,
+                }))
 
             MakeDropdown(content, row(T.dropH), "0 值货币", {
                 { value = true,  text = "显示" },
                 { value = false, text = "隐藏" },
             },
-                function() return currency:ShowZero() end,
-                function(value) currency:SetShowZero(value) end)
+                Bind("infobar.currencyShowZero", {
+                    get = function() return currency:ShowZero() end,
+                    set = function(value) currency:SetShowZero(value) end,
+                    apply = ApplyBar,
+                }))
 
         -- 图标模式在标题行显示图标与短数量，完整信息放入悬停提示。
             MakeCheckbox(content, "背包标题行：货币用图标（省位置，名称悬停可见）", row(T.rowH),
@@ -117,23 +136,29 @@ SimpleConfig:AddPage({ key = "infoBar", title = "信息栏", build = function()
 
             Hint(content, row, "金币始终显示。跟随背包会读取客户端的背包显示标记；自定义清单跨角色保存，切换时继承当前显示项；全部已发现包含当前货币页项目。")
             Hint(content, row, "条上上限只折叠多余项，提示框仍列全；0 值默认隐藏。清单为空时先打开角色面板 → 货币加载数据。")
+        else
+            -- 分段页签已建好第 3 段：模块没给 Currency 时留一句说明，别让这一段空着。
+            Hint(content, row, "货币格由信息栏模块提供，当前不可用（模块未启用或版本不支持）。")
         end
 
-        Group(content, row, "信息格")
+        content, row = tabs:Enter(4)
 
-        -- 信息格开关按注册顺序显示。
+        -- 信息格开关按注册顺序显示。路径走 DEFAULTS 的 infobar.blocks.<key>：
+        -- 关掉一格现在会亮小点、右键可还原（以前裸 getter/setter 两样都没有）。
         for _, block in ipairs(infobar.blocks) do
             MakeCheckbox(content, block.label, row(T.rowH),
-                function() return infobar:BlockEnabled(block.key) end,
-                function(value)
-                    local settings = infobar:Settings()
-                    if type(settings.blocks) ~= "table" then settings.blocks = {} end
-                    settings.blocks[block.key] = value and true or false
-                    ApplyBar()
-                end)
+                Bind("infobar.blocks." .. block.key, {
+                    get = function() return infobar:BlockEnabled(block.key) end,
+                    set = function(value)
+                        local settings = infobar:Settings()
+                        if type(settings.blocks) ~= "table" then settings.blocks = {} end
+                        settings.blocks[block.key] = value and true or false
+                    end,
+                    apply = ApplyBar,
+                }))
         end
 
-        row(T.gapS)                -- 行尾留白：纯前进，不取位置
+        tabs:Done()
         EndPage()
     end
     end })

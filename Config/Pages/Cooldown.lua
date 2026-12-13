@@ -51,7 +51,8 @@ SimpleConfig:AddPage({ key = "cooldown", title = "冷却计时", build = functio
         { value = 10, text = "10 秒" },
     }
     MakeDropdown(content, row(T.dropH), "紧张阈值（秒）", ALERT_ITEMS,
-        Bind("cooldown.alertSeconds", { apply = CooldownRefresh }))
+        Bind("cooldown.alertSeconds", { apply = CooldownRefresh,
+            depends = ctx.Requires("cooldown", "alert") }))
 
     -- 低于该秒数时显示一位小数。
     local TENTH_ITEMS = {

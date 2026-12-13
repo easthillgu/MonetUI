@@ -233,6 +233,9 @@ end
 function Search:Go(row)
     if not row then return end
     SimpleConfig:SelectPageByKey(row.page)
+    -- 页内分段：目标行在别的段里时，先把那一段切出来再滚 —— 否则 y 落在隐藏的段上，
+    -- 看着像"跳到了页首"。Activate 会同步页面高度，所以顺序必须在 ScrollTo 之前。
+    if row.seg and row.seg.Activate then row.seg:Activate(row.segIndex) end
     SimpleConfig:ScrollTo(row.y)
     self:Close()
 end

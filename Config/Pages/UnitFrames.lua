@@ -137,17 +137,19 @@ SimpleConfig:AddPage({ key = "unitFrames", title = "单位框架", build = funct
     }
 
     MakeDropdown(content, row(T.dropH), "连击点（盗贼 / 德鲁伊）", CLASS_ITEMS,
-        function()
-            local db = ns:DB().unitFrames
-            if db.classPower == false then return 0 end
-            return db.classPowerHeight
-        end,
-        function(value)
-            local db = ns:DB().unitFrames
-            db.classPower = value > 0
-            if value > 0 then db.classPowerHeight = value end
-            RefreshUnitFrames()
-        end)
+        Bind("unitFrames.classPowerHeight", {
+            get = function()
+                local db = ns:DB().unitFrames
+                if db.classPower == false then return 0 end
+                return db.classPowerHeight
+            end,
+            set = function(value)
+                local db = ns:DB().unitFrames
+                db.classPower = value > 0
+                if value > 0 then db.classPowerHeight = value end
+            end,
+            apply = RefreshUnitFrames,
+        }))
 
     Group(content, row, "显示与行为")
 

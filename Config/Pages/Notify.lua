@@ -129,7 +129,8 @@ SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = functi
             { value = 20, text = "低于 20%" },
             { value = 30, text = "低于 30%" },
             { value = 50, text = "低于 50%" },
-        }, Bind("durability.threshold", { apply = RefreshDurability }))
+        }, Bind("durability.threshold", { apply = RefreshDurability,
+            depends = ctx.Requires("durability", "warn") }))
 
         Hint(content, row, "检查身上 10 个装备部位，取耐久最低的一件。")
     end

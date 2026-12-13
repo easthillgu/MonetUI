@@ -1741,12 +1741,27 @@ function Skin:DisclosureButton(button, opts)
     end
     Mark(button, "disclosureOpts", opts or {})
 
+    -- 小钮（右栏折叠开关 22×22 那类）：整颗钮只装得下一张方向图，NormalTexture 就是它本身 ——
+    -- 按图案认脸认不出（右栏箭头是 file 贴图，名字不在 DISCLOSURE_ICON_PAT 里）就会把它当底图压成
+    -- α0，实机表现为「按钮还在、框里空白」。所以 ≤40px 的钮不认名字，Normal 一律按方向图标待。
+    -- opts.ownArrow：调用方自己画了方向图（角色窗右栏开关），这时暴雪那张图整张让位、也不染色，
+    -- 否则两份箭头会叠在一起。
+    local ownArrow = opts.ownArrow == true
+    local smallButton = false
+    if type(button.GetWidth) == "function" then
+        local okW, w = pcall(button.GetWidth, button)
+        if okW and type(w) == "number" and w > 0 and w <= 40 then smallButton = true end
+    end
+
     -- ① 装饰（整行 collapseExpand 底图、暴雪高亮）每趟压回 α0；方向图标不能压。
     for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture" }) do
         local fn = button[getter]
         if type(fn) == "function" then
             local tex = fn(button)
-            if tex and not IsDisclosureIcon(tex) then self:FadeHold(tex) end
+            if tex and not IsDisclosureIcon(tex)
+               and not (smallButton and not ownArrow and getter == "GetNormalTexture") then
+                self:FadeHold(tex)
+            end
         end
     end
     -- ①b `ReputationHeaderTemplate` 这类分组头的整行金底图 / 高亮是 **BACKGROUND / HIGHLIGHT 层的匿名
@@ -1771,7 +1786,8 @@ function Skin:DisclosureButton(button, opts)
         local fn = button[getter]
         if type(fn) == "function" then
             local tex = fn(button)
-            if IsDisclosureIcon(tex) then
+            if tex and not ownArrow
+               and (IsDisclosureIcon(tex) or (smallButton and getter == "GetNormalTexture")) then
                 TintDisclosureIcon(tex, icons)
                 if Widget.HookAppearance then
                     pcall(Widget.HookAppearance, Widget, tex, { "SetAtlas", "SetTexture" }, repaint)
@@ -1781,7 +1797,7 @@ function Skin:DisclosureButton(button, opts)
     end
     for _, key in ipairs({ "Icon", "StateIcon" }) do
         local ok, tex = pcall(function() return button[key] end)
-        if ok and tex and type(tex.SetVertexColor) == "function" then
+        if ok and tex and type(tex.SetVertexColor) == "function" and not ownArrow then
             TintDisclosureIcon(tex, icons)
             if Widget.HookAppearance then
                 pcall(Widget.HookAppearance, Widget, tex, { "SetAtlas", "SetTexture" }, repaint)

@@ -14,6 +14,7 @@ SimpleConfig:SetKeywords("minimap", {
     ["追踪（左下）"] = "追踪 按钮 左下",
     ["难度徽章（左上）"] = "难度 徽章 左上",
     ["插件收纳（右上）"] = "插件 收纳 图标 右上",
+    ["寻找组队状态（右下）"] = "排队 寻找组队 组队 副本 lfg 徽章 右下",
     ["右边缘间距"] = "间距 边缘 距离",
 })
 
@@ -53,7 +54,8 @@ SimpleConfig:AddPage({ key = "minimap", title = "小地图", build = function()
             Bind("minimap.zoneText", { apply = RefreshMinimap }))
 
         MakeCheckbox(content, "战区时区域名染成危险色", row(T.rowH),
-            Bind("minimap.zonePvPColor", { apply = RefreshMinimap }))
+            Bind("minimap.zonePvPColor", { apply = RefreshMinimap,
+                depends = ctx.Requires("minimap", "zoneText") }))
 
         MakeCheckbox(content, "滚轮缩放（方形地图四角也够得到）", row(T.rowH),
             Bind("minimap.scrollZoom", { apply = RefreshMinimap }))
@@ -62,7 +64,8 @@ SimpleConfig:AddPage({ key = "minimap", title = "小地图", build = function()
             Bind("minimap.microMenu", { apply = RefreshMinimap }))
 
         MakeCheckbox(content, "完整微型菜单（含日历与原生按钮）", row(T.rowH),
-            Bind("minimap.microMenuSecure", { apply = RefreshMinimap }))
+            Bind("minimap.microMenuSecure", { apply = RefreshMinimap,
+                depends = ctx.Requires("minimap", "microMenu") }))
 
         Hint(content, row, "关闭完整菜单后仅保留背包、地图、设置，日历入口也会消失；无需重载。")
 
@@ -78,6 +81,11 @@ SimpleConfig:AddPage({ key = "minimap", title = "小地图", build = function()
 
         MakeCheckbox(content, "插件收纳（右上）", row(T.rowH),
             Bind("minimap.mapCompartment", { apply = RefreshMinimap }))
+
+        -- 排队 / 寻找组队状态（右下，动态字符徽章）：Buttons.lua 早就在读 mapQueueStatus，
+        -- 但面板一直没给它入口（TODO 2.0a 验收项就卡在这里）。
+        MakeCheckbox(content, "寻找组队状态（右下）", row(T.rowH),
+            Bind("minimap.mapQueueStatus", { apply = RefreshMinimap }))
 
         Hint(content, row, "追踪与插件收纳沿用暴雪按钮；难度为 MonetUI 自建徽章，仅在有难度信息时显示。")
         Hint(content, row, "左键标记 · 中键追踪菜单 · 右键微型菜单 · 滚轮缩放")

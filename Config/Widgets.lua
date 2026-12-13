@@ -64,6 +64,8 @@ end
 -- 顶层标量（numberFormat）直接写 db[key]；三级路径对应 groupFrames.party.enabled 这类嵌套表。
 -- opts.fallback 只在面板的历史兜底值与 DEFAULTS 不同时用（团队框宽度 72 ≠ 默认 48）。
 -- opts.get / opts.set 接模块自有读写器；opts.apply 是写完后的即时刷新。
+-- opts.depends = function() return 父级开关是否为开 end —— 只对父项有意义的子项（阈值 / 位置 / 尺寸）
+-- 由面板工厂据此降亮并封鼠标（SimpleConfig 的依赖表），关掉父项时不再让玩家以为改了有用。
 --
 -- 构建期就校验路径：过去内联 getter 里写错一个键，读出来是 nil —— 复选框显示"没勾"、
 -- 下拉显示空、setter 还会在存档里多出一个没人读的键，全程零报错。现在拼错就当场
@@ -143,6 +145,8 @@ function Widgets.Bind(path, opts)
     local meta = {
         path = path,
         default = default,
+        -- 子项依赖（父开关关掉时这一行降亮、不可点）；由面板工厂读取，页面只写 opts.depends。
+        depends = type(opts.depends) == "function" and opts.depends or nil,
         isChanged = function() return Widgets.IsChanged(path, get) end,
         reset = function()
             if not valid then return end

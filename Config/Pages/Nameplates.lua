@@ -39,7 +39,12 @@ SimpleConfig:AddPage({ key = "nameplates", title = "姓名板", build = function
     local content, row, sec
     sec, content, row = BeginPage("nameplates", "姓名板")
 
-    Group(content, row, "显示单位")
+    -- 三段的标签就是原来的三个分区标题：分段页签顶替 Group 标题，一屏只放一段。
+    local tabs = ctx.SubTabs(content, row, {
+        { label = "显示单位" }, { label = "姓名板内容" }, { label = "尺寸与距离" },
+    })
+
+    content, row = tabs:Enter(1)
 
     -- 姓名板显示开关由客户端 CVar 驱动。
     MakeCheckbox(content, "显示敌方姓名板", row(T.rowH),
@@ -59,7 +64,7 @@ SimpleConfig:AddPage({ key = "nameplates", title = "姓名板", build = function
     MakeCheckbox(content, "过滤死亡单位", row(T.rowH),
         Bind("nameplates.hideDead", { apply = RefreshNameplates }))
 
-    Group(content, row, "姓名板内容")
+    content, row = tabs:Enter(2)
 
     MakeCheckbox(content, "显示名称", row(T.rowH),
         Bind("nameplates.showName", { apply = RefreshNameplates }))
@@ -80,7 +85,8 @@ SimpleConfig:AddPage({ key = "nameplates", title = "姓名板", build = function
     MakeCheckbox(content, "仇恨描边", row(T.rowH),
         Bind("nameplates.showThreat", { apply = RefreshNameplates }))
     MakeCheckbox(content, "坦克模式（拉住绿 / 被抢黄 / 丢失红）", row(T.rowH),
-        Bind("nameplates.tankMode", { apply = RefreshNameplates }))
+        Bind("nameplates.tankMode", { apply = RefreshNameplates,
+            depends = ctx.Requires("nameplates", "showThreat") }))
     MakeCheckbox(content, "当前目标：金色描边 + 放大 1.1 倍", row(T.rowH),
         Bind("nameplates.highlightTarget", { apply = RefreshNameplates }))
     MakeCheckbox(content, "数值平滑过渡", row(T.rowH),
@@ -88,7 +94,7 @@ SimpleConfig:AddPage({ key = "nameplates", title = "姓名板", build = function
     MakeCheckbox(content, "同步暴雪点击区域", row(T.rowH),
         Bind("nameplates.forcePlateSize", { apply = RefreshNameplates }))
 
-    Group(content, row, "尺寸与距离")
+    content, row = tabs:Enter(3)
 
     local NP_WIDTH = {}
     for _, w in ipairs({ 90, 100, 110, 120, 130, 140, 160 }) do
@@ -117,11 +123,14 @@ SimpleConfig:AddPage({ key = "nameplates", title = "姓名板", build = function
         Bind("nameplates.height", { apply = RefreshNameplates }))
     -- 姓名与等级字号固定在像素网格上，不提供无效尺寸选项。
     MakeDropdown(content, row(T.dropH), "施法条高度", NP_CAST,
-        Bind("nameplates.castHeight", { apply = RefreshNameplates }))
+        Bind("nameplates.castHeight", { apply = RefreshNameplates,
+            depends = ctx.Requires("nameplates", "showCast") }))
     MakeDropdown(content, row(T.dropH), "名称截断长度", NP_LENGTH,
-        Bind("nameplates.nameLength", { apply = RefreshNameplates }))
+        Bind("nameplates.nameLength", { apply = RefreshNameplates,
+            depends = ctx.Requires("nameplates", "showName") }))
     MakeDropdown(content, row(T.dropH), "最大显示距离", NP_DISTANCE,
         Bind("nameplates.viewDistance", { apply = RefreshNameplates }))
 
+        tabs:Done()
         EndPage()
     end })

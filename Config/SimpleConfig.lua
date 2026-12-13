@@ -44,10 +44,12 @@ local selectPageRef    -- Build 里赋值；按序号切页（诊断 / 按 key �
 local ensurePageRef    -- Build 里赋值；C2 搜索要"先建页再滚"
 local firstBuildMs     -- 首开耗时（毫秒），Stats() 读
 
--- 主菜单：pages 按建页顺序排列，一页 = 一个按钮 + 一块正文。
+-- 主菜单：pages 按建页顺序排列，一页 = 一个条目 + 一块正文。
 local pages, tabButtons = {}, {}
+-- 页内分段的主题重绘表：段签文字色不在 tinted（那管贴图）里，换主题时要单独重画一遍。
+local subTabPaints = {}
 local selected = 1
-local tabBar           -- 按钮容器（建面板时就挂好，走到 Build 末尾才知道最终有几页）
+local rail             -- 左侧分类栏容器（分类标题 + 页条目，Build 里搭）
 
 -- 面板布局令牌：统一行高、宽度、间距与提示区尺寸。
 local T = {
@@ -67,16 +69,23 @@ local T = {
     hintLine = 17,    -- 提示段落行距（12px 像素字不压字的最小值）
     hintPad  = 8,     -- 提示段落上下留白
 
-    tabH     = 26,    -- 主菜单按钮高
-    tabGap   = 6,     -- 主菜单间距（横竖同值 ⇒ 网格是方的）
-    tabPerRow = 5,    -- 每行最多几个，总行数再按页数均分
+    subTabH  = 22,    -- 页内分段按钮高（比主菜单矮一档：它是第二层）
+    subTabGap = 6,    -- 页内分段间距
 
     titleH   = 40,    -- 标题行
     bottomH  = 66,    -- 底部提示 + 重载按钮带
-    panelH   = 620,   -- 面板固定高：切页不缩放，title / 主菜单钉在顶上，内容多的页靠滚动
+    panelH   = 620,   -- 面板固定高：切页不缩放，title / 分类栏钉在左边，内容多的页靠滚动
+
+    railW    = 150,   -- 左侧分类栏宽
+    railGap  = 16,    -- 分类栏与正文的间距（分隔线画在正中）
+    railHeadH = 30,   -- 分类标题行高（含上方空隙）
+    railItemH = 24,   -- 分类下的页条目行高
+    railIndent = 10,  -- 页条目文字缩进（分类标题不缩进 ⇒ 层级一眼可辨）
+    pageHeadH = 30,   -- 正文顶部的页名行
 }
-T.panelW   = 440                      -- 面板宽（400 → 440：长标签不再被切）
-T.contentW = T.panelW - T.padX * 2    -- 正文可用宽（392）
+-- 440 → 600：左边腾出 150 给分类栏，正文仍剩 386（长标签与 190 宽下拉都放得下）。
+T.panelW   = 600
+T.contentW = T.panelW - T.padX * 2 - T.railW - T.railGap   -- 正文可用宽（386）
 T.textW    = T.contentW - 30          -- 复选框标签限宽（框体本身占掉那一截）
 
 --- 按 UTF-8 字节估算提示段落的显示行数。
@@ -168,6 +177,42 @@ end
 
 local checkBoxRefreshers = {}   -- 必须声明在 MakeCheckbox 之前（Lua 5.1 前向名字会变全局 nil）
 
+-- ── 子项依赖（2026-12-13）──────────────────────────────────────────────────────
+-- 有些行只对"父级开关打开"才有意义（阈值 / 位置 / 尺寸 / 子模式）。以前它们一律可点，
+-- 玩家把父项关掉后再调这些值，界面上没有任何反馈 —— 看起来像"改了没用"。
+-- 做法：父项关掉时把这一行**降亮 + 封鼠标**，不 Hide、不改行距（藏掉会让下面每行整体上移，版面跳一下）。
+-- 依赖写在 Bind 的 opts.depends 里（Config/Widgets.lua 收进 meta），工厂经 Meta(setter) 取回，
+-- 所以页面文件的调用形状不变，也不会漏登记。
+local dependents = {}   -- { control = Frame, texts = { FontString... }, fn = function }
+local function ApplyDependent(entry)
+    -- 依赖读数是页面自己写的闭包：出错就当"开"放行，别让一条坏依赖把整页所有行一起锁死。
+    local ok, on = pcall(entry.fn)
+    if not ok then on = true end
+    on = on and true or false
+    local control = entry.control
+    if control then
+        control:SetAlpha(on and 1 or 0.5)
+        -- 只关鼠标，不改 enabled 语义（SetEnabled 不拦点击，还会把勾染色成暴雪那套灰）。
+        if control.EnableMouse then pcall(control.EnableMouse, control, on) end
+    end
+    local texts = entry.texts
+    for i = 1, #texts do
+        local fs = texts[i]
+        if fs and fs.SetAlpha then fs:SetAlpha(on and 1 or 0.42) end
+    end
+end
+
+local function AddDependent(control, texts, fn)
+    if type(fn) ~= "function" then return end
+    local entry = { control = control, texts = texts, fn = fn }
+    dependents[#dependents + 1] = entry
+    ApplyDependent(entry)   -- 建行时就摆对状态，别等第一次改设置
+end
+
+local function RefreshDependents()
+    for i = 1, #dependents do ApplyDependent(dependents[i]) end
+end
+
 -- C5 改动标记：行尾小点 + 右键还原。点放在行原点左侧 14px（面板留白里），不改任何行的布局。
 -- setter 上的 path/isChanged/reset 由 ConfigWidgets.Bind 挂上（我们自己的函数，不是暴雪对象）。
 local changedDots = {}   -- { dot = FontString, isChanged = fn, get = fn }
@@ -204,7 +249,12 @@ end
 
 -- 设置被改后即时刷新小点（Bind.set 里 Fire；这里只订一次，稳定引用）。
 if ns.EventBus and ns.EventBus.Register then
-    ns.EventBus:Register("MONETUI_SETTING_CHANGED", function() RefreshChangedDots() end)
+    ns.EventBus:Register("MONETUI_SETTING_CHANGED", function()
+        RefreshChangedDots()
+        RefreshDependents()
+    end)
+    -- 模块开关走 ns:SetModuleEnabled（不经过 Bind.set）：子项依赖也可能挂在模块状态上。
+    ns.EventBus:Register("MONETUI_MODULE_STATE_CHANGED", function() RefreshDependents() end)
 end
 
 -- ── C2 跨页设置搜索的索引 ───────────────────────────────────────────────────────
@@ -214,6 +264,7 @@ end
 -- 搜索是玩家的显式动作，一次把 14 页建满可以接受；平时仍然只建当前页。
 local searchRows = {}
 local searchPageOf = {}   -- 正文框 → 页占位：工厂按 parent 反查自己在哪一页
+local paneOffset = {}     -- 页内分段的容器 → { seg, index, dy }：行 y 要折算成正文绝对偏移
 local buildingPage        -- EnsurePage 期间指向正在构建的页（parent 反查不到时的兜底）
 local currentSection      -- Group() 记下的当前分区标题（下一行寄存器自动带上）
 local pageKeywords = {}   -- key → { [行标签] = "别名 别名" }
@@ -226,9 +277,15 @@ end
 local function IndexRow(kind, parent, label, y, path)
     local page = searchPageOf[parent] or buildingPage
     if not page or type(label) ~= "string" or label == "" then return end
+    -- 页内分段：段容器比正文顶低 dy，行 y 是段内偏移，折算成正文绝对偏移才滚得准；
+    -- 同时记下所属段，搜索跳行前要先把那一段切出来（否则滚到的是被隐藏的段）。
+    local info = paneOffset[parent]
+    local yy = y or 0
+    if info then yy = info.dy + yy end
     searchRows[#searchRows + 1] = {
         kind = kind, page = page.key, pageCaption = page.caption, pageIndex = page.index,
-        section = currentSection, label = label, y = y or 0, path = path,
+        section = currentSection, label = label, y = yy, path = path,
+        seg = info and info.seg or nil, segIndex = info and info.index or nil,
     }
 end
 
@@ -261,6 +318,9 @@ local function MakeCheckbox(parent, label, yOffset, getter, setter)
             if button == "RightButton" then reset() end
         end)
     end
+
+    local meta = ns.ConfigWidgets.Meta(setter)
+    if meta and meta.depends then AddDependent(cb, { text }, meta.depends) end
 
     IndexRow("check", parent, label, yOffset, PathOf(setter))
     return cb, text
@@ -444,6 +504,9 @@ local function MakeDropdown(parent, y, caption, items, getter, setter, swatch)
         parent:HookScript("OnHide", CloseDropdown) -- TAINT-OK: parent 是自建设置面板（Widget:CreateFrame），上方有 Marked 幂等守卫
     end
 
+    local meta = ns.ConfigWidgets.Meta(setter)
+    if meta and meta.depends then AddDependent(button, { label, chip }, meta.depends) end
+
     dropdowns[#dropdowns + 1] = Refresh
     Refresh()
     IndexRow("drop", parent, caption, y, PathOf(setter))
@@ -552,6 +615,22 @@ local function UnitSetting(units, key, default)
     return get, set
 end
 
+--- 子项依赖的布尔父项读数：`Requires("groupFrames.party", "enabled")`。
+--- 缺省当开（nil ≠ false，与模块开关同一口径）；下拉类父项（如 currencyMode）各自写闭包。
+local function Requires(scope, key)
+    local parts = {}
+    for seg in string.gmatch(scope, "[^%.]+") do parts[#parts + 1] = seg end
+    return function()
+        local node = ns:DB()
+        for i = 1, #parts do
+            if type(node) ~= "table" then return true end
+            node = node[parts[i]]
+        end
+        if type(node) ~= "table" then return true end
+        return node[key] ~= false
+    end
+end
+
 function SimpleConfig:Build()
     if panel then return panel end
 
@@ -561,8 +640,9 @@ function SimpleConfig:Build()
     local buildStart = profiler and profiler() or GetTime() * 1000
     -- 页面在加载期就注册好了（Config/Pages/*.lua），这里只清面板自己的登记。
     pages, tabButtons, tinted = {}, {}, {}
+    subTabPaints = {}
     -- C2：正文框 → 页 的映射跟着面板重建清空（页面别名表是加载期注册的，不动）。
-    searchRows, searchPageOf = {}, {}
+    searchRows, searchPageOf, paneOffset = {}, {}, {}
     selected = 1
     -- C3 惰性建页：先按注册序摆占位（key / 标题 / builder），页签只读 caption，顺序与数量都不变；
     -- 正文由 EnsurePage(i) 在首次进入该页时才建 —— 首开不再一口气造 600–900 个对象。
@@ -617,16 +697,29 @@ function SimpleConfig:Build()
     -- 标题下方添加主题笔触。
     Widget:Rule(titleBar, title, { alpha = 0.9 })
 
-    -- 主菜单：点击页签只切换对应正文。
-    tabBar = CreateFrame("Frame", nil, panel)
-    tabBar:SetPoint("TOPLEFT", panel, "TOPLEFT", T.padX, -T.titleH)
-    tabBar:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -T.padX, -T.titleH)
-    Widget:Height(tabBar, T.tabH)
+    -- 左侧分类栏：14 个页签平铺要占 3 行高度，还挤掉了正文；改成「分类 → 页」两级树
+    -- （布局逻辑参考 Andromeda 的设置面板：左边固定一棵分类树，右边只放当前页正文）。
+    -- 全部手绘，不引 Ace3 —— 本面板的控件一律走 Config/Widgets.lua 的工厂。
+    rail = CreateFrame("Frame", nil, panel)
+    rail:SetPoint("TOPLEFT", panel, "TOPLEFT", T.padX, -(T.titleH + 6))
+    rail:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", T.padX, T.bottomH + 8)
+    Widget:Width(rail, T.railW)
 
-    -- 正文裁剪区域固定标题栏和页签栏，仅当前页参与滚动。
+    -- 分类栏与正文之间一条 1px 竖线（比给整栏铺底色省一层贴图，也和其它分隔线同款）。
+    local railEdge = panel:CreateTexture(nil, "ARTWORK")
+    railEdge:SetPoint("TOPLEFT", rail, "TOPRIGHT", Media:SnapUnit(T.railGap / 2), 0)
+    railEdge:SetPoint("BOTTOMLEFT", rail, "BOTTOMRIGHT", Media:SnapUnit(T.railGap / 2), 0)
+    Widget:Width(railEdge, 1)
+
+    -- 正文顶部页名：分类树只给层级，当前页叫什么仍要在正文里写明。
+    local pageTitle = Widget:Font(panel, 13, "pixel", "bright", "LEFT")
+    pageTitle:SetPoint("TOPLEFT", panel, "TOPLEFT", T.padX + T.railW + T.railGap, -(T.titleH + 7))
+    pageTitle:SetWordWrap(false)
+
+    -- 正文裁剪区域：只留当前页参与滚动，页名行固定在它上方。
     view = CreateFrame("Frame", nil, panel)
-    view:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -T.tabGap)
-    view:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, T.bottomH)
+    view:SetPoint("TOPLEFT", panel, "TOPLEFT", T.padX + T.railW + T.railGap, -(T.titleH + T.pageHeadH))
+    view:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -T.padX, T.bottomH)
     view:SetClipsChildren(true)
 
     root = CreateFrame("Frame", nil, view)
@@ -650,6 +743,135 @@ function SimpleConfig:Build()
                 return at
             end,
         })
+    end
+
+    -- 页内分段：一页里的行按「段」切开，顶部一排等宽小页签，下面只放当前段。
+    -- 为什么不在切段时重建：行、改动小点、checkBoxRefreshers、搜索索引都是建页时登记的，
+    -- 重建等于把这些登记全部作废（还会把下拉框的父级指针悬空）。所以所有段一次建好，
+    -- 切换只做 Show/Hide 与量高。
+    -- 用法（页面文件里）：
+    --   local tabs = ctx.SubTabs(content, row, { { label = "单位" }, { label = "内容" } })
+    --   content, row = tabs:Enter(1)   -- 之后整段原有代码不用改：parent 与光标都换成这一段的
+    --   ...
+    --   content, row = tabs:Enter(2)
+    --   ...
+    --   tabs:Done()                    -- 页面光标前进到"最高的一段"，EndPage 照旧结算高度
+    local function SubTabs(parent, cursor, items)
+        local page = sec
+        local n = #items
+        if not page or n == 0 then return nil end
+        local gap = T.subTabGap
+        -- 一排放不下就折行（界面美化的 8 个分组名一排只有 43px，字会被切）。
+        -- 每排最多 4 个，再按总段数均分，排数变化时段宽自动重算。
+        local rows = math.max(1, math.ceil(n / 4))
+        local perRow = math.max(1, math.ceil(n / rows))
+        local w = Media:SnapUnit((T.contentW - (perRow - 1) * gap) / perRow)
+        local barH = rows * T.subTabH + (rows - 1) * gap
+        local barY = cursor(0)          -- 只取位置，高度在 Done 里整块推进
+        local paneTop = barY - barH - gap
+        local panes, cursors, heights = {}, {}, {}
+        local chips = {}
+        local ctl = { current = 1, page = page }
+
+        local function Paint()
+            local hr, hg, hb = Color:GetHighlight()
+            for i = 1, n do
+                local chip = chips[i]
+                if chip then
+                    local on = (i == ctl.current)
+                    if on then
+                        Widget:SetBorderState(chip.frame, hr, hg, hb, 1)
+                        chip.mark:SetColorTexture(hr, hg, hb, 1)
+                        chip.mark:Show()
+                    else
+                        Widget:SetBorderState(chip.frame, nil)
+                        chip.mark:Hide()
+                    end
+                    Widget:ColorText(chip.text, on and "bright" or "neutral")
+                end
+            end
+        end
+
+        -- 切段后页面高度跟着这一段走：短段不许在下面留一屏空白。
+        local function Resize()
+            local h = barH + gap + (heights[ctl.current] or 0) + T.hintPad
+            page.bodyHeight = h
+            if page.body and page.index == selected then
+                Widget:Height(page.body, h)
+                Widget:Height(root, h)
+                if setOffset then setOffset(scrollOffset) end
+            end
+        end
+
+        function ctl:Activate(i)
+            if not i or not items[i] then return end
+            ctl.current = i
+            for j = 1, n do
+                if panes[j] then panes[j]:SetShown(j == i) end
+            end
+            Paint()
+            Resize()
+        end
+
+        -- 取第 i 段的容器与光标（首次调用时建容器）。
+        function ctl:Enter(i)
+            local pane = panes[i]
+            if not pane then
+                pane = CreateFrame("Frame", nil, parent)
+                pane:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, paneTop)
+                pane:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, paneTop)
+                pane:SetHeight(1)
+                pane:Hide()
+                panes[i] = pane
+                cursors[i] = LayoutCursor(0)
+                -- 段顶相对正文顶的偏移：IndexRow 折算 y 用，Search:Go 切段用。
+                paneOffset[pane] = { seg = ctl, index = i, dy = paneTop }
+            end
+            ctl.current = i
+            return pane, cursors[i]
+        end
+
+        function ctl:Done()
+            local maxH = 0
+            for i = 1, n do
+                local c = cursors[i]
+                heights[i] = c and (-c.y + T.hintPad) or 0
+                if heights[i] > maxH then maxH = heights[i] end
+            end
+            for i = 1, n do
+                if panes[i] then Widget:Height(panes[i], math.max(1, heights[i])) end
+            end
+            -- 页签条（含折行）+ 间距 + 最高的一段。
+            cursor(barH + gap + maxH)
+            for i = 1, n do
+                if panes[i] then panes[i]:SetShown(i == ctl.current) end
+            end
+            Paint()
+        end
+
+        -- 小页签：与分类栏同款（无边框底 + 选中高亮边 + 底部指示线），只是横向等分。
+        subTabPaints[#subTabPaints + 1] = Paint
+        for i = 1, n do
+            local r = math.floor((i - 1) / perRow)
+            local c = (i - 1) % perRow
+            local chip = CreateFrame("Button", nil, parent, "BackdropTemplate")
+            chip:SetPoint("TOPLEFT", parent, "TOPLEFT", T.padX + c * (w + gap), barY - r * (T.subTabH + gap))
+            Widget:Width(chip, w)
+            Widget:Height(chip, T.subTabH)
+            Widget:Theme(chip, { thickness = 1, bgAlpha = 0.45, borderAlpha = 0.8 })
+            chip:EnableMouse(true)
+            local fs = Widget:Font(chip, 12, "pixel", "neutral", "CENTER")
+            fs:SetPoint("CENTER", chip, "CENTER", 0, 1)
+            fs:SetWordWrap(false)
+            fs:SetText(items[i].label)
+            local mark = HLine(chip, { side = "bottom", inset = 2, h = 2, key = "highlight", alpha = 1 })
+            mark:Hide()
+            chip:SetScript("OnClick", function() ctl:Activate(i) end)
+            chip:SetScript("OnEnter", function(self) Widget:SetHoverLift(self, true) end)
+            chip:SetScript("OnLeave", function(self) Widget:SetHoverLift(self, false) end)
+            chips[i] = { frame = chip, text = fs, mark = mark }
+        end
+        return ctl
     end
 
     --- 填充一页的正文。C3 惰性建页：pageDefs 在 Build 时只登记占位（key / caption），
@@ -700,23 +922,33 @@ function SimpleConfig:Build()
     end
     ensurePageRef = EnsurePage
 
-    -- 绘制页签常态、悬停与选中状态。
+    -- 绘制分类条目的常态、悬停与选中：无边框，只用「底色 + 左侧高亮竖条 + 文字档位」三件套，
+    -- 这样一列 14 行不会有 14 个框，视觉上比平铺页签干净（Andromeda 的列表观感）。
     local function PaintTab(i)
-        local tab = tabButtons[i]
-        if not tab then return end
+        local item = tabButtons[i]
+        if not item then return end
         local on = (i == selected)
+        local nr, ng, nb = Color:GetNeutral()
+        local er, eg, eb = Color:GetEdge()
+        local hr, hg, hb = Color:GetHighlight()
         if on then
-            local r, g, b = Color:GetHighlight()
-            Widget:SetBorderState(tab.frame, r, g, b, 1)
+            item.bg:SetColorTexture(er, eg, eb, 0.20)
+            item.text:SetTextColor(hr, hg, hb)
+            item.mark:SetColorTexture(hr, hg, hb, 1)
+            item.mark:Show()
+        elseif item.hover then
+            item.bg:SetColorTexture(nr, ng, nb, 0.10)
+            Widget:ColorText(item.text, "bright")
+            item.mark:Hide()
         else
-            Widget:SetBorderState(tab.frame, nil)
+            item.bg:SetColorTexture(nr, ng, nb, 0)
+            Widget:ColorText(item.text, "neutral")
+            item.mark:Hide()
         end
-        Widget:ColorText(tab.text, on and "bright" or "neutral")
-        if on then tab.mark:Show() else tab.mark:Hide() end
     end
 
     --- 切换页面，并同步正文高度与滚动范围。
-    --- 标题栏和页签栏保持固定。
+    --- 标题栏和分类栏保持固定。
     local function SelectPage(index)
         local page = pages[index]
         if not page then return end
@@ -728,6 +960,7 @@ function SimpleConfig:Build()
             if pages[i].body then pages[i].body:SetShown(i == index) end
         end
         for i = 1, #tabButtons do PaintTab(i) end
+        pageTitle:SetText(page.caption)
         local bodyH = page.bodyHeight
         -- 页面高度在建页时统一结算，切页时只写入框体。
         Widget:Height(page.body, bodyH)
@@ -756,6 +989,7 @@ function SimpleConfig:Build()
         scrollTrack:SetColorTexture(nr, ng, nb, 0.25)
         local er, eg, eb = Color:GetEdge()
         thumbTex:SetColorTexture(er, eg, eb, 0.8)
+        railEdge:SetColorTexture(nr, ng, nb, 0.20)
     end
     RepaintScrollbar()
 
@@ -765,6 +999,7 @@ function SimpleConfig:Build()
         RepaintTinted()
         RepaintScrollbar()
         for i = 1, #tabButtons do PaintTab(i) end
+        for i = 1, #subTabPaints do subTabPaints[i]() end
     end)
 
     -- ctx 把原来 Build 的局部变量借给页面文件：正文仍用 content/row/sec，只是来源换成 ctx。
@@ -775,6 +1010,7 @@ function SimpleConfig:Build()
         MakeButton = MakeButton, MakeEdit = MakeEdit,
         SelectPage = SelectPage,
         LayoutCursor = LayoutCursor, EndPage = EndPage,
+        SubTabs = SubTabs,
         BeginPage = function(key, caption)
             local page = BeginPage(key, caption)
             -- EndPage 读的是 Build 的 sec/row upvalue；原来靠调用点 `sec = BeginPage(...)` 赋值，
@@ -786,6 +1022,7 @@ function SimpleConfig:Build()
         RefreshUnitFrames = RefreshUnitFrames, RefreshActionBars = RefreshActionBars,
         RefreshActionBarsLayout = RefreshActionBarsLayout, RefreshGroups = RefreshGroups,
         RefreshNameplates = RefreshNameplates, UnitSetting = UnitSetting,
+        Requires = Requires,
         MODULE_GROUPS = MODULE_GROUPS, MODULE_LABEL = MODULE_LABEL, ZoneNameOf = ZoneNameOf,
         moduleCheckboxes = moduleCheckboxes,
         SetRefreshStatus = function(fn) refreshStatus = fn end,
@@ -847,45 +1084,88 @@ function SimpleConfig:Build()
     end
     setOffset = SetOffset
 
-    -- 按实际页数均分页签网格，模块缺失不会破坏排列。
-    local function BuildTabs()
-        local n = #pages
-        local rows = math.max(1, math.ceil(n / T.tabPerRow))
-        local perRow = math.max(1, math.ceil(n / rows))
-        local w = Media:SnapUnit((T.contentW - (perRow - 1) * T.tabGap) / perRow)
+    -- 分类树：分类标题 → 该分类下的页 key。顺序 = Config.xml 的加载序（p33 闸门认这个），
+    -- 分类只决定"摆在哪一栏"，不改 pages 的索引与页名。
+    -- 归属按「玩家找设置时脑子里的问题」分，不按文件或模块名分：
+    --   外观与聊天（长什么样）/ 单位与动作（框和条）/ 战斗提示（打起来看什么）
+    --   / 信息显示（不打架时看什么）/ 系统（开关、控制台、CVar）
+    local RAIL_GROUPS = {
+        { "外观与聊天", { "theme", "skins", "chat" } },
+        { "单位与动作", { "unitFrames", "groups", "actionBars" } },
+        { "战斗提示",   { "nameplates", "cooldown", "notify" } },
+        { "信息显示",   { "minimap", "infoBar" } },
+        { "系统",       { "tweaks", "modules", "cvar" } },
+    }
 
-        for i, page in ipairs(pages) do
-            local r = math.floor((i - 1) / perRow)
-            local c = (i - 1) % perRow
-            -- MonetUI 前缀按钮由材质工厂自动维护悬停效果。
-            local tab = Widget:CreateFrame("MonetUIConfigTab" .. i, tabBar, w, T.tabH,
-                "BackdropTemplate", "Button")
-            tab:SetPoint("TOPLEFT", tabBar, "TOPLEFT", c * (w + T.tabGap), -r * (T.tabH + T.tabGap))
-            Widget:Theme(tab, { thickness = 1, bgAlpha = 0.55, borderAlpha = 1 })
-            Widget:ButtonMaterial(tab, { alpha = 0, weaveAlpha = 0.18 })
-            tab:EnableMouse(true)
+    -- 分类树的页条目：一列无边框文字行，靠缩进与字色区分两级。
+    local function BuildRail()
+        local indexOf = {}
+        for i = 1, #pages do indexOf[pages[i].key] = i end
 
-            local fs = Widget:Font(tab, 12, "pixel", "neutral", "CENTER")
-            fs:SetPoint("CENTER", tab, "CENTER", 0, 1)
+        local y = 0
+        local function Head(text)
+            local fs = Widget:Font(rail, 11, "pixel", "bright", "LEFT")
+            fs:SetPoint("TOPLEFT", rail, "TOPLEFT", 0, y - 8)
+            fs:SetWordWrap(false)
+            fs:SetText(text)
+            y = y - T.railHeadH
+        end
+
+        local function Item(i)
+            local page = pages[i]
+            local btn = CreateFrame("Button", nil, rail)
+            btn:SetPoint("TOPLEFT", rail, "TOPLEFT", 0, y)
+            btn:SetPoint("TOPRIGHT", rail, "TOPRIGHT", 0, y)
+            Widget:Height(btn, T.railItemH)
+            btn:EnableMouse(true)
+
+            local bg = btn:CreateTexture(nil, "BACKGROUND")
+            bg:SetAllPoints()
+
+            local mark = btn:CreateTexture(nil, "ARTWORK")
+            Widget:Width(mark, 2)
+            Widget:Height(mark, 14)
+            mark:SetPoint("LEFT", btn, "LEFT", 0, 0)
+
+            local fs = Widget:Font(btn, 12, "pixel", "neutral", "LEFT")
+            fs:SetPoint("LEFT", btn, "LEFT", T.railIndent, 0)
             fs:SetWordWrap(false)
             fs:SetText(page.caption)
 
-            -- 选中指示线使用与边框相同的主题高亮色。
-            local mark = HLine(tab, { side = "bottom", inset = 2, h = 2, key = "highlight", alpha = 1 })
-            mark:Hide()
+            btn:SetScript("OnClick", function() SelectPage(i) end)
+            -- 悬停只重画自己这一行，不做整体刷新。
+            btn:SetScript("OnEnter", function(self) self.hover = true; PaintTab(i) end)
+            btn:SetScript("OnLeave", function(self) self.hover = false; PaintTab(i) end)
 
-            tab:SetScript("OnClick", function() SelectPage(i) end)
-            -- 自建按钮直接使用脚本槽，不占用暴雪对象轮询。
-            tab:SetScript("OnEnter", function() Widget:SetHoverLift(tab, true) end)
-            tab:SetScript("OnLeave", function() Widget:SetHoverLift(tab, false) end)
-
-            tabButtons[#tabButtons + 1] = { frame = tab, text = fs, mark = mark }
+            tabButtons[i] = { frame = btn, text = fs, mark = mark, bg = bg }
+            y = y - T.railItemH
         end
 
-        local barH = rows * T.tabH + (rows - 1) * T.tabGap
-        Widget:Height(tabBar, barH)
-        -- 页签栏与正文之间绘制分隔线。
-        HLine(panel, { y = -(T.titleH + barH + T.tabGap + 1), inset = 14, alpha = 0.45 })
+        local placed = {}
+        for _, group in ipairs(RAIL_GROUPS) do
+            local any = false
+            for _, key in ipairs(group[2]) do
+                if indexOf[key] then any = true break end
+            end
+            if any then
+                Head(group[1])
+                for _, key in ipairs(group[2]) do
+                    local i = indexOf[key]
+                    if i and not placed[i] then
+                        Item(i)
+                        placed[i] = true
+                    end
+                end
+            end
+        end
+        -- 兜底：以后新增的页没写进分类表，也得能点到（否则页签存在却无处可进）。
+        for i = 1, #pages do
+            if not placed[i] then
+                if not placed.extra then Head("其他") placed.extra = true end
+                Item(i)
+                placed[i] = true
+            end
+        end
     end
 
     -- 面板统一处理滚轮事件，每次移动固定步长。
@@ -924,7 +1204,7 @@ function SimpleConfig:Build()
         scrollThumb:SetScript("OnUpdate", nil)
     end)
 
-    BuildTabs()
+    BuildRail()
     SelectPage(1)
     -- 首开读数（C3）：/mui config stats 与离线 harness 读同一份。
     firstBuildMs = (profiler and profiler() or GetTime() * 1000) - buildStart
@@ -934,9 +1214,11 @@ function SimpleConfig:Build()
 
     local hint = Widget:Font(panel, 12, "pixel", "neutral", "LEFT")
     hint:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", T.padX, 36)
-    hint:SetWidth(T.contentW)
+    -- 面板加宽后右下角留给「搜索 / 重载界面」两个按钮：提示段落限宽到按钮左侧，
+    -- 否则长句会被按钮压住（SetWidth 后 FontString 会折行，不会裁字）。
+    hint:SetWidth(T.panelW - T.padX * 2 - 210)
     hint:SetJustifyH("LEFT")
-    hint:SetText("设置自动保存；/mui status 查状态，/mui reset 恢复默认。")
+    hint:SetText("设置自动保存；/mui status 看状态，/mui reset 还原。")
 
     -- 重载按钮与下拉按钮共用主题材质。
     local reload = Widget:CreateFrame("MonetUIConfigReload", panel, 120, T.ctrlH, "BackdropTemplate", "Button")
@@ -1050,6 +1332,7 @@ function SimpleConfig:Toggle()
         RefreshCheckboxes()
         RefreshDropdowns()
         RefreshChangedDots()
+        RefreshDependents()
         if setOffset then setOffset(0) end
         frame:Show()
     end
@@ -1061,6 +1344,7 @@ function SimpleConfig:Show()
     RefreshCheckboxes()
     RefreshDropdowns()
     RefreshChangedDots()
+    RefreshDependents()
     if setOffset then setOffset(0) end
     panel:Show()
 end

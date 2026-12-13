@@ -7,6 +7,7 @@ local SimpleConfig = ns.Config
 SimpleConfig:SetKeywords("theme", {
     ["使用 MonetColor 动态主题"] = "配色 颜色 主题色 动态 变色 引擎",
     ["边框颜色"] = "描边 边框 颜色 线条",
+    ["最小对比度"] = "对比度 对比 可读性 分明 阶梯 血条 contrast",
     ["UI 缩放（重载生效）"] = "缩放 界面大小 分辨率 大小 ui",
     ["锁定所有可移动框（默认开）"] = "锁定 解锁 移动 拖拽 位置",
 })
@@ -45,10 +46,12 @@ SimpleConfig:AddPage({ key = "theme", title = "外观与布局", build = functio
         local source, profile = Color:GetSource()
         local colorText
         if source == "monet" then
-            colorText = string.format("引擎输出 · 配置 %s", tostring(profile))
+            colorText = string.format("引擎输出 · 配置 %s", tostring(profile or "默认"))
         else
             colorText = ns:HasMonetColor() and "内置调色板（引擎已关闭）" or "内置调色板（未找到 LibMonetColor）"
         end
+        -- 这行从 2026-09 起就只占位不写字（空着一行、玩家看不出引擎到底有没有接管），现在补上读数。
+        statusText:SetText(colorText)
         -- MonetColor 开关变化后同步刷新区域配色预览。
         if refreshZonePreview then refreshZonePreview() end
     end
@@ -144,6 +147,23 @@ SimpleConfig:AddPage({ key = "theme", title = "外观与布局", build = functio
             get = function() return Color:GetBorderKey() end,
             apply = function() ns.RefreshTheme("config") end,
         }))
+
+    -- 最小对比度（Color:MinContrast）：只调"血条填充 ↔ 背景（世界 / 空槽）"的 CR 目标，
+    -- 正文 4.5 / 边框 3.0 是固定可读线，不跟着这条滑。改完当场重算阶梯并重涂，四档色块跟着变。
+    local CONTRAST_ITEMS = {
+        { value = 1.4, text = "1.4（默认，最柔和）" },
+        { value = 1.6, text = "1.6" },
+        { value = 1.8, text = "1.8" },
+        { value = 2.0, text = "2.0" },
+        { value = 2.4, text = "2.4（最分明）" },
+    }
+    MakeDropdown(content, row(T.dropH), "最小对比度", CONTRAST_ITEMS,
+        Bind("theme.minContrast", { apply = function()
+            ns.RefreshTheme("config")
+            if refreshStatus then refreshStatus() end
+        end }))
+
+    Hint(content, row, "只作用于「血条填充 ↔ 背景（世界 / 空槽）」；正文与边框的对比度是固定可读线，不跟着这条滑。")
 
     Group(content, row, "界面布局")
 

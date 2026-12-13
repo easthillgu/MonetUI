@@ -4,27 +4,37 @@ local ADDON_NAME, ns = ...
 local SimpleConfig = ns.Config
 
 -- C2 搜索别名：键必须是下面行工厂的标签原文。
+-- 2026-12-13：聊天外观 7 行从「界面美化」拆并到这里，别名跟着搬（闸门要求别名与标签同文件）。
 SimpleConfig:SetKeywords("chat", {
-    ["启用聊天条"] = "聊天 聊天条 输入框 频道 开关",
+    ["启用聊天条"] = "聊天 聊天条 频道 开关",
+    ["聊天页签悬停才显示"] = "聊天 页签 标签 悬停",
+    ["输入框平时状态"] = "输入框 聊天框 状态 透明",
+    ["输入框位置（常显 / 渐隐时）"] = "输入框 位置 常显 渐隐",
+    ["页签淡入时长"] = "页签 淡入 时长 动画",
+    ["页签色·未选中"] = "页签 颜色 未选中",
+    ["页签色·选中"] = "页签 颜色 选中",
+    ["页签色·未读"] = "页签 颜色 未读 新消息",
 })
 
 SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
     local ctx = ns.Config.UI
-    local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color
-    local Group, Hint, HLine = ctx.Group, ctx.Hint, ctx.HLine
+    local T, Bind = ctx.T, ctx.Bind
+    local Hint = ctx.Hint
     local MakeCheckbox, MakeDropdown = ctx.MakeCheckbox, ctx.MakeDropdown
-    local BeginPage, EndPage, LayoutCursor = ctx.BeginPage, ctx.EndPage, ctx.LayoutCursor
-    local RefreshUnitFrames, RefreshActionBars, RefreshActionBarsLayout = ctx.RefreshUnitFrames, ctx.RefreshActionBars, ctx.RefreshActionBarsLayout
-    local RefreshGroups, RefreshNameplates = ctx.RefreshGroups, ctx.RefreshNameplates
-    local UnitSetting = ctx.UnitSetting
-    local MODULE_GROUPS, MODULE_LABEL, ZoneNameOf = ctx.MODULE_GROUPS, ctx.MODULE_LABEL, ctx.ZoneNameOf
-    local moduleCheckboxes = ctx.moduleCheckboxes
-    local SetRefreshStatus, GetRefreshStatus = ctx.SetRefreshStatus, ctx.GetRefreshStatus
-    local SetRefreshZonePreview = ctx.SetRefreshZonePreview
+    local BeginPage, EndPage = ctx.BeginPage, ctx.EndPage
     local content, row, sec
+    local skins = ns:GetModule("Skins")
+    -- 页签 / 输入框的即时刷新（七个 Bind 共用一个入口）。
+    local function RefreshChatTabHover()
+        if ns.Skins and ns.Skins.RefreshChatTabHover then ns.Skins:RefreshChatTabHover() end
+    end
+
     sec, content, row = BeginPage("chat", "聊天")
 
-    Group(content, row, "独立聊天条")
+    -- 两段：聊天条本体 / 页签与输入框外观。以前后者挤在「界面美化」里，改一次要跨页找。
+    local tabs = ctx.SubTabs(content, row, { { label = "聊天条" }, { label = "页签与输入框" } })
+
+    content, row = tabs:Enter(1)
 
     MakeCheckbox(content, "启用聊天条", row(T.rowH),
         Bind("modules.Chat", {
@@ -36,5 +46,76 @@ SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
     Hint(content, row, "密语可输入「名字 内容」，也可用 /w 名字 内容；自定义频道会列出已加入的频道。")
     Hint(content, row, "聊天条可拖动；先用 /mui unlock 解锁，摆好后用 /mui lock 重新锁定。")
 
-        EndPage()
+    content, row = tabs:Enter(2)
+
+    if skins then
+        -- 聊天页签的悬停显示无需重载。
+        MakeCheckbox(content, "聊天页签悬停才显示", row(T.rowH),
+            Bind("skins.hoverChatTabs", { apply = RefreshChatTabHover }))
+
+        -- 输入框渐隐行为受 ChatEditFade 插件聊天输入框渐隐函数启发；下一拍生效，不必重载。
+        MakeDropdown(content, row(T.dropH), "输入框平时状态", {
+            { value = "fade", text = "渐隐（失焦 3 秒后变淡）" },
+            { value = "hide", text = "全隐（仅聚焦才出现）" },
+            { value = "show", text = "常显" },
+        },
+            Bind("skins.chatEditBoxMode", { apply = RefreshChatTabHover }))
+
+        -- 仅在渐隐或常显模式下显示位置设置（全隐时框体不可见，位置无从谈起）。
+        MakeDropdown(content, row(T.dropH), "输入框位置（常显 / 渐隐时）", {
+            { value = "top",    text = "框内顶部（推荐）" },
+            { value = "bottom", text = "框底（原生位置）" },
+        },
+            Bind("skins.chatEditBoxPos", { apply = RefreshChatTabHover,
+                depends = function()
+                    local db = ns:DB()
+                    local skinsDb = db and db.skins
+                    return not (skinsDb and skinsDb.chatEditBoxMode == "hide")
+                end }))
+
+        -- 聊天页签三态色与淡入时长由主题驱动实时刷新。
+        local function HexToRGB(hex)
+            return ns.Math:HexToRGB(hex)
+        end
+        local function TabColorSwatch(hex)
+            local r, g, b = HexToRGB(hex)
+            if r then return r, g, b end
+            return 1, 1, 1
+        end
+        local TAB_COLOR_ITEMS = {
+            { value = "9a9a9a", text = "中性灰" },
+            { value = "ffffff", text = "白" },
+            { value = "ff6b6b", text = "警示红" },
+            { value = "5bd6a0", text = "绿（公会）" },
+            { value = "6db3ff", text = "蓝（说 / 密）" },
+            { value = "ffd479", text = "金" },
+            { value = "c08bff", text = "紫" },
+        }
+        MakeDropdown(content, row(T.dropH), "页签淡入时长", {
+            { value = 0.1,  text = "0.1 秒" },
+            { value = 0.18, text = "0.18 秒（默认）" },
+            { value = 0.3,  text = "0.3 秒" },
+            { value = 0.5,  text = "0.5 秒" },
+        }, Bind("skins.tabFade", { apply = RefreshChatTabHover,
+            depends = ctx.Requires("skins", "hoverChatTabs") }))
+
+        -- 三色行的色块预览：MakeDropdown 的签名是 (…, getter, setter, swatch)。
+        -- 以前写成 `Bind(...), TabColorSwatch` —— Bind 夹在实参中间只回第一个返回值（getter），
+        -- 于是 setter 变成了 TabColorSwatch：选色不写库、也没色块（选了永远不生效，零报错）。
+        -- 这里先把 get / set 取成局部再按位传，路径仍是字面量（bind-path-gate 照样能审）。
+        local function TabColorRow(label, get, set)
+            MakeDropdown(content, row(T.dropH), label, TAB_COLOR_ITEMS, get, set, TabColorSwatch)
+        end
+
+        TabColorRow("页签色·未选中", Bind("skins.tabColorNormal", { apply = RefreshChatTabHover }))
+        TabColorRow("页签色·选中", Bind("skins.tabColorSelected", { apply = RefreshChatTabHover }))
+        TabColorRow("页签色·未读", Bind("skins.tabColorFlash", { apply = RefreshChatTabHover }))
+
+        Hint(content, row, "页签三态色与淡入时长立即生效；字体（统一字体）在「界面美化」页。")
+    else
+        Hint(content, row, "页签与输入框的外观由界面美化模块提供；该模块未启用时这里没有可调的项。")
+    end
+
+    tabs:Done()
+    EndPage()
     end })

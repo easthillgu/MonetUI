@@ -46,7 +46,8 @@ SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = functi
         Bind("groupFrames.raid.enabled", { apply = RefreshGroups }))
 
     MakeCheckbox(content, "小队框里显示自己", row(T.rowH),
-        Bind("groupFrames.party.showPlayer", { apply = RefreshGroups }))
+        Bind("groupFrames.party.showPlayer", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.party", "enabled") }))
 
     MakeCheckbox(content, "隐藏暴雪自带的小队 / 团队框", row(T.rowH),
         Bind("groupFrames.hideBlizzard", { apply = RefreshGroups }))
@@ -58,18 +59,21 @@ SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = functi
         { value = 140, text = "140 px" },
     }
     MakeDropdown(content, row(T.dropH), "小队框宽度", PARTY_WIDTHS,
-        Bind("groupFrames.party.width", { apply = RefreshGroups }))
+        Bind("groupFrames.party.width", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.party", "enabled") }))
 
     local RAID_WIDTHS = {
+        { value = 48, text = "48 px（默认）" },
         { value = 60, text = "60 px" },
         { value = 72, text = "72 px" },
         { value = 84, text = "84 px" },
         { value = 96, text = "96 px" },
     }
-    -- 面板兜底统一读 DEFAULTS（48）。旧面板写死的 72 是作者自己调过的值，不是设计口径；
-    -- 留着会让新号显示 72、模块却按 48 建框。玩家存过的值仍优先于默认值。
+    -- 面板兜底统一读 DEFAULTS（48），所以 48 必须在选项里 —— 否则新号的下拉会落在第一项
+    -- （旧版是 60），显示的宽度和模块真正建的框对不上。旧面板写死的 72 是作者自己调过的值，不是设计口径。
     MakeDropdown(content, row(T.dropH), "团队框宽度", RAID_WIDTHS,
-        Bind("groupFrames.raid.width", { apply = RefreshGroups }))
+        Bind("groupFrames.raid.width", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.raid", "enabled") }))
 
     local HEALTH_TEXT_MODES = {
         { value = "none", text = "不显示" },
@@ -77,10 +81,12 @@ SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = functi
         { value = "value", text = "当前值" },
     }
     MakeDropdown(content, row(T.dropH), "小队血量文字", HEALTH_TEXT_MODES,
-        Bind("groupFrames.party.healthText", { apply = RefreshGroups }))
+        Bind("groupFrames.party.healthText", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.party", "enabled") }))
 
     MakeDropdown(content, row(T.dropH), "团队血量文字", HEALTH_TEXT_MODES,
-        Bind("groupFrames.raid.healthText", { apply = RefreshGroups }))
+        Bind("groupFrames.raid.healthText", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.raid", "enabled") }))
 
     MakeCheckbox(content, "血条上显示治疗预估（主题色的浅色延伸段）", row(T.rowH),
         Bind("groupFrames.showIncomingHeals", { apply = RefreshGroups }))
@@ -109,7 +115,8 @@ SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = functi
         { value = 200, text = "200 px" },
     }
     MakeDropdown(content, row(T.dropH), "首领框宽度", BOSS_WIDTHS,
-        Bind("bossFrames.width", { apply = RefreshBossFrames }))
+        Bind("bossFrames.width", { apply = RefreshBossFrames,
+            depends = ctx.Requires("bossFrames", "enabled") }))
 
     local BOSS_HEALTH = {
         { value = 14, text = "14 px" },
@@ -118,10 +125,12 @@ SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = functi
         { value = 24, text = "24 px" },
     }
     MakeDropdown(content, row(T.dropH), "首领血条高度", BOSS_HEALTH,
-        Bind("bossFrames.health", { apply = RefreshBossFrames }))
+        Bind("bossFrames.health", { apply = RefreshBossFrames,
+            depends = ctx.Requires("bossFrames", "enabled") }))
 
     MakeDropdown(content, row(T.dropH), "首领血量文字", HEALTH_TEXT_MODES,
-        Bind("bossFrames.healthText", { apply = RefreshBossFrames }))
+        Bind("bossFrames.healthText", { apply = RefreshBossFrames,
+            depends = ctx.Requires("bossFrames", "enabled") }))
 
         EndPage()
     end })
