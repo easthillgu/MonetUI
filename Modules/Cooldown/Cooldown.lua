@@ -381,7 +381,14 @@ local function EnsureDriver()
     cooldownSubId = Scheduler:Every(50, function()
         local dt = 0.05
         for cd, state in pairs(attached) do
-            if state then Tick(cd, dt) end
+            if state then
+                -- Tick keeps the accumulated time for each cooldown, but the
+                -- driver does not need to call it until that time is due.
+                -- This avoids a Lua call for every attached frame on every
+                -- 50ms pass while preserving Tick's exact cadence.
+                state.accum = (state.accum or 0) + dt
+                if state.accum >= (state.next or 0) then Tick(cd, 0) end
+            end
         end
     end, "冷却:扫描")
 end
