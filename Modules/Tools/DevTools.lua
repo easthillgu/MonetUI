@@ -976,6 +976,13 @@ function DevTools:Mem()
                     c.themedRegions, c.themedRegions / math.max(1, c.themed or 1),
                     #parts > 0 and table.concat(parts, " · ") or "无 ≥10 的"))
             end
+            if c.families and #c.families > 0 then
+                local fams = {}
+                for _, row in ipairs(c.families) do
+                    fams[#fams + 1] = string.format("%s %d框/%d", tostring(row.label or "?"), row.frames or 0, row.n or 0)
+                end
+                ns:Print("主题框族 top10（框数/region 数）：" .. table.concat(fams, " · "))
+            end
         end
     end
     ns:Print("顶层表占用：" .. table.concat(top, " · "))

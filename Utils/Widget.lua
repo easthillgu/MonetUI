@@ -2937,7 +2937,7 @@ function Widget:Census()
     -- 主题框身上的 region 才是"我方开销"的真正分母：这些是暴雪窗口（我们换皮的对象），
     -- 它们身上的 region 一半是暴雪的、一半是我们加的，但两种情况都计在 MonetUI 名下。
     -- 以前只数"我方命名框"（229 个 / 1435 个 region），漏掉了 1540 个主题框身上的那一大坨。
-    local worst = {}
+    local worst, families = {}, {}
     for f in pairs(themed) do
         c.themed = c.themed + 1
         -- 归我们管的轻量底衬（两张贴图）；以前这里是 Marked(f,"backdrop") 的九宫格计数。
@@ -2947,7 +2947,30 @@ function Widget:Census()
             c.themedRegions = c.themedRegions + n
             if n >= 10 then worst[#worst + 1] = { frame = f, n = n } end
         end
+        -- 按"控件族"归组：名字去掉尾部数字（MerchantItem1 → MerchantItem），匿名框借父名。
+        -- 目的：一眼看出这些 region 是"几十个窗口各一点"，还是"某一族控件刷出来的"。
+        local fam
+        local okName, name = pcall(f.GetName, f)
+        if okName and type(name) == "string" and name ~= "" then
+            fam = (name:gsub("%d+$", ""))
+        else
+            local okP, p = pcall(f.GetParent, f)
+            if okP and p then
+                local okPN, pn = pcall(p.GetName, p)
+                if okPN and type(pn) == "string" and pn ~= "" then fam = (pn:gsub("%d+$", "")) end
+            end
+        end
+        fam = (fam and fam ~= "" and fam) or "匿名"
+        local g = families[fam]
+        if not g then g = { frames = 0, regions = 0 }; families[fam] = g end
+        g.frames = g.frames + 1
+        if okN and type(n) == "number" then g.regions = g.regions + n end
     end
+    local famRows = {}
+    for fam, g in pairs(families) do famRows[#famRows + 1] = { label = fam, frames = g.frames, n = g.regions } end
+    table.sort(famRows, function(a, b) return a.n > b.n end)
+    c.families = {}
+    for i = 1, math.min(#famRows, 10) do c.families[i] = famRows[i] end
     table.sort(worst, function(a, b) return a.n > b.n end)
     for i = 1, math.min(#worst, 8) do
         c.top[i] = { label = Widget:FrameLabel(worst[i].frame), n = worst[i].n }
