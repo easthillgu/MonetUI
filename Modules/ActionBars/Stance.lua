@@ -6,11 +6,16 @@ local AB = ns.AB
 if not AB then return end
 local Widget = ns.Widget
 local Secrets = ns.Secrets
+local Media = ns.Media
 local GetFFD = AB.GetFFD
 local ButtonSize = AB.ButtonSize
 local Spacing = AB.Spacing
 local SkinAdoptedButton = AB.SkinAdoptedButton
 local PositionBar = AB.PositionBar
+
+--- 姿态条按钮的高宽比（与宠物条同一档）：宽度不动、高度压到 0.75，整条看起来是"扁的一排"。
+--- 图标按同一个比例做竖向裁切（`iconCropV`），所以画面不会拉长变形。
+local STANCE_HEIGHT_RATIO = 0.75
 
 --- 宠物条 / 姿态条"悬停高亮"的静默透明度。**用 alpha 而不是 Hide**：alpha 不为 0 的帧在客户端
 --- 眼里仍然是"显示着"的，鼠标照样进得来（暴雪自己收 HUD 帧也是这招），也不会和 [pet] 状态驱动的
@@ -79,6 +84,8 @@ end
 local function AdoptStanceButtons(bar)
     local frame = bar.frame
     local size, spacing = ButtonSize(), Spacing()
+    -- 高 = 宽 × 0.75（吸附像素格）：横向步进仍按**宽**算，所以每格是"扁的"、条整体矮一格。
+    local height = Media:SnapUnit(size * STANCE_HEIGHT_RATIO)
 
     -- 先数一遍一共几个（暴雪固定建 10 个；缺哪个就到此为止，不要在中间留空洞）。
     local total = 0
@@ -97,7 +104,7 @@ local function AdoptStanceButtons(bar)
         bar.buttons[i] = btn
         pcall(btn.SetParent, btn, frame)
         pcall(btn.ClearAllPoints, btn)
-        pcall(btn.SetSize, btn, size, size)
+        pcall(btn.SetSize, btn, size, height)
         pcall(btn.SetScale, btn, 1)
         -- 排布：**左对齐**，第 1 个形态贴条的左端，后面依次往右；藏起来的 N+1..10 排在更右边
         -- （会被 Hide，看不见也不响应鼠标），所以可见的那几格左端永远和 3 号条左边对齐。
@@ -106,6 +113,9 @@ local function AdoptStanceButtons(bar)
         -- 竖直方向锚**底边**对齐条底边（不是中心）：这样即使条的尺寸没设上，这一排也和 3 号条同一行。
         pcall(btn.SetPoint, btn, "BOTTOMLEFT", frame, "BOTTOMLEFT", offset, 0)
         if forms >= 1 and i > forms then pcall(btn.Hide, btn) else pcall(btn.Show, btn) end
+        -- 竖向裁切比例先登记再换肤：`EnsureAdoptedIcon` 按它把图标取中间 0.75 那条，
+        -- 画面因此不拉伸（与宠物条同一套机制，宠物条另有更紧的采样范围）。
+        ns:Mark(btn, "iconCropV", STANCE_HEIGHT_RATIO)
         SkinAdoptedButton(btn)
         -- 放开过一次（ReleaseStance 藏了边框）再收养回来时，边框要重新露出来。
         local border = GetFFD(btn).adoptedBorder
@@ -115,7 +125,7 @@ local function AdoptStanceButtons(bar)
     -- 这条条宽高停在 2×2、按钮全挂在框外 —— 反而是"按钮位置看着对、条的矩形是错的"）。
     -- 宽度只算**可见的**形态数：藏起来的格子挂在框外更右边，不用占地方。
     local visible = (forms >= 1) and forms or total
-    pcall(frame.SetSize, frame, visible * size + math.max(visible - 1, 0) * spacing, size)
+    pcall(frame.SetSize, frame, visible * size + math.max(visible - 1, 0) * spacing, height)
     return total
 end
 
@@ -165,6 +175,8 @@ local function ReleaseStance(bar)
                 pcall(btn.SetSize, btn, 30, 30)
                 pcall(btn.SetPoint, btn, "CENTER", container, "CENTER", 0, 0)
             end
+            -- 交还时连同竖向裁切一起还回去：不清的话原生姿态条还按 0.75 采样（图标上下一截）。
+            ns:Mark(btn, "iconCropV", nil)
         end
     end
     -- 壳从来不再压 alpha（见 EnsureStanceAdoption 的头注），所以这里没有 Unmute 要补。
