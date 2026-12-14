@@ -278,6 +278,15 @@ local function CreateAuraButton(parent, size)
     return button
 end
 
+-- 1.60 的光环记录通常叫 applications；部分 debuff 兼容返回路径使用
+-- stackCount。统一在显示层取值，避免图标有了但层数静默落空。
+local function AuraApplications(aura)
+    if type(aura) ~= "table" then return nil end
+    local count = Secrets.Number(aura.applications)
+    if count == nil then count = Secrets.Number(aura.stackCount) end
+    return count
+end
+
 local function EnsureButtons(list, parent, needed, size, factory)
     factory = factory or CreateAuraButton
     for i = #list + 1, needed do
@@ -304,7 +313,7 @@ local function ShowAura(button, aura, index, filter)
 
     button.icon:SetTexture(aura.icon or aura.spellId)
 
-    local count = Secrets.Number(aura.applications)
+    local count = AuraApplications(aura)
     if count and count > 1 then
         button.count:SetText(count)
         button.count:Show()
