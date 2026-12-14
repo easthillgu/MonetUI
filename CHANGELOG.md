@@ -3,6 +3,40 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.15.1 (2026-12-14)
+
+Performance pass, plus the visual work that came with it.
+
+- Performance: backdrops no longer paint a full nine-slice. A panel now creates one fill texture
+  only when its colour has alpha, and four 1 px edges only when its border does — a frame with
+  neither creates nothing. Geometry goes through `SetPoint` offsets instead of Lua-side edge
+  arithmetic. This is the same pass that finally named where skinning memory goes: 300 skinned
+  frames with 9 regions each add ~186 KB (66 B per texture), not the multi-megabyte figures an
+  early reading suggested.
+- Performance: the skin / hover / visibility poll sweep is budgeted at 4 ms per pass and resumes
+  from a non-resetting cursor. A measured heavy pass used to take 49.3 ms (average 1.6 ms) and
+  dropped frames; normal passes still finish inside a single tick, so responsiveness is unchanged.
+- Performance: the scheduler keeps per-frame and timed subscriptions apart, cooldown drivers are
+  skipped until they are due, and aura collapsing reuses its scratch lists instead of building new
+  tables every update.
+- Skins: the cooldown viewer gets a static treatment — only its existing regions are recoloured
+  (swipe, bar, background, pip, charge/application counts, name and duration in the pixel face),
+  applied on apply / `SPELLS_CHANGED` / restriction release. No timer, no hook.
+- Unit frames: two size presets (large 170 px wide with 11 px text, normal 160 px with 10 px)
+  replace the per-unit numbers; a soft hover halo is drawn with analytic gradient edges and
+  textured corners on a layer below the frame, so clicks are untouched.
+- Fonts: the large text track now ships Nowar (有爱) inside the package — the client does not load
+  faces from the game's `Fonts\` folder in 1.60.1 — and the unreferenced 25.9 MB WenKai face is
+  gone. A new face only takes effect after a full client restart, not `/reload`.
+- Auras: the engine containers are kept in place out of combat as well (duration and click
+  handling stay with the client); the self-drawn grid is now only a fallback.
+- Action bars: hotkey letters drop the pill backdrop for pixel text with an outline, and stance
+  bar buttons are sized width × 0.75.
+- Config: category rail on the left, in-page sections, and search aliases for every label.
+- Fixes: the cast-success icon no longer flashes for spells the server casts on its own; the +N
+  aura collapse toggle stays on the engine containers; the info bar guild block opens the guild
+  pane directly.
+
 ## 0.15.0 (2026-12-11)
 
 - Skins: new "third-party addons" group for Auctionator, Dungeon Master, Postal, Questie and
