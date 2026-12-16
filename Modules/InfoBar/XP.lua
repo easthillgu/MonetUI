@@ -145,11 +145,13 @@ local function EffectiveMaxLevel(cap)
     return cap
 end
 
---- 单个暴雪经验条框的压制：先记一次原始状态（旁表），再走 Widget:Mute 的不可逆档
---- （`SetParent(隐藏父帧)` + `UnregisterAllEvents()` + alpha 0 + 子树关鼠标）。
---- 之前只写 alpha 0：暴雪会自己重新 Show / 把 alpha 写回 1（登录 LoD 重建、换区域、
---- 状态追踪条刷新），0.5s 轮询之间就会露出来。换父之后即使它自己 Show 也弹不出来。
---- 受保护框由 Mute 自动降级回软压制，不会锁死。
+--- 单个暴雪经验条框的压制：先记一次原始状态（旁表），再走 Widget:Mute 的默认软压制
+--- （alpha 0 + 子树关鼠标，不换父、不卸事件）。
+--- **不许用 detach 档**：StatusTrackingBarContainerMixin:GetStatusTrackingManager() 直接
+--- `return self:GetParent()`（1.60 FrameXML StatusTrackingManager.lua:222），换父成隐藏父帧后
+--- UpdateShownState 里的 `GetStatusTrackingManager():CheckForLayoutChange()` 会变成
+--- "attempt to call a nil value"（实机触发路径：退出编辑模式 → EditModeManagerFrame:HideSystemSelections）。
+--- 暴雪刷新会把 alpha 写回 1，交给下面 0.5s 一次的补压重写回 0。
 local function MuteBlizzardXPFrame(f)
     if type(f.SetAlpha) ~= "function" then return end
     if not Marked(f, "xpHidden") then
@@ -162,7 +164,7 @@ local function MuteBlizzardXPFrame(f)
         end
     end
     if ns.Widget then
-        pcall(ns.Widget.ReassertMute, ns.Widget, f, { detach = true, combat = "write", depth = 4 })
+        pcall(ns.Widget.ReassertMute, ns.Widget, f, { combat = "write", depth = 4 })
     end
     -- 双保险：Mute 在 alpha 读回为机密/不等时可能提前返回，这里仍把 alpha 压到 0。
     pcall(f.SetAlpha, f, 0)
