@@ -27,6 +27,7 @@ local Scheduler = ns.Scheduler
 local xpSubId = nil
 local Secrets  = ns.Secrets
 local Media    = ns.Media
+local Widget   = ns.Widget
 
 local LINE    = 1     -- line thickness in physical pixels: the bottom hairline is always 1px
 local MARKER  = 8     -- 三角**宽度**（物理像素）；贴图是 16×8 的 2:1 三角，所以高 = 宽 / 2
@@ -133,24 +134,52 @@ local BLIZZARD_XP = {
     "MainStatusTrackingBarContainer", "PlayerXPBar", "ExperienceBar", "MainStatusBar",
 }
 
---- 暴雪刷新（换区域 / 编辑模式 / 状态条重建）会把 alpha 写回 1，而 ShowWatch 只在"隐藏→显示"
---- 沿触发 —— alpha 被改回 1 时它一直是显示着的，沿不触发，于是经验条露出来。
---- 改成 1 秒一次的低频重压：检查全局名而不是缓存对象，暴雪换新对象也能跟上；模块关掉不跑。
+-- 《无限》1.60 的满级是 60。`GetMaxLevelForPlayerExpansion()` 在该客户端对低等级角色
+-- 可能返回旧资料片的上限（如 50）或 0，直接拿来判满级会把 <60 的玩家误判成满级、
+-- 经验线让位给声望且暴雪原条被我们压着 → 玩家看到"经验线不见了"。
+-- 因此把满级上限夹在 1..60；API 缺失/异常时回落 60。
+local FORVER_MAX_LEVEL = 60
+local function EffectiveMaxLevel(cap)
+    if type(cap) ~= "number" or cap <= 0 or cap < FORVER_MAX_LEVEL then return FORVER_MAX_LEVEL end
+    if cap > FORVER_MAX_LEVEL then return FORVER_MAX_LEVEL end
+    return cap
+end
+
+--- 单个暴雪经验条框的压制：先记一次原始状态（旁表），再走 Widget:Mute 的不可逆档
+--- （`SetParent(隐藏父帧)` + `UnregisterAllEvents()` + alpha 0 + 子树关鼠标）。
+--- 之前只写 alpha 0：暴雪会自己重新 Show / 把 alpha 写回 1（登录 LoD 重建、换区域、
+--- 状态追踪条刷新），0.5s 轮询之间就会露出来。换父之后即使它自己 Show 也弹不出来。
+--- 受保护框由 Mute 自动降级回软压制，不会锁死。
+local function MuteBlizzardXPFrame(f)
+    if type(f.SetAlpha) ~= "function" then return end
+    if not Marked(f, "xpHidden") then
+        Mark(f, "xpHidden", true)
+        local okA, a = pcall(f.GetAlpha, f)
+        Mark(f, "xpAlpha", (okA and type(a) == "number") and a or 1)
+        if type(f.EnableMouse) == "function" and type(f.IsMouseEnabled) == "function" then
+            local okM, on = pcall(f.IsMouseEnabled, f)
+            Mark(f, "xpMouse", okM and Secrets.Bool(on, true) or true)
+        end
+    end
+    if ns.Widget then
+        pcall(ns.Widget.ReassertMute, ns.Widget, f, { detach = true, combat = "write", depth = 4 })
+    end
+    -- 双保险：Mute 在 alpha 读回为机密/不等时可能提前返回，这里仍把 alpha 压到 0。
+    pcall(f.SetAlpha, f, 0)
+    if type(f.EnableMouse) == "function" and type(f.IsMouseEnabled) == "function" then
+        local okM, on = pcall(f.IsMouseEnabled, f)
+        if okM and Secrets.Bool(on, false) then pcall(f.EnableMouse, f, false) end
+    end
+end
+
+--- 暴雪刷新（换区域 / 编辑模式 / 状态条重建）会把 alpha 写回 1，还会换新对象；
+--- 0.5 秒一次的低频重压：检查全局名而不是缓存对象，新对象也能当场接管。
 local function ReinforceBlizzardXP()
     if not M.active then return end
     for _, name in ipairs(BLIZZARD_XP) do
         local f = _G[name]
-        if f and Marked(f, "xpHidden") then
-            local ok, alpha = pcall(f.GetAlpha, f)
-            -- alpha 也可能是机密（被机密几何/状态驱动的框会让 GetAlpha 返回机密数）：
-            -- 真值测试与 `>` 都得排在 IsSecret 之后，顺序写反就是每秒一条被拦调用。
-            local keep = ok and not Secrets.IsSecret(alpha) and alpha ~= nil and alpha <= 0.01
-            if not keep then pcall(f.SetAlpha, f, 0) end
-            if type(f.EnableMouse) == "function" and type(f.IsMouseEnabled) == "function" then
-                local okM, on = pcall(f.IsMouseEnabled, f)
-                -- 帧的鼠标状态读回来也可能是机密布尔（同族）：机密按"已关"处理，别再写一次。
-                if okM and Secrets.Bool(on, false) then pcall(f.EnableMouse, f, false) end
-            end
+        if f and type(f.SetAlpha) == "function" then
+            MuteBlizzardXPFrame(f)
         end
     end
 end
@@ -158,26 +187,16 @@ end
 local function HideBlizzardXP()
     for _, name in ipairs(BLIZZARD_XP) do
         local f = _G[name]
-        if f and type(f.SetAlpha) == "function" then
-            if not Marked(f, "xpHidden") then
-                Mark(f, "xpHidden", true)
-                Mark(f, "xpAlpha", f.GetAlpha and f:GetAlpha() or 1)
-                if type(f.EnableMouse) == "function" and type(f.IsMouseEnabled) == "function" then
-                    Mark(f, "xpMouse", f:IsMouseEnabled())
-                    pcall(f.EnableMouse, f, false)
-                end
-            end
-            pcall(f.SetAlpha, f, 0)
-        end
+        if f then MuteBlizzardXPFrame(f) end
     end
-    -- 低频兜底：1 秒一次，幂等（alpha 已经是 0 就什么都不做）。
+    -- 低频兜底：0.5 秒一次，幂等；暴雪换新对象 / 把父帧改回去都会被拉回来。
     if ns.Widget and not Marked(_G.UIParent, "xpReinforce") then
         Mark(_G.UIParent, "xpReinforce", true)
-        ns.Widget:PollWatch(_G.UIParent, ReinforceBlizzardXP, 1)
+        ns.Widget:PollWatch(_G.UIParent, ReinforceBlizzardXP, 0.5)
     end
 end
 
---- 把暴雪经验条还回去（InfoBar 关掉时）。alpha / 鼠标还原成我们接手前的样子。
+--- 把暴雪经验条还回去（InfoBar 关掉时）。alpha / 鼠标 / 父帧还原成我们接手前的样子。
 local function ShowBlizzardXP()
     for _, name in ipairs(BLIZZARD_XP) do
         local f = _G[name]
@@ -187,16 +206,22 @@ local function ShowBlizzardXP()
             Mark(f, "xpHidden", nil)
             Mark(f, "xpAlpha", nil)
             Mark(f, "xpMouse", nil)
-            if type(f.SetAlpha) == "function" then
-                pcall(f.SetAlpha, f, type(alpha) == "number" and alpha or 1)
+            local restored = false
+            if ns.Widget then
+                local okU = pcall(ns.Widget.Unmute, ns.Widget, f, { combat = "write", depth = 4 })
+                restored = okU and not ns.Widget:IsMuted(f)
             end
-            if mouse and type(f.EnableMouse) == "function" then
-                pcall(f.EnableMouse, f, true)
+            if not restored then
+                if type(f.SetAlpha) == "function" then
+                    pcall(f.SetAlpha, f, type(alpha) == "number" and alpha or 1)
+                end
+                if mouse and type(f.EnableMouse) == "function" then
+                    pcall(f.EnableMouse, f, true)
+                end
             end
         end
     end
 end
-
 -- ============================================================================
 -- 读数：经验优先，满级后交给声望
 -- ============================================================================
@@ -223,13 +248,14 @@ local function ReadXP()
         local okCap, cap = pcall(_G.GetMaxLevelForPlayerExpansion)
         if okCap then maxLevel = Secrets.Number(cap) end
     end
+    maxLevel = EffectiveMaxLevel(maxLevel)
 
     -- **满级判定：不能只看 `maximum <= 0`**。本客户端 60 级时 `UnitXPMax` 仍然返回
     -- 217400（上一级那条经验条的上限），于是满级玩家的线永远钉在 0% 的经验模式 ——
     -- 表现就是"经验线三角停在最左、追踪了声望也不切换"（2026-12-09 实机读数：
-    -- level=60 / maxLevel=60 / xp=0 / xpmax=217400）。判据用 `level >= maxLevel`，
-    -- 两个数都拿得到才判；拿不到就退回旧口径（只有 max<=0 才算满级）。
-    if level and maxLevel and maxLevel > 0 and level >= maxLevel then return nil end
+    -- level=60 / maxLevel=60 / xp=0 / xpmax=217400）。
+    -- 满级上限固定夹在 60（见 EffectiveMaxLevel）：API 返回旧资料片上限时不再误判 <60 满级。
+    if level and level >= maxLevel then return nil end
 
     local disabled = false
     if type(_G.IsXPUserDisabled) == "function" then
@@ -440,6 +466,20 @@ end
 Apply = function()
     if not root then return end
 
+    -- 设置里关掉"底部经验线"时整条（底边衬线 + 进度 + 三角 + 悬停区）都藏掉；
+    -- 以前只藏 fill/marker，root 的 hairline 仍留在屏幕上，看起来就是开关没生效。
+    if M:GetSetting("xp") == false then
+        fill:Hide()
+        rested:Hide()
+        marker:Hide()
+        zone:Hide()
+        M:HideTooltip()
+        StopAnim()
+        shown = false
+        root:Hide()
+        return
+    end
+
     -- 底边衬线始终显示，颜色跟随主题（ApplyDecorations 在主题切换时会调到这里）。
     root:Show()
     do
@@ -447,7 +487,7 @@ Apply = function()
         hairline:SetVertexColor(r, g, b, 1)
     end
 
-    local data = (M:GetSetting("xp") ~= false) and ReadProgress() or nil
+    local data = ReadProgress()
     if not data then
         -- 没有经验 / 声望数据：只留底边衬线，进度相关元素全部藏起来。
         fill:Hide()
@@ -587,10 +627,45 @@ function M:XPReport()
     local xpmax    = num(_G.UnitXPMax, "player")
     local maxLevel = (type(_G.GetMaxLevelForPlayerExpansion) == "function")
         and num(_G.GetMaxLevelForPlayerExpansion) or "无此 API"
+    local capNum
+    if type(_G.GetMaxLevelForPlayerExpansion) == "function" then
+        local okCap, cap = pcall(_G.GetMaxLevelForPlayerExpansion)
+        if okCap then capNum = Secrets.Number(cap) end
+    end
+    local effectiveCap = EffectiveMaxLevel(capNum)
 
-    Say(("经验线：等级 %s / 满级 %s，XP %s / %s。"):format(level, maxLevel, xp, xpmax))
-    if tostring(level) == tostring(maxLevel) then
-        Say("  已满级 → 经验线让位给声望（本客户端满级时 UnitXPMax 仍返回上限，不能拿它判满级）。")
+    Say(("经验线：等级 %s / 满级 API %s（判定上限 %d），XP %s / %s。"):format(level, maxLevel, effectiveCap, xp, xpmax))
+    if tostring(level) == tostring(effectiveCap) or tostring(level) == "60" then
+        Say("  已满级（60）→ 经验线让位给声望（本客户端满级时 UnitXPMax 仍返回上限，不能拿它判满级）。")
+    end
+
+    local function sayBlizzard()
+        Say(("  暴雪经验条：设置 xp=%s，InfoBar.active=%s。"):format(
+            tostring(M:GetSetting("xp")), tostring(M.active and true or false)))
+        for _, name in ipairs(BLIZZARD_XP) do
+            local f = _G[name]
+            if not f then
+                Say(("    %s：不存在"):format(name))
+            else
+                local okA, a = pcall(f.GetAlpha, f)
+                local astr
+                if not okA then astr = "读不到"
+                elseif Secrets.IsSecret(a) then astr = "机密"
+                else astr = tostring(a) end
+                local parent = "无"
+                if type(f.GetParent) == "function" then
+                    local okP, par = pcall(f.GetParent, f)
+                    if okP and par and type(par.GetName) == "function" then
+                        local okN, n = pcall(par.GetName, par)
+                        parent = okN and tostring(n or "未命名") or "?"
+                    end
+                end
+                local muted = ns.Widget and ns.Widget:IsMuted(f) and "是" or "否"
+                local detached = ns.Widget and ns.Widget:IsDetached(f) and "是" or "否"
+                Say(("    %s：alpha=%s，隐藏标记=%s，Mute=%s，detach=%s，父=%s"):format(
+                    name, astr, Marked(f, "xpHidden") and "是" or "否", muted, detached, parent))
+            end
+        end
     end
 
     local data = ReadProgress()
@@ -604,6 +679,7 @@ function M:XPReport()
             why = "没有监视中的声望"
         end
         Say("  当前无线可画：" .. why .. "。")
+        sayBlizzard()
         return table.concat(lines, "\n")
     end
 
@@ -622,6 +698,7 @@ function M:XPReport()
         tostring(mode or "-"),
         (marker and marker:IsShown()) and "显示" or "隐藏",
         (displayed or 0) * 100))
+    sayBlizzard()
     return table.concat(lines, "\n")
 end
 
@@ -640,7 +717,7 @@ local function Build(parentBar)
 
     -- 底边衬线：始终显示，不管有没有经验。作为轨道，经验进度叠在它上面。
     hairline = root:CreateTexture(nil, "ARTWORK", nil, -1)
-    hairline:SetTexture(Media.texture.blank)
+    hairline:SetColorTexture(1, 1, 1, 1)
     hairline:SetHeight(Px(LINE))
     hairline:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
     hairline:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
@@ -651,25 +728,26 @@ local function Build(parentBar)
 
     -- 休息经验先画、已得经验盖在上面：同一根衬线，宽的那截在底下
     rested = root:CreateTexture(nil, "ARTWORK", nil, 0)
-    rested:SetTexture(Media.texture.blank)
+    rested:SetColorTexture(1, 1, 1, 1)
     rested:SetHeight(Px(LINE))
     rested:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
     rested:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
     rested:Hide()
 
     fill = root:CreateTexture(nil, "ARTWORK", nil, 1)
-    fill:SetTexture(Media.texture.blank)
+    fill:SetColorTexture(1, 1, 1, 1)
     fill:SetHeight(Px(LINE))
     fill:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
     fill:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
 
     marker = root:CreateTexture(nil, "OVERLAY")
-    -- 三角是贴图（tools/svg/monet_spark_down.svg → Assets/Textures）：底边就是尖端那一行，
+    -- 三角用零材质顶点形状（Widget:Shape，SetColorTexture + SetVertexOffset）：底边贴底、尖端在底边中点，
     -- 尖端顶经验条上沿（Px(LINE)），整个骑在线上，线的颜色（进度色 / 声望色）一点不被盖住。
-    -- 不用字体 ▼：位置随字体行高漂，和施法条那颗火花是同一个毛病。
-    marker:SetTexture(Media:Texture("monet_spark_down"))
+    -- 不用字体 ▼：位置随字体行高漂，和施法条那颗火花是同一个毛病；也不再读 monet_spark_down 贴图。
     marker:SetSize(MarkerSize(), MarkerHeight())
     marker:SetPoint("BOTTOM", root, "BOTTOMLEFT", 0, Px(LINE))
+    Widget:Shape(marker, "down", { span = 0.9 })
+    marker:SetVertexColor(1, 1, 1, 1)
 
     -- 只有这一小片认鼠标；悬停它也算悬停条身（M:Hover）
     zone = CreateFrame("Frame", nil, root)

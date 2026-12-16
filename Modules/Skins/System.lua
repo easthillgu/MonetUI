@@ -569,7 +569,7 @@ local function DressDropdownArrows(list)
             local our = button:CreateTexture(nil, "ARTWORK", nil, 2)
             our:SetSize(10, 10)
             our:SetPoint("RIGHT", button, "RIGHT", -2, 0)
-            our:SetTexture(Media:Texture("monet_chevron_up"))
+            Widget:Shape(our, "up", { span = 0.9 })
             Widget:Arrow(our, "right")
             Mark(our, "art", true)   -- 自建贴图必须打标：认脸探针只信标记与字符串路径（#44/#45）
             Skin:Record(function()

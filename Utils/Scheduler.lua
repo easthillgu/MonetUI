@@ -296,6 +296,55 @@ function Scheduler:EveryFrame(fn, label)
     return self:Every(0, fn, label)
 end
 
+-- 同帧脏标记合并（oUF Tags stringsToUpdate 的同类）：同一帧里对同一个 key 反复 Coalesce
+-- 只保留最后一次的 fn，下一帧统一执行一次。key 可以是任意非 nil 值（常用框体表）；
+-- 入队顺序保持首次标记顺序，flush 期间再 Coalesce 会自然落进下一帧的新表。
+-- 用 C_Timer.After(0) 而不是常驻 EveryFrame 订阅：没事时零驱动、不占 Scheduler 的每帧通道。
+local coalesceQueue = {}   -- { key, ... }
+local coalesceFns = {}     -- key -> fn（同帧覆盖）
+local coalesceArmed = false
+
+local function FlushCoalesced()
+    coalesceArmed = false
+    local keys, fns = coalesceQueue, coalesceFns
+    coalesceQueue, coalesceFns = {}, {}
+    for i = 1, #keys do
+        local key = keys[i]
+        local fn = fns[key]
+        if fn then
+            fns[key] = nil
+            local ok, err = pcall(fn, key)
+            if not ok then
+                totals.failures = totals.failures + 1
+                if ns.dev then
+                    print("|cffff6b6b[MonetUI]|r 同帧合并回调失败: " .. tostring(err))
+                end
+            end
+        end
+    end
+end
+
+--- 把 `fn(key)` 记进下一帧统一执行；同一帧同一 key 只跑最后一次登记的那个 fn。
+--- 不依赖 Scheduler 主帧，C_Timer 不在时退化为立即执行（合并失效但行为正确）。
+function Scheduler:Coalesce(key, fn)
+    if key == nil or type(fn) ~= "function" then return end
+    if coalesceFns[key] == nil then coalesceQueue[#coalesceQueue + 1] = key end
+    coalesceFns[key] = fn
+    if coalesceArmed then return end
+    coalesceArmed = true
+    local timer = _G.C_Timer
+    if type(timer) == "table" and type(timer.After) == "function" then
+        timer.After(0, FlushCoalesced)
+    else
+        FlushCoalesced()
+    end
+end
+
+--- 同步路径（切目标 / Apply / 自查）要立刻看到最新文本时调用：把攒着的一批当场刷掉。
+function Scheduler:FlushCoalesced()
+    FlushCoalesced()
+end
+
 function Scheduler:Unregister(id)
     if not id then return end
     -- 两张表都要查：可能是本拍刚注册、还没并进来的那一路。

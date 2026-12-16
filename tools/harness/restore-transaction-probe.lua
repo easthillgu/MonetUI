@@ -40,6 +40,16 @@ function Frame:Hide()
     if not self.silentHide then self.shown = false end
 end
 function Frame:IsShown() return self.shown end
+function Frame:GetParent() return self.parent end
+function Frame:SetParent(parent) self.parent = parent end
+function Frame:IsProtected() return self.protected == true end
+function Frame:SetSize() end
+env.UIParent = NewFrame("UIParent")
+env.CreateFrame = function(_, name, parent)
+    local frame = NewFrame(name)
+    frame.parent = parent
+    return frame
+end
 
 local marks = setmetatable({}, { __mode = "k" })
 local function Data(object)
@@ -167,5 +177,30 @@ bag.failAlpha = nil
 scheduler.subscriptions[bagSubId](0.5)
 assert(bag.shown and bag.alpha == 0.75 and not ns:Marked(bag, "hidden"), "限制中背包条还原重试未成功")
 print("PASS 背包条限制期补压、写读回校验、失败重试与完整还原")
+
+-- detach 墓碑档：SetParent(隐藏父帧) + UnregisterAllEvents；父帧被改回时补校；Unmute 还父帧。
+local kill = NewFrame("KillMe")
+local orig = NewFrame("OrigParent")
+kill.parent = orig
+assert(Widget:Mute(kill, { detach = true }), "detach Mute 未执行")
+assert(Widget:IsDetached(kill), "detach 标记缺失")
+assert(kill.parent ~= orig and kill.parent ~= nil, "detach 未换父")
+assert(next(kill.events) == nil, "detach 未卸事件")
+local sink = kill.parent
+kill:SetParent(orig)
+assert(Widget:Mute(kill, { detach = true }), "detach 补校失败")
+assert(kill.parent == sink, "父帧被暴雪拉回后没有重新压回隐藏父帧")
+assert(Widget:Unmute(kill, { depth = 2 }), "detach 框 Unmute 失败")
+assert(kill.parent == orig and not Widget:IsDetached(kill), "Unmute 未还回原父帧/标记")
+assert(kill.alpha == 0.75, "Unmute 未还回原 alpha")
+
+local safe = NewFrame("Protected")
+local safeParent = NewFrame("SafeParent")
+safe.parent = safeParent
+safe.protected = true
+assert(Widget:Mute(safe, { depth = 0, detach = true }), "受保护框应退回软压制")
+assert(not Widget:IsDetached(safe) and safe.parent == safeParent, "受保护框被换父")
+assert(safe.events.PLAYER_ENTERING_WORLD, "受保护框事件被卸")
+print("PASS Widget:Mute detach 墓碑档、父帧补校与受保护框降级")
 
 print("ALL PASS")

@@ -125,7 +125,7 @@ end
 local function HLine(parent, opts)
     opts = opts or {}
     local tex = parent:CreateTexture(nil, "ARTWORK")
-    tex:SetTexture(Media:Texture("monet_hairline"))
+    tex:SetColorTexture(1, 1, 1, 1)
     local inset, y = opts.inset or T.padX, opts.y or 0
     if opts.side == "bottom" then
         tex:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", inset, y)
@@ -297,10 +297,12 @@ local function MakeCheckbox(parent, label, yOffset, getter, setter)
         local v = self:GetChecked() and true or false
         setter(v)
         RefreshChangedDots()
+        if ns.Skin and ns.Skin.SyncCheckGlyph then ns.Skin:SyncCheckGlyph(self) end
     end)
     -- 别处改过配置（/mui 命令、模块开关、reset）后，打开面板要重读一次，不能只信建面板那一刻的值。
     checkBoxRefreshers[#checkBoxRefreshers + 1] = function()
         cb:SetChecked(getter() and true or false)
+        if ns.Skin and ns.Skin.SyncCheckGlyph then ns.Skin:SyncCheckGlyph(cb) end
     end
     -- 自建复选框不加入 MonetUI 的回滚清单。
     SkinOwn(function() if ns.Skin then ns.Skin:CheckButton(cb, { stateHooks = true }) end end)
@@ -418,12 +420,11 @@ local function MakeDropdown(parent, y, caption, items, getter, setter, swatch)
     -- 长选项保持单行，超宽时在按钮内裁切。
     value:SetWordWrap(false)
 
-    -- 下拉箭头使用主题材质，并登记换肤重绘。
+    -- 下拉箭头改零材质顶点三角（Widget:Shape），不再取 monet_chevron_up 贴图；Tint 照旧按主题染色。
     local chevron = button:CreateTexture(nil, "ARTWORK", nil, 2)
     chevron:SetSize(8, 8)
     chevron:SetPoint("RIGHT", button, "RIGHT", -6, 0)
-    chevron:SetTexture(Media:Texture("monet_chevron_up"))
-    Widget:Arrow(chevron, "down")
+    Widget:Shape(chevron, "down", { span = 0.9 })
     Tint(chevron, "neutral", 1)
 
     -- 列表挂在 UIParent 下，避免被面板裁剪。

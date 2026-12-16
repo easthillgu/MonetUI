@@ -83,7 +83,7 @@ local function EnsurePulseOverlay()
 
     local function mk()
         local t = pulseFrame:CreateTexture(nil, "OVERLAY")
-        t:SetTexture(Media.texture.blank)
+        t:SetColorTexture(1, 1, 1, 1)
         t:SetVertexColor(1, 1, 1, 0)
         return t
     end

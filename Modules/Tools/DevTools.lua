@@ -1078,11 +1078,11 @@ function DevTools:MemProbe(arg)
                     })
                 elseif g.key == "light" then
                     local fill = f:CreateTexture(nil, "BACKGROUND", nil, 1)
-                    fill:SetTexture(blank)
+                    fill:SetColorTexture(1, 1, 1, 1)
                     fill:SetAllPoints(f)
                     for _, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
                         local t = f:CreateTexture(nil, "BORDER")
-                        t:SetTexture(blank)
+                        t:SetColorTexture(1, 1, 1, 1)
                         t:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
                         t:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
                     end

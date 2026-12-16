@@ -145,6 +145,9 @@ has(skins, /Skin:RadioButton\(button/, 'M:Buttons 分派 RadioButton');
 // 2026-10-30 起 SkinButtonsIn 走 pcall 点号调用（forbidden 对象上冒号调用会把 self 传错）
 has(skins, /pcall\(Skin\.RadioButton, Skin, child, opts\)/, 'M:SkinButtonsIn 分派 RadioButton');
 has(skin, /SwapArt\(checked, "monet_radio"\)/, '用的是 monet_radio（monet_check 会画成勾）');
+// 2026-12-16 起 check/radio 走零材质顶点形状：SwapArt 把这两个键映射成 Widget:Shape 菱形（不再读 BLP）。
+has(skin, /monet_radio\s*=\s*\{\s*kind\s*=\s*"diamond"/, 'monet_radio 映射到零材质顶点菱形');
+has(skin, /monet_check\s*=\s*\{\s*kind\s*=\s*"diamond"/, 'monet_check 映射到零材质顶点菱形');
 
 // ---------------------------------------------------------------- 6
 console.log('\n[6] 缩放变化必须重建边框几何');
@@ -460,7 +463,7 @@ if (closeBody) {
   const b = closeBody[1];
   check('装饰框压在最前（换过图后签名判据必然落空）',
         b.indexOf('FadeChildBoxArt(button)') >= 0
-          && b.indexOf('FadeChildBoxArt(button)') < b.indexOf('SwapArt'));
+          && b.indexOf('FadeChildBoxArt(button)') < b.indexOf('self:Fade('));
   check('换皮后记 closeArt 标记（补扫靠它认钮）', /Mark\(button, "closeArt", true\)/.test(b));
 }
 // 肖像一律剥（作者口径「各个界面的 portrait 都要剥除掉」），三种放法都认；

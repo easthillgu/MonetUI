@@ -533,14 +533,26 @@ end
 --- 关掉模块，暴雪那块会一直 alpha 0 地"隐形"挂着）。
 -- @return 是否已处于目标状态（压好了 / 本来就干净）；被战斗挡住或框还没到 → false，
 --         调用方（M:SetEnabled 走 ns:AfterCombat）据此在下一次脱战重试。
+local detachedHintShown = false
 function SuppressBlizzard()
     local bt = _G.ObjectiveTrackerFrame
     if not bt then return false end
     if not enabled then
         if not Widget:IsMuted(bt) then return true end
-        return Widget:Unmute(bt, { depth = math.huge })
+        local ok = Widget:Unmute(bt, { depth = math.huge })
+        -- 墓碑档（见下）卸掉的事件无法枚举恢复：还回显示后原生追踪框不再收 QUEST_* 事件，
+        -- 提示一次 /reload（模块开关很少来回切，比一直跑暴雪追踪器的整条事件链划算）。
+        if ok and not detachedHintShown then
+            detachedHintShown = true
+            ns:Print("任务追踪：已还原暴雪原生追踪框（事件已摘除，/reload 后恢复完整原生刷新）。")
+        end
+        return ok
     end
-    return Widget:Mute(bt, { depth = math.huge })
+    -- 墓碑档：ObjectiveTrackerFrame 每有任务更新就 Show 一次（被重新拉起的典型），
+    -- 只压 alpha 要 1 秒一轮补压；detach = true 挂到隐藏父帧 + 摘事件，Show() 也弹不出来，
+    -- 同时停掉暴雪追踪器自己的 QUEST_* 事件处理。LoD 换新对象时上面的 ADDON_LOADED /
+    -- PLAYER_ENTERING_WORLD / 1 秒 ticker 都会对新对象再调一次（ReassertMute 负责幂等补校父帧）。
+    return Widget:ReassertMute(bt, { depth = math.huge, detach = true })
 end
 
 --- 1 秒一次的低频兜底：上面那些时机都没赶上（或者框被谁重新显示）时补一刀。

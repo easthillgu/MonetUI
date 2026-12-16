@@ -337,6 +337,152 @@ local function ReleaseInput()
     return true
 end
 
+-- ------------------------------------------------------------------ 刷屏过滤（ChatFrameUtil.AddMessageEventFilter）
+-- taint 判例：绝不替换 ChatFrame_AddMessage / AddMessage（污染暴雪全部调用点，战场进出提示会每帧报错），
+-- 只注册官方消息事件过滤器（回调返回 true = 丢弃；可以是机密串，读不了就放行）。
+-- 也绝不往 chatFrame 对象上写字段（ShestakUI 把 repeatMessages 记在 self 上，这里改成模块旁表）。
+local SYSTEM_EVENTS = {
+    "CHAT_MSG_CHANNEL_JOIN", "CHAT_MSG_CHANNEL_LEAVE", "CHAT_MSG_CHANNEL_NOTICE",
+    "CHAT_MSG_AFK", "CHAT_MSG_DND",
+}
+local REPEAT_AND_SPAM_EVENTS = { "CHAT_MSG_CHANNEL", "CHAT_MSG_YELL" }
+local BUILTIN_SPAM_WORDS = {
+    "代练", "代打", "代充", "工作室", "加微信", "微信号", "加vx", "qq群",
+    "出售金币", "低价出金", "金币交易", "卖金币", "收金币", "平台交易",
+    "包赔", "秒到账", "专业代", "专业带",
+}
+local SPAM_URL_HINTS = { "http://", "https://", "www.", ".com", ".cn" }
+local REPEAT_WINDOW = 60          -- 同一发送者同频道重复同一句的判重窗口（秒）
+local repeatSeen = {}             -- "sender\0channel" -> { text, at }
+local repeatCount = 0
+local filtersBound = false
+
+local function ChatDB()
+    local db = ns:DB()
+    if type(db) ~= "table" then return {} end
+    if type(db.chat) ~= "table" then db.chat = {} end
+    return db.chat
+end
+
+--- 刷屏过滤总开关 + 分类开关（默认全开：只有显式写成 false 才关）。
+local function FilterOn(key)
+    if not active then return false end
+    local db = ChatDB()
+    if db.spamFilter == false then return false end
+    return db[key] ~= false
+end
+
+local function DropSystemNotice()
+    if FilterOn("filterSystem") then return true end
+end
+
+local function DropEmptySystem(_, _, text)
+    if not FilterOn("filterSystem") then return end
+    if type(text) == "string" and Secrets.CanRead(text) and text == "" then return true end
+end
+
+local function IsOwnSender(sender)
+    local short = sender
+    local fn = _G.Ambiguate
+    if type(fn) == "function" then
+        local ok, value = pcall(fn, sender, "short")
+        if ok and type(value) == "string" and Secrets.CanRead(value) then short = value end
+    end
+    local nameFn = _G.UnitName
+    if type(nameFn) == "function" then
+        local ok, me = pcall(nameFn, "player")
+        if ok and type(me) == "string" and Secrets.CanRead(me) and short == me then return true end
+    end
+    return false
+end
+
+--- CHAT_MSG_CHANNEL / CHAT_MSG_YELL 共用：(chatFrame, event, text, sender, language, channel)
+local function PlayerSpamFilter(_, event, text, sender, _, channel)
+    if not active then return end
+    if type(text) ~= "string" or not Secrets.CanRead(text) then return end
+    if type(sender) ~= "string" or not Secrets.CanRead(sender) or sender == "" then return end
+    if IsOwnSender(sender) then return end
+
+    local lowered = string.lower(text)
+
+    if FilterOn("filterRepeat") then
+        if repeatCount > 200 then
+            repeatSeen = {}
+            repeatCount = 0
+        end
+        local key = sender .. "\0" .. tostring(channel or event)
+        local prev = repeatSeen[key]
+        local now = (type(_G.GetTime) == "function" and _G.GetTime()) or 0
+        if prev and prev.text == lowered and (now - prev.at) <= REPEAT_WINDOW then
+            prev.at = now
+            return true
+        end
+        if not prev then repeatCount = repeatCount + 1 end
+        repeatSeen[key] = { text = lowered, at = now }
+    end
+
+    if FilterOn("filterKeywords") then
+        for i = 1, #BUILTIN_SPAM_WORDS do
+            if string.find(lowered, BUILTIN_SPAM_WORDS[i], 1, true) then return true end
+        end
+        local words = ChatDB().spamWords
+        if type(words) == "table" then
+            for i = 1, #words do
+                local word = words[i]
+                if type(word) == "string" and word ~= ""
+                    and string.find(lowered, string.lower(word), 1, true) then
+                    return true
+                end
+            end
+        end
+        for i = 1, #SPAM_URL_HINTS do
+            if string.find(lowered, SPAM_URL_HINTS[i], 1, true) then return true end
+        end
+    end
+end
+
+local function AddMessageEventFilter(event, fn)
+    local api = _G.ChatFrameUtil
+    if type(api) == "table" and type(api.AddMessageEventFilter) == "function" then
+        return pcall(api.AddMessageEventFilter, event, fn)
+    end
+    local legacy = _G.ChatFrame_AddMessageEventFilter
+    if type(legacy) == "function" then
+        return pcall(legacy, event, fn)
+    end
+    return false
+end
+
+local function RemoveMessageEventFilter(event, fn)
+    local api = _G.ChatFrameUtil
+    if type(api) == "table" and type(api.RemoveMessageEventFilter) == "function" then
+        pcall(api.RemoveMessageEventFilter, event, fn)
+        return
+    end
+    local legacy = _G.ChatFrame_RemoveMessageEventFilter
+    if type(legacy) == "function" then
+        pcall(legacy, event, fn)
+    end
+end
+
+local function InstallFilters()
+    if filtersBound then return end
+    filtersBound = true
+    for _, event in ipairs(SYSTEM_EVENTS) do AddMessageEventFilter(event, DropSystemNotice) end
+    AddMessageEventFilter("CHAT_MSG_SYSTEM", DropEmptySystem)
+    for _, event in ipairs(REPEAT_AND_SPAM_EVENTS) do AddMessageEventFilter(event, PlayerSpamFilter) end
+end
+
+local function RemoveFilters()
+    if not filtersBound then return end
+    filtersBound = false
+    for _, event in ipairs(SYSTEM_EVENTS) do RemoveMessageEventFilter(event, DropSystemNotice) end
+    RemoveMessageEventFilter("CHAT_MSG_SYSTEM", DropEmptySystem)
+    for _, event in ipairs(REPEAT_AND_SPAM_EVENTS) do RemoveMessageEventFilter(event, PlayerSpamFilter) end
+    repeatSeen = {}
+    repeatCount = 0
+end
+
 function M:Refresh()
     if active then RefreshChannels() end
 end
@@ -420,6 +566,7 @@ end
 function M:Initialize()
     if not frame then Build() end
     active = true
+    InstallFilters()
     RegisterEvents()
     RefreshChannels()
     ReleaseInput()
@@ -444,6 +591,7 @@ function M:SetEnabled(value)
         self:Initialize()
     else
         frame:Hide()
+        RemoveFilters()
         if followId then
             Scheduler:Unregister(followId)
             followId = nil
@@ -462,6 +610,44 @@ function M:HandleCommand(rest)
             ns:Print("输入框已交回客户端（旧位置存档已清，锚点恢复为 0 偏移）。")
         else
             ns:Print("输入框本来就是客户端原样，没有要还原的东西。")
+        end
+        return true
+    end
+    local sub, arg = string.match(rest or "", "^%s*(%S+)%s*(.-)%s*$")
+    if sub == "spam" then
+        local cmd, word = string.match(arg or "", "^(%S+)%s*(.-)$")
+        word = word and string.match(word, "^%s*(.-)%s*$") or ""
+        local db = ChatDB()
+        if type(db.spamWords) ~= "table" then db.spamWords = {} end
+        local words = db.spamWords
+        if cmd == "add" and word ~= "" then
+            local dup = false
+            for i = 1, #words do if words[i] == word then dup = true end end
+            if dup then
+                ns:Print("已在关键词表：" .. word)
+            else
+                words[#words + 1] = word
+                ns:Print("已添加屏蔽关键词：" .. word)
+            end
+        elseif cmd == "remove" or cmd == "del" then
+            local removed = false
+            for i = #words, 1, -1 do
+                if words[i] == word then table.remove(words, i); removed = true end
+            end
+            ns:Print(removed and ("已移除屏蔽关键词：" .. word) or ("关键词表里没有：" .. word))
+        elseif cmd == "list" then
+            if #words == 0 then
+                ns:Print("自定义屏蔽关键词为空（内置词表 " .. #BUILTIN_SPAM_WORDS .. " 条）。")
+            else
+                ns:Print("自定义屏蔽关键词：" .. table.concat(words, "、"))
+            end
+        else
+            ns:Print(("刷屏过滤：总开关=%s · 系统=%s · 重复=%s · 关键词=%s · 自定义词=%d"):format(
+                db.spamFilter == false and "关" or "开",
+                db.filterSystem == false and "关" or "开",
+                db.filterRepeat == false and "关" or "开",
+                db.filterKeywords == false and "关" or "开", #words))
+            ns:Print("用法：/mui chat spam add|remove <词> · /mui chat spam list")
         end
         return true
     end

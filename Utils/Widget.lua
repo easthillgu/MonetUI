@@ -1233,11 +1233,71 @@ local function MuteMouseTree(node, depth, on)
     return true
 end
 
+--- 墓碑父帧（`detach` 档用）：懒建、常隐、1×1。挂在它下面的框就算暴雪再 `Show()` 也弹不出来
+--- （Show 只改自己的 shown 位，祖先隐藏 ⇒ 整条链仍不可见），比 alpha 0 少一轮轮询补压。
+local hiddenSink
+local function HiddenSink()
+    if hiddenSink then return hiddenSink end
+    if type(CreateFrame) ~= "function" then return nil end
+    local ok, frame = pcall(CreateFrame, "Frame", "MonetUIHiddenSink", UIParent)
+    if not ok or not frame then return nil end
+    pcall(frame.SetSize, frame, 1, 1)
+    pcall(frame.EnableMouse, frame, false)
+    pcall(frame.Hide, frame)
+    hiddenSink = frame
+    return hiddenSink
+end
+
+--- `detach` 档的实质动作：`SetParent(隐藏父帧)` + `UnregisterAllEvents()`。
+--- **不可逆**：暴雪框的事件表没有读取/枚举 API，卸掉之后 Unmute 也装不回来（只还会父帧/alpha/鼠标）。
+--- 因此只对"**一次性墓碑**"的框开：非受保护、不回原生、Blizzard 不再重建业务逻辑；
+--- 动作条 / 单位框 / 宠物条壳 / 光环框 / 面板开关（这些要可逆或必须继续收事件）一律不许开。
+--- 安全框（`IsProtected()=true`）直接拒绝 → 退回软压制，调用方不会因此被锁。
+--- 重复调用会补校父帧：暴雪把框 `SetParent` 回去时再压回来（这就是"被重新拉起"的兜底）。
+--- @return boolean 是否已处于 detach 状态
+local function DetachFrame(frame)
+    if type(frame.IsProtected) == "function" then
+        local okP, protected = pcall(frame.IsProtected, frame)
+        if not okP or protected == true then return false end
+    end
+    if type(frame.SetParent) ~= "function" then return false end
+    local sink = HiddenSink()
+    if not sink then return false end
+    if not Marked(frame, "muiDetachSaved") then
+        local prior = false
+        if type(frame.GetParent) == "function" then
+            local okG, parent = pcall(frame.GetParent, frame)
+            if not okG then return false end
+            prior = parent or false
+        end
+        Mark(frame, "muiMuteParent", prior)
+        Mark(frame, "muiDetachSaved", true)
+    end
+    local already = Marked(frame, "muiDetached") == true
+    if already and type(frame.GetParent) == "function" then
+        local okNow, parentNow = pcall(frame.GetParent, frame)
+        if okNow and parentNow == sink then return true end
+    end
+    if not pcall(frame.SetParent, frame, sink) then return false end
+    if type(frame.GetParent) == "function" then
+        local okNow, parentNow = pcall(frame.GetParent, frame)
+        if not okNow or parentNow ~= sink then return false end
+    end
+    -- 换父被拒时还没动事件（上面的 verify 会先返回）—— 事件一旦卸掉就装不回来，放在最后一步。
+    if type(frame.UnregisterAllEvents) == "function" then
+        pcall(frame.UnregisterAllEvents, frame)
+    end
+    Mark(frame, "muiDetached", true)
+    return true
+end
+
 --- 把暴雪的 HUD 框收起来：alpha 0 + 关鼠标（BuffFrame / QuestTracker / Tooltip / 宠物条壳 / 姿态条壳 一个入口）。
 --- **不 Hide()**：暴雪"一有更新就 Show 一次"，补一刀它顶一刀就是闪烁；alpha 0 的框一直算显示着，不触发 Show。
---- **不写字段 / 不卸事件 / 不换父**：那会把这个框标成"被 MonetUI 写过"，之后它自己跑的暴雪代码全记在我们名下。
+--- **默认不写字段 / 不卸事件 / 不换父**：那会把这个框标成"被 MonetUI 写过"，之后它自己跑的暴雪代码全记在我们名下。
+--- 只有显式 `opts.detach = true` 才追加 `SetParent(隐藏父帧)` + `UnregisterAllEvents()`（见 DetachFrame；
+--- 事件不可恢复，用于永久墓碑件）；受保护框会被自动降级回软压制。
 --- 原状态存进 ns:Mark 的旁表（弱键），重复调用只是一次表查询；暴雪新建的池化子按钮由下次调用补关。
---- @param opts { depth = 子树关鼠标层数（0 = 只根框，默认 2；math.huge = 整棵树）, alpha = 默认 0, combat = "write" 时战斗里也写 }
+--- @param opts { depth = 子树关鼠标层数（0 = 只根框，默认 2；math.huge = 整棵树）, alpha = 默认 0, combat = "write" 时战斗里也写, detach = true 追加事件摘除 + 挂隐藏父帧 }
 --- @return 是否真的动了手（战斗里跳过返回 false）
 function Widget:Mute(frame, opts)
     if not frame then return false end
@@ -1253,10 +1313,17 @@ function Widget:Mute(frame, opts)
     local okAlpha, alpha = pcall(frame.GetAlpha, frame)
     if not okAlpha or not Secrets.CanRead(alpha) or alpha ~= (opts.alpha or 0) then return false end
     if not MuteMouseTree(frame, opts.depth or 2, true) then return false end
+    if opts.detach then
+        -- detach 失败（受保护 / 受限 / 不支持）不算整体失败：alpha + 鼠标已经压好了，
+        -- 下一次补压（ticker / 脱战后重试）会再试；调用方仍以"静音已生效"看待。
+        DetachFrame(frame)
+    end
     return true
 end
 
 --- 放开：alpha 与鼠标状态都还原成 Mute 之前记下的那一份（只还我们改过的节点）。
+--- `detach` 档还会把父帧还回原处；**被卸掉的事件不会回来**（无枚举 API），
+--- 所以 detach 框的 Unmute 只给"开关要恢复显示"用，恢复后它不再收事件，需要完整原生行为应重载。
 function Widget:Unmute(frame, opts)
     if not frame or not Marked(frame, "muiMuted") then return false end
     opts = opts or {}
@@ -1266,6 +1333,20 @@ function Widget:Unmute(frame, opts)
     local okAlpha, alpha = pcall(frame.GetAlpha, frame)
     if not okAlpha or not Secrets.CanRead(alpha) or alpha ~= (prior or 1) then return false end
     if not MuteMouseTree(frame, opts.depth or 2, false) then return false end
+    if Marked(frame, "muiDetached") then
+        local target = Marked(frame, "muiMuteParent")
+        if type(frame.SetParent) == "function" then
+            local ok = pcall(frame.SetParent, frame, target or nil)
+            if not ok then return false end
+            if type(frame.GetParent) == "function" then
+                local okG, parentNow = pcall(frame.GetParent, frame)
+                if okG and (parentNow or false) ~= (target or false) then return false end
+            end
+        end
+        Mark(frame, "muiDetached", nil)
+        Mark(frame, "muiMuteParent", nil)
+        Mark(frame, "muiDetachSaved", nil)
+    end
     Mark(frame, "muiMuted", nil)
     Mark(frame, "muiMuteAlpha", nil)
     return true
@@ -1274,6 +1355,25 @@ end
 --- 这块框现在是不是被我们压着（战斗里被跳过、等脱战补一刀的调用方用它判断还有没有活干）。
 function Widget:IsMuted(frame)
     return frame ~= nil and Marked(frame, "muiMuted") == true
+end
+
+--- 这块框是否已进 `detach` 墓碑（事件已摘、挂在隐藏父帧下）。
+function Widget:IsDetached(frame)
+    return frame ~= nil and Marked(frame, "muiDetached") == true
+end
+
+--- 对"暴雪会重新拉起 / 换新对象"的框做针对性再压制：模块的补压循环每拍调它即可。
+--- 已 detach 的框：父帧被改回去就重新 SetParent（Mute 内部幂等补校）；换了新对象（LoD 重建）
+--- 则由调用方对新对象再调一次。战斗里仍按 Mute 的规矩跳过（受保护框另走脱战队列）。
+function Widget:ReassertMute(frame, opts)
+    if not frame then return false end
+    local merged = opts
+    if opts and not opts.detach and Marked(frame, "muiDetached") then
+        merged = {}
+        for k, v in pairs(opts) do merged[k] = v end
+        merged.detach = true
+    end
+    return self:Mute(frame, merged)
 end
 
 ns.Widget = Widget
@@ -1342,9 +1442,10 @@ local SHAPES = {
         local dy = h * (1 - s) / 2
         return { 0, -dy }, { 0, dy }, { 0, -h / 2 }, { 0, h / 2 }
     end,
-    -- 菱形沿用 Aurora 那组偏移（引擎按 1-2-4 / 1-4-3 三角化，实测成立）。
-    diamond = function(w, h)
-        return { 0, -h / 2 }, { w / 2, 0 }, { -w / 2, 0 }, { 0, h / 2 }
+    -- 菱形沿用 Aurora 那组偏移（引擎按 1-2-4 / 1-4-3 三角化，实测成立）；同样受 s（字形占比）约束。
+    diamond = function(w, h, s)
+        local dx, dy = w * s / 2, h * s / 2
+        return { 0, -dy }, { dx, 0 }, { -dx, 0 }, { 0, dy }
     end,
 }
 
@@ -1370,9 +1471,13 @@ end
 --- @return true 已画好；false 这块贴图现在还没有尺寸（父框隐藏 / 还没布局），已排队等它出现再画
 function Widget:Shape(tex, kind, opts)
     if not tex or type(tex.SetVertexOffset) ~= "function" then return false end
-    local draw = SHAPES[kind or "diamond"]
-    if not draw then return false end
+    if not SHAPES[kind or "diamond"] then return false end
     opts = opts or {}
+
+    -- 立刻记身份（不等 Paint）：SwapArt 后面紧跟的 Widget:Arrow 在框隐藏/还没尺寸时也要能认出来改方向；
+    -- 延迟的 Paint 读的是**当下**的 shapeKind/shapeSpan，不是调用那一刻的旧值。
+    Mark(tex, "shapeKind", kind or "diamond")
+    Mark(tex, "shapeSpan", opts.span or 1)
 
     local done = false
     local function Paint()
@@ -1387,8 +1492,11 @@ function Widget:Shape(tex, kind, opts)
             return
         end
 
-        local span = opts.span or 1
-        if span <= 0 or span > 1 then span = 1 end
+        local liveKind = Marked(tex, "shapeKind") or kind or "diamond"
+        local draw = SHAPES[liveKind] or SHAPES.diamond
+        local span = Marked(tex, "shapeSpan") or opts.span or 1
+        if type(span) ~= "number" or span <= 0 or span > 1 then span = opts.span or 1 end
+        if type(span) ~= "number" or span <= 0 or span > 1 then span = 1 end
         local quad = { draw(w, h, span) }
         tex:SetColorTexture(1, 1, 1, 1)
         for i = 1, 4 do
@@ -1397,6 +1505,8 @@ function Widget:Shape(tex, kind, opts)
         end
         local r, g, b, a = ResolveColor(opts.color, opts.alpha)
         tex:SetVertexColor(r, g, b, a)
+        Mark(tex, "shapeKind", liveKind)
+        Mark(tex, "shapeSpan", span)
 
         done = true
         -- 画好就摘掉轮询（一次性的补扫必须注销）。放到新执行上下文里摘，免得改驱动正在遍历的表。
@@ -1756,7 +1866,7 @@ function Widget:HeaderRule(parent, title, opts)
     if existing then return existing end
 
     local tex = parent:CreateTexture(nil, "ARTWORK")
-    tex:SetTexture(Media.texture["monet_hairline"])
+    tex:SetColorTexture(1, 1, 1, 1)
     tex:SetHeight(Media:SnapUnit(1))
     if tex.SetSnapToPixelGrid then pcall(tex.SetSnapToPixelGrid, tex, true) end
     if tex.SetTexelSnappingBias then pcall(tex.SetTexelSnappingBias, tex, 0) end
@@ -1800,6 +1910,32 @@ function Widget:Icon(parent, size, layer, sublevel)
     local icon = parent:CreateTexture(nil, layer or "ARTWORK", nil, sublevel)
     if size then Widget:Size(icon, size, size) end
     return icon
+end
+
+--- 小图标字形的唯一入口（关闭 / 最大最小化 / 方向 / 三角 / 加减 / 勾选 / 单选 / 面板展开）。
+--- 用 Assets/Fonts/MonetIcons.ttf 的轮廓直接画，不需要贴图 region 或文件索引；颜色跟随主题，
+--- 不加 OUTLINE，避免 1px 描边把细笔画糊粗。size 按真实像素传入（不吸附像素格），以图标光学尺寸为准。
+--- @param name Media.iconGlyph 里的名字（也接受语义别名 collapse / expand / up / down / left / right）
+function Widget:IconGlyph(parent, name, size, colorKey, layer)
+    local text = Media:GlyphText(name)
+    if not text or not parent then return nil end
+    local fs = parent:CreateFontString(nil, layer or "OVERLAY")
+    local px = tonumber(size) or 12
+    pcall(fs.SetFont, fs, Media:Font("icon"), px, "")
+    if fs.SetShadowOffset then fs:SetShadowOffset(0, 0) end
+    fs:SetJustifyH("CENTER")
+    fs:SetJustifyV("MIDDLE")
+    fs:SetText(text)
+    Widget:ColorText(fs, colorKey or "border")
+    themed[fs] = { kind = "text", colorKey = colorKey or "border" }
+    return fs
+end
+
+--- 修改已有图标字形的字号（exact，不吸附 12px 网格）。
+function Widget:SetIconGlyphSize(fs, size)
+    if not fs or not fs.SetFont then return end
+    local px = tonumber(size) or 12
+    pcall(fs.SetFont, fs, Media:Font("icon"), px, "")
 end
 
 --- A FontString using the addon fonts.
@@ -1958,7 +2094,22 @@ local ARROW_UV = {
 
 --- 把一张**朝上的**箭头贴图转到 dir（"up"/"down"/"left"/"right"）；幂等。配合 `Skin:SwapArt` 用：先换成本仓的图（它会把 texcoord 归 0..1），再转方向。
 function Widget:Arrow(tex, dir)
-    if not tex or type(tex.SetTexCoord) ~= "function" then return tex end
+    if not tex then return tex end
+    -- 顶点形状（零材质字形）：改画成对应方向的三角，保留当前染色；SetTexCoord/SetRotation 会把形状裁歪。
+    if Marked(tex, "shapeKind") then
+        local span = Marked(tex, "shapeSpan") or 0.9
+        local color
+        if type(tex.GetVertexColor) == "function" then
+            local okC, r, g, b, a = pcall(tex.GetVertexColor, tex)
+            if okC and type(r) == "number" and Secrets.CanRead(r) then
+                color = { r = r, g = g, b = b, a = a }
+            end
+        end
+        if not SHAPES[dir] then dir = "up" end
+        Widget:Shape(tex, dir, { span = span, color = color })
+        return tex
+    end
+    if type(tex.SetTexCoord) ~= "function" then return tex end
     local uv = ARROW_UV[dir]
     if not uv then dir, uv = "up", ARROW_UV.up end
     pcall(tex.SetTexCoord, tex, uv[1], uv[2], uv[3], uv[4])
@@ -2064,14 +2215,19 @@ function Widget:ApplyBackdrop(frame, opts)
     -- 覆盖面与以前逐帧一致：只给**本来就会挂背板**的框（BackdropTemplate）做底衬。
     -- 没模板的框以前就没有底、现在也不新加 —— 否则等于顺手给它们补了一块深色板，外观会变。
     if not frame or type(frame.CreateTexture) ~= "function" or not frame.SetBackdrop then return end
+    local edge = (opts and opts.thickness or 1) * Media:Mult()
     local s = surfaces[frame]
+    local relayout = false
     if not s then
-        s = { edgeSize = (opts and opts.thickness or 1) * Media:Mult() }
+        s = { edgeSize = edge }
         surfaces[frame] = s
-    else
-        s.edgeSize = (opts and opts.thickness or 1) * Media:Mult()
+        relayout = true
+    elseif s.edgeSize ~= edge then
+        s.edgeSize = edge
+        relayout = true
     end
-    LayoutSurface(frame, s)
+    -- 同参数重入不再重刷 5 个 region 的锚点/尺寸（Theme、RefreshThemes(否) 都会到这里）。
+    if relayout and (s.fill or s.edges) then LayoutSurface(frame, s) end
     -- 普查仍按这个键数：语义 = "这个框挂的是我们自己的底衬"（不再是 SetBackdrop）。
     Mark(frame, "backdrop", s)
     Mark(frame, "backdropPending", nil)
@@ -2086,8 +2242,15 @@ function Widget:BackdropColor(frame, r, g, b, a)
         local alpha = a or 1
         if alpha <= 0 and not s.fill then return true end
         local t = EnsureFill(frame, s)
-        t:SetShown(true)
+        if s.fillShown and s.fillR == r and s.fillG == g and s.fillB == b and s.fillA == alpha then
+            return true
+        end
+        if not s.fillShown then
+            t:Show()
+            s.fillShown = true
+        end
         t:SetColorTexture(r, g, b, alpha)
+        s.fillR, s.fillG, s.fillB, s.fillA = r, g, b, alpha
         return true
     end
     if frame and type(frame.SetBackdropColor) == "function" then
@@ -2102,16 +2265,23 @@ function Widget:BorderColor(frame, r, g, b, a)
     if s then
         local alpha = a or 1
         if alpha <= 0 then
-            if s.edges then
+            if s.edges and not s.edgesHidden then
                 for i = 1, #s.edges do s.edges[i]:Hide() end
+                s.edgesHidden = true
             end
             return true
         end
         local edges = EnsureEdges(frame, s)
+        if not s.edgesHidden
+            and s.borderR == r and s.borderG == g and s.borderB == b and s.borderA == alpha then
+            return true
+        end
         for i = 1, #edges do
-            edges[i]:Show()
+            if s.edgesHidden then edges[i]:Show() end
             edges[i]:SetColorTexture(r, g, b, alpha)
         end
+        s.edgesHidden = false
+        s.borderR, s.borderG, s.borderB, s.borderA = r, g, b, alpha
         return true
     end
     if frame and type(frame.SetBackdropBorderColor) == "function" then
@@ -2772,7 +2942,7 @@ function Widget:PixelGlow(frame, opts)
         local tex = st.tex[i]
         if not tex then
             tex = frame:CreateTexture(nil, "ARTWORK")
-            tex:SetTexture(Media.texture.blank)
+            tex:SetColorTexture(1, 1, 1, 1)
             tex:SetBlendMode("ADD")
             st.tex[i] = tex
         end
@@ -2841,7 +3011,7 @@ function Widget:Hairline(frame, anchor, opts)
     if Marked(frame, "hairline") then return Marked(frame, "hairline") end
     opts = opts or {}
     local tex = frame:CreateTexture(nil, "ARTWORK")
-    tex:SetTexture(Media.texture["monet_hairline"])
+    tex:SetColorTexture(1, 1, 1, 1)
     tex:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -(opts.gap or 1))
     tex:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -(opts.gap or 1))
     tex:SetHeight(Media:SnapUnit(1))

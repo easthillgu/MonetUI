@@ -577,7 +577,7 @@ local function UpdateName(frame)
     end
 end
 
-local function UpdateHealth(frame)
+local function UpdateHealthBar(frame)
     local unit = frame.unit
     if not UnitExists(unit) then return end
 
@@ -585,9 +585,16 @@ local function UpdateHealth(frame)
     Secrets.SetBar(frame.health, current, maximum, Smoothing())
     RefreshLowHealth(frame, current, maximum)
     UpdateDesaturation(frame)
+    return current, maximum
+end
 
+--- 文本部分从 UpdateHealth 拆出来，供同帧脏标记合并：血条填充每拍立刻走，文字下一帧统一刷一次。
+local function UpdateHealthText(frame, current, maximum)
+    local unit = frame.unit
+    if not UnitExists(unit) then return end
     local healthText = frame.healthText
     if not healthText then return end -- pet frames carry no text
+    if current == nil then current, maximum = UnitHealth(unit), UnitHealthMax(unit) end
 
     -- 机密安全缩写优先：原始值（含机密）直传 C 侧 AbbreviateNumbers（快照 [允许污染代码传机密]），
     -- 返回可能是机密字符串 ⇒ SetFormattedText，不 Lua concat。目标框保持百分比（既有设计）。
@@ -628,6 +635,36 @@ local function UpdateHealth(frame)
     end
 
     if not shown then healthText:SetText("") end
+end
+
+--- 立即全刷（RefreshUnit / Apply / 切目标走这条）。
+local function UpdateHealth(frame)
+    local current, maximum = UpdateHealthBar(frame)
+    UpdateHealthText(frame, current, maximum)
+end
+
+-- 同帧脏标记合并（ShestakUI/oUF 的 stringsToUpdate 思路）：一帧里连着来的 UNIT_HEALTH /
+-- UNIT_MAXHEALTH / UNIT_NAME_UPDATE 只把框标脏，下一帧统一刷一次文本。
+-- 血条填充、低血预警、去饱和仍每拍立刻走；贵的 FitText / SetFormattedText 合并。
+local pendingText = setmetatable({}, { __mode = "k" })   -- frame -> { health = true, name = true }
+
+local function FlushText(frame)
+    local bits = pendingText[frame]
+    if not bits then return end
+    pendingText[frame] = nil
+    if not Secrets.Bool(frame:IsShown(), false) then return end
+    if bits.health then UpdateHealthText(frame) end
+    if bits.name then UpdateName(frame) end
+end
+
+local function MarkTextDirty(frame, kind)
+    local bits = pendingText[frame]
+    if not bits then
+        bits = {}
+        pendingText[frame] = bits
+    end
+    bits[kind] = true
+    ns.Scheduler:Coalesce(frame, FlushText)
 end
 
 local function UpdatePower(frame)
@@ -905,6 +942,7 @@ local function FinishUnitFrame(frame, unit, position, border)
             local white = Media.texture.blank
             local function Strip()
                 local t = glow:CreateTexture(nil, "ARTWORK")
+                -- 这四条边随后走 SetGradient 画渐变；SetColorTexture 在 SetGradient 路径下不出图，必须保留白底贴图。
                 t:SetTexture(white)
                 return t
             end
@@ -1059,7 +1097,8 @@ function M:UpdateUnit(unit, kind, powerType)
     -- IsShown 在 1.60 标了 SecretReturnsForAspect（Shown），受限时会是机密值：用 Secrets.Bool 兜。
     if not Secrets.Bool(frame:IsShown(), false) then return end
     if kind == "health" then
-        UpdateHealth(frame)
+        UpdateHealthBar(frame)
+        MarkTextDirty(frame, "health")
     elseif kind == "power" then
         UpdatePower(frame)
         -- Only the resource's own power type is worth a refresh (energy ticks all the time).
@@ -1067,7 +1106,7 @@ function M:UpdateUnit(unit, kind, powerType)
             M.classpower.UpdateClassPower(frame)
         end
     else
-        UpdateName(frame)
+        MarkTextDirty(frame, "name")
     end
 end
 
@@ -1083,6 +1122,8 @@ end
 local function RefreshUnit(unit)
     local frame = frames[unit]
     if not frame then return end
+    -- 立即全刷会覆盖所有字段，清掉同帧攒着的脏标记，免得下一帧重复刷一次。
+    pendingText[frame] = nil
     if not UnitExists(unit) then
         -- 单位没了：顺手把威胁状态清掉，否则下次显形会先亮一圈旧红边（targettarget 尤其常见）。
         frame.threatStatus = nil

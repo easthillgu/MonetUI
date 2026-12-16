@@ -666,20 +666,18 @@ local function Build(base)
     shield:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 1, -1)
     shield:Hide()
 
-    -- B1 三角火花：复用 CastBar.lua 的双层模具机制（monet_spark_up 尖端在贴图顶边），
+    -- B1 三角火花：零材质顶点形状（Widget:Shape，双层的边/芯比例同 CastBar.lua），
     -- 挂在条下沿、尖端顶住填充前沿；位置由现有 CastTick 驱动，不新增每帧驱动。
     local mult = ns.Media:Mult() or 1
     local spark = CreateFrame("Frame", nil, cast)
     spark:SetSize(6 * mult, 3 * mult)
     local sparkEdge = spark:CreateTexture(nil, "OVERLAY", nil, 1)
-    sparkEdge:SetTexture(ns.Media:Texture("monet_spark_up"))
-    sparkEdge:SetVertexColor(0.10, 0.03, 0.03, 1)
     sparkEdge:SetAllPoints()
     local sparkFill = spark:CreateTexture(nil, "OVERLAY", nil, 2)
-    sparkFill:SetTexture(ns.Media:Texture("monet_spark_up"))
-    sparkFill:SetVertexColor(1, 1, 1, 1)
     sparkFill:SetPoint("CENTER", spark, "CENTER", 0, 0)
     sparkFill:SetSize(4 * mult, 2 * mult)   -- 芯比描边小一圈（同 CastBar.lua 的比例）
+    Widget:Shape(sparkEdge, "up", { span = 1, color = { 0.10, 0.03, 0.03, 1 } })
+    Widget:Shape(sparkFill, "up", { span = 1, color = { 1, 1, 1, 1 } })
     spark.edge, spark.fill = sparkEdge, sparkFill
     spark:SetPoint("TOP", cast, "BOTTOMLEFT", BORDER, 1)
     spark:Hide()
@@ -737,6 +735,18 @@ local function Layout(plate)
     plate.cast.spark:SetSize(6 * mult, 3 * mult)
     plate.cast.spark.edge:SetSize(6 * mult, 3 * mult)
     plate.cast.spark.fill:SetSize(4 * mult, 2 * mult)
+    -- 重排后尺寸变了：顶点形状按新尺寸重画，并保留当前染色（施法色 / 延迟黄芯）。
+    local function repaintSpark(tex)
+        if not tex then return end
+        local r, g, b, a = 1, 1, 1, 1
+        if type(tex.GetVertexColor) == "function" then
+            local okC, cr, cg, cb, ca = pcall(tex.GetVertexColor, tex)
+            if okC and type(cr) == "number" then r, g, b, a = cr, cg, cb, ca or 1 end
+        end
+        Widget:Shape(tex, "up", { span = 1, color = { r, g, b, a } })
+    end
+    repaintSpark(plate.cast.spark.edge)
+    repaintSpark(plate.cast.spark.fill)
     plate.cast.spark:ClearAllPoints()
     plate.cast.spark:SetPoint("TOP", plate.cast, "BOTTOMLEFT", BORDER, 1)
     plate.cast.shield:SetSize((castHeight - BORDER * 2) * 0.7, (castHeight - BORDER * 2) * 0.7)

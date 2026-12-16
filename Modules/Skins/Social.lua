@@ -374,7 +374,7 @@ local function SkinRosterHeader(header)
     end
     if not left or not right then return end
     local tex = header:CreateTexture(nil, "ARTWORK")
-    tex:SetTexture(Media.texture["monet_hairline"])
+    tex:SetColorTexture(1, 1, 1, 1)
     tex:SetPoint("TOPLEFT", left, "BOTTOMLEFT", 0, -1)
     tex:SetPoint("TOPRIGHT", right, "BOTTOMRIGHT", 0, -1)
     tex:SetHeight(Media:SnapUnit(1))
@@ -468,7 +468,7 @@ local function SkinClubEntry(entry)
     if sel then Mark(entry, "cfSel", sel) end
 
     local accent = entry:CreateTexture(nil, "OVERLAY")
-    accent:SetTexture(Media.texture.blank)
+    accent:SetColorTexture(1, 1, 1, 1)
     accent:SetPoint("TOPLEFT", entry, "TOPLEFT", 0, 0)
     accent:SetPoint("BOTTOMLEFT", entry, "BOTTOMLEFT", 0, 0)
     accent:SetWidth(Media:SnapUnit(3))

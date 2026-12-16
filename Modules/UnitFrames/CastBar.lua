@@ -19,9 +19,9 @@ local Shared  = M.Shared
 -- Cast indicator (player & target): NO fill bar, only a red triangle spark that
 -- moves RIGHT->LEFT (reverse) under the power bar as the cast progresses.
 --
--- 三角是**贴图**（Assets/Textures/monet_spark_up.tga，SVG 见 tools/svg/），不是字体里的 ▲：字体行高
--- 会让字身溢出压到能量条上。**契约**：贴图最上面那一行就是三角尖，故把贴图 TOP 锚在能量条下沿
--- （CAST_GAP = 0），尖端精确顶在条上，横向扫动时也不会上下漂。
+-- 三角是零材质顶点形状（Widget:Shape，SetColorTexture + SetVertexOffset），不是字体里的 ▲（字体行高
+-- 会让字身溢出压到能量条上），也不再读 monet_spark_up 贴图。契约不变：形状的顶点在贴图顶边中点，
+-- 故把贴图 TOP 锚在能量条下沿（CAST_GAP = 0），尖端精确顶在条上，横向扫动时也不会上下漂。
 -- ============================================================================
 
 local SPARK_W        = 6          -- 三角总宽（物理像素）
@@ -38,18 +38,24 @@ local function CreateTriangleSpark(parent)
     local host = CreateFrame("Frame", nil, parent)
 
     local edge = host:CreateTexture(nil, "OVERLAY", nil, 1)
-    edge:SetTexture(Media:Texture("monet_spark_up"))
-    edge:SetVertexColor(SPARK_EDGE[1], SPARK_EDGE[2], SPARK_EDGE[3], 1)
     edge:SetPoint("CENTER", host, "CENTER", 0, 0)
 
     local fill = host:CreateTexture(nil, "OVERLAY", nil, 2)
-    fill:SetTexture(Media:Texture("monet_spark_up"))
-    fill:SetVertexColor(SPARK_FILL[1], SPARK_FILL[2], SPARK_FILL[3], 1)
     fill:SetPoint("CENTER", host, "CENTER", 0, 0)
 
     host.fill, host.edge = fill, edge
     host:Hide()
     return host
+end
+
+local function ShapeTriangleSpark(spark)
+    if not spark then return end
+    if spark.edge then
+        Widget:Shape(spark.edge, "up", { span = 1, color = { SPARK_EDGE[1], SPARK_EDGE[2], SPARK_EDGE[3], 1 } })
+    end
+    if spark.fill then
+        Widget:Shape(spark.fill, "up", { span = 1, color = { SPARK_FILL[1], SPARK_FILL[2], SPARK_FILL[3], 1 } })
+    end
 end
 
 local function TintSpark(spark, fr, fg, fb, er, eg, eb)
@@ -76,6 +82,7 @@ local function CreateCastBar(frame)
     spark.edge:SetSize(sparkW, sparkH)
     -- 芯比描边小一圈：左右各 1px、上下各 0.5px（总高 3px → 芯 2px）
     spark.fill:SetSize(sparkW - 2 * mult, sparkH - mult)
+    ShapeTriangleSpark(spark)   -- 尺寸定好再画顶点三角（贴图尺寸是 SetVertexOffset 的基准）
     spark:SetPoint("TOP", cast, "TOP", 0, 0)
 
     cast.spark = spark

@@ -28,7 +28,42 @@ Media.font = {
     -- 大字轨。键名是"轨道"不是字体名（换成有爱后仍叫 large，别再写 wenkai 免得两处漂）。
     large    = ASSET .. "Fonts\\Nowar-UI-GB18030.ttf",
     cooldown = ASSET .. "Fonts\\super-effective.ttf",
+    -- 小图标字形（关闭 / 最大最小化 / 四向箭头与三角 / 加减 / 勾选 / 单选 / 面板展开）。
+    -- 单色轮廓从 tools/regen-textures.js 的 64px 几何生成，统一由 Widget:IconGlyph 调用。
+    icon     = ASSET .. "Fonts\\MonetIcons.ttf",
 }
+
+-- 图标名字 → 图标字体码位（PUA U+E001..U+E010，直接写 UTF-8 字节避免源码里出现不可见字符）。
+Media.iconGlyph = {
+    close         = "\238\128\129",
+    maximize      = "\238\128\130",
+    minimize      = "\238\128\131",
+    chevron_up    = "\238\128\132",
+    chevron_down  = "\238\128\133",
+    chevron_left  = "\238\128\134",
+    chevron_right = "\238\128\135",
+    tri_up        = "\238\128\136",
+    tri_down      = "\238\128\137",
+    tri_left      = "\238\128\138",
+    tri_right     = "\238\128\139",
+    plus          = "\238\128\140",
+    minus         = "\238\128\141",
+    panel_toggle  = "\238\128\142",
+    check         = "\238\128\143",
+    radio         = "\238\128\144",
+}
+-- 语义别名：收起 / 展开复用上下 V 形，方向键名字按语义取。
+Media.iconGlyph.collapse = Media.iconGlyph.chevron_up
+Media.iconGlyph.expand   = Media.iconGlyph.chevron_down
+Media.iconGlyph.up       = Media.iconGlyph.tri_up
+Media.iconGlyph.down     = Media.iconGlyph.tri_down
+Media.iconGlyph.left     = Media.iconGlyph.tri_left
+Media.iconGlyph.right    = Media.iconGlyph.tri_right
+
+--- 图标名字 → 字体字符串（nil = 不认识的 name）。
+function Media:GlyphText(name)
+    return name and self.iconGlyph[name] or nil
+end
 
 -- 小字轨（<12px）与大字轨用同一批标志位；小字轨复用 Media.font.pixel，不再单独存一份路径（两处不许漂）。
 
@@ -300,6 +335,7 @@ end
 function Media:FontFor(key, size)
     size = tonumber(size) or 12
     if key == "cooldown" then return self.font.cooldown end
+    if key == "icon" then return self.font.icon end
     if size > self.sizeThreshold then return self.font.large end
     return self.font.pixel
 end

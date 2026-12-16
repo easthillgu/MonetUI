@@ -129,7 +129,7 @@ local function BuildEdges(host, drawLayer, subLevel)
     local edges = {}
     for i = 1, 4 do
         local tex = host:CreateTexture(nil, drawLayer, nil, subLevel)
-        tex:SetTexture(Media.texture.blank)
+        tex:SetColorTexture(1, 1, 1, 1)
         edges[i] = tex
     end
     edges[1]:SetPoint("TOPLEFT")
@@ -604,6 +604,33 @@ local function UpdateHealthText(button)
     end
 end
 
+-- 同帧脏标记合并（团队 40 颗按钮：一帧里 UNIT_HEALTH/UNIT_FLAGS 扎堆时，FitName 的
+-- GetStringWidth + SetFormattedText 原来每颗每事件各跑一遍）。血条/预估/吸收立刻走，
+-- 名字/状态/血量文字合到下一帧只刷一次，且只刷还可见的按钮。
+local pending = setmetatable({}, { __mode = "k" })   -- button -> { name=, state=, healthText= }
+
+local function FlushButton(button)
+    local bits = pending[button]
+    if not bits then return end
+    pending[button] = nil
+    if not Secrets.Bool(button:IsShown(), false) then return end
+    if bits.name then UpdateName(button) end
+    if bits.state then UpdateState(button) end
+    if bits.healthText then UpdateHealthText(button) end
+end
+
+local function MarkButtonDirty(button, name, state, healthText)
+    local bits = pending[button]
+    if not bits then
+        bits = {}
+        pending[button] = bits
+    end
+    if name then bits.name = true end
+    if state then bits.state = true end
+    if healthText then bits.healthText = true end
+    ns.Scheduler:Coalesce(button, FlushButton)
+end
+
 -- 治疗预估 / 吸收盾（Pawprint modules/Frames.lua:447-455 的纪律）：返回值可以是秘密值 —— 不比较、不算术，
 -- 原样进 SetValue（minmax 上限同理）；关掉 / 单位不存在时写 0，不写 Show/Hide（见 StyleButton 的常驻注释）。
 local function UpdateIncoming(button)
@@ -733,6 +760,7 @@ function M:RefreshAll()
         -- 退路边框的颜色跟着主题走（走 Widget:Theme 的按钮没有 monetEdges，这里是空转）
         SizePlainBorder(button)
         SizeSelectBorder(button)
+        pending[button] = nil   -- 立即全刷覆盖一切，清掉攒着的脏标记
         if Secrets.Bool(button:IsShown(), false) then RefreshButton(button) end
     end
 
@@ -747,10 +775,9 @@ function M:UpdateUnit(unit, kind)
     if kind == "health" then
         -- 血条填充的右缘动了，预估 / 吸收盾的锚点与上限都要跟着重算
         UpdateHealth(button)
-        UpdateState(button)
-        UpdateHealthText(button)
         UpdateIncoming(button)
         UpdateAbsorb(button)
+        MarkButtonDirty(button, false, true, true)
     elseif kind == "power" then
         UpdatePower(button)
     elseif kind == "heal" then
@@ -758,12 +785,9 @@ function M:UpdateUnit(unit, kind)
     elseif kind == "absorb" then
         UpdateAbsorb(button)
     elseif kind == "name" then
-        UpdateName(button)
-        UpdateState(button)
-        UpdateHealthText(button)
+        MarkButtonDirty(button, true, true, true)
     else
-        UpdateState(button)
-        UpdateHealthText(button)
+        MarkButtonDirty(button, false, true, true)
     end
 end
 

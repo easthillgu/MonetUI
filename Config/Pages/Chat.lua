@@ -14,6 +14,10 @@ SimpleConfig:SetKeywords("chat", {
     ["页签色·未选中"] = "页签 颜色 未选中",
     ["页签色·选中"] = "页签 颜色 选中",
     ["页签色·未读"] = "页签 颜色 未读 新消息",
+    ["启用刷屏过滤"] = "聊天 刷屏 过滤 屏蔽 垃圾 广告 开关",
+    ["过滤系统刷屏（进出频道 / 暂离）"] = "聊天 系统 刷屏 进出频道 暂离 离开",
+    ["过滤重复发言"] = "聊天 重复 刷屏 复读",
+    ["过滤关键词 / 金币广告"] = "聊天 关键词 金币 广告 代练 工作室 屏蔽",
 })
 
 SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
@@ -32,7 +36,7 @@ SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
     sec, content, row = BeginPage("chat", "聊天")
 
     -- 两段：聊天条本体 / 页签与输入框外观。以前后者挤在「界面美化」里，改一次要跨页找。
-    local tabs = ctx.SubTabs(content, row, { { label = "聊天条" }, { label = "页签与输入框" } })
+    local tabs = ctx.SubTabs(content, row, { { label = "聊天条" }, { label = "页签与输入框" }, { label = "刷屏过滤" } })
 
     content, row = tabs:Enter(1)
 
@@ -115,6 +119,30 @@ SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
     else
         Hint(content, row, "页签与输入框的外观由界面美化模块提供；该模块未启用时这里没有可调的项。")
     end
+
+    content, row = tabs:Enter(3)
+
+    MakeCheckbox(content, "启用刷屏过滤", row(T.rowH), Bind("chat.spamFilter"))
+    MakeCheckbox(content, "过滤系统刷屏（进出频道 / 暂离）", row(T.rowH), Bind("chat.filterSystem", {
+        depends = function()
+            local db = ns:DB()
+            return not (db and db.chat and db.chat.spamFilter == false)
+        end,
+    }))
+    MakeCheckbox(content, "过滤重复发言", row(T.rowH), Bind("chat.filterRepeat", {
+        depends = function()
+            local db = ns:DB()
+            return not (db and db.chat and db.chat.spamFilter == false)
+        end,
+    }))
+    MakeCheckbox(content, "过滤关键词 / 金币广告", row(T.rowH), Bind("chat.filterKeywords", {
+        depends = function()
+            local db = ns:DB()
+            return not (db and db.chat and db.chat.spamFilter == false)
+        end,
+    }))
+    Hint(content, row, "过滤器只通过官方消息事件过滤器丢弃消息，不改客户端聊天框的收发逻辑；关闭本模块即全部卸载。")
+    Hint(content, row, "自定义屏蔽词：/mui chat spam add 词 · /mui chat spam remove 词 · /mui chat spam list。")
 
     tabs:Done()
     EndPage()

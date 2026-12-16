@@ -776,7 +776,7 @@ function Skin:SpellbookPageArrows(root)
                 local s = 18
                 our:SetSize(s, s)
                 our:SetPoint("CENTER")
-                our:SetTexture(Media:Texture("monet_chevron_up"))
+                Widget:Shape(our, "up", { span = 0.9 })
                 Widget:Arrow(our, dir)
                 local r, g, b = Color:GetBorder()
                 our:SetVertexColor(r, g, b)
@@ -1323,7 +1323,7 @@ function Skin:WellInsetRule(bg)
         local s = specs[i]
         local tex = bg:CreateTexture(nil, "ARTWORK")
         if tex then
-            tex:SetTexture(Media.texture["monet_hairline"])
+            tex:SetColorTexture(1, 1, 1, 1)
             tex:ClearAllPoints()
             tex:SetPoint(s[1], bg, s[1], s[3], s[4])
             tex:SetPoint(s[2], bg, s[2], s[5], s[6])
@@ -1931,7 +1931,7 @@ function Skin:Tab(tab, opts)
         underline:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", Media:SnapUnit(4), Media:SnapUnit(1))
         underline:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -Media:SnapUnit(4), Media:SnapUnit(1))
         underline:SetHeight(Media:SnapUnit(2))
-        underline:SetTexture(Media.texture["monet_hairline"])
+        underline:SetColorTexture(1, 1, 1, 1)
         Mark(tab, "tabBar", underline)
         self:Track(underline)
         WatchTab(self, tab)
@@ -1993,7 +1993,7 @@ function Skin:Stepper(button)
     local our = button:CreateTexture(nil, "ARTWORK", nil, 2)
     our:SetSize(s, s)
     our:SetPoint("CENTER")
-    our:SetTexture(Media:Texture("monet_chevron_up"))
+    Widget:Shape(our, "up", { span = 0.9 })
     Widget:Arrow(our, dir)
     -- 我们自己的这张必须打上 `art` 标记：认脸（probeArt / arrows 探针）只信标记与字符串路径，而我们的 BLP 加载后 GetTexture() 回的是**数字 ID**（11-05 实测 -1627）—— 不打标记就会被判成"无我们的图"，明明补好了却查不出来（#44/#45 最后这层就是这个）。
     Mark(our, "art", true)
@@ -2694,7 +2694,7 @@ function Skin:ScrollBar(scrollbar)
         self:Strip(track, { regions = true })
         Mark(track, "scrollTrack", true)
         local line = track:CreateTexture(nil, "ARTWORK")
-        line:SetTexture(Media:Texture("monet_hairline"))
+        line:SetColorTexture(1, 1, 1, 1)
         line:SetHeight(1)
         line:SetPoint("TOPLEFT", track, "TOPLEFT", 0, 0)
         line:SetPoint("BOTTOMRIGHT", track, "BOTTOMRIGHT", 0, 0)
@@ -2798,7 +2798,7 @@ function Skin:ScrollArrowButton(button)
                 local our = button:CreateTexture(nil, "ARTWORK", nil, 2)
                 our:SetSize(s, s)
                 our:SetPoint("CENTER")
-                our:SetTexture(Media:Texture("monet_chevron_up"))
+                Widget:Shape(our, "up", { span = 0.9 })
                 Widget:Arrow(our, dir)
                 -- 我们自己的这张必须打上 `art` 标记：认脸（probeArt / arrows 探针）只信标记与字符串路径，而我们的 BLP 加载后 GetTexture() 回的是**数字 ID**（11-05 实测 -1627）—— 不打标记就会被判成"无我们的图"，明明补好了却查不出来（#44/#45 最后这层就是这个）。
                 Mark(our, "art", true)
@@ -2918,6 +2918,37 @@ function Skin:CloseButtonByArt(button)
     return true
 end
 
+--- 标题栏按钮（关闭 / 最大化 / 最小化）共用 MonetIcons 字形：同一轮廓字体、同一尺寸公式
+--- （按钮高度 ×0.62，夹 10–20；图标墨迹约占 0.63em，和旧像素 × 的光学大小一致），
+--- 悬停抬 highlight 色。旁表去重，重入不重建也不把正悬停的颜色压回边框色。
+--- @param iconName "close" | "maximize" | "minimize"
+local function WindowButtonGlyph(skin, button, iconName, markKey)
+    local glyph = Marked(button, markKey)
+    if not glyph then
+        glyph = Widget:IconGlyph(button, iconName, 12, "border")
+        if not glyph then return nil end
+        glyph:SetPoint("CENTER", button, "CENTER", 0, 0)
+        Mark(button, markKey, glyph)
+        skin:Record(function() Mark(button, markKey, nil); glyph:Hide() end)
+        Widget:HoverWatch(button, function()
+            local r, g, b = Color:GetHighlight()
+            if glyph.SetTextColor then glyph:SetTextColor(r, g, b, 1) end
+        end, function()
+            local r, g, b = Color:GetBorder()
+            if glyph.SetTextColor then glyph:SetTextColor(r, g, b, 1) end
+        end)
+    end
+    local okH, h = pcall(button.GetHeight, button)
+    if okH and type(h) == "number" and Secrets.CanRead(h) and h > 0 then
+        local size = math.min(math.max(math.floor(h * 0.62 + 0.5), 10), 20)
+        if Marked(button, markKey .. "Size") ~= size then
+            Widget:SetIconGlyphSize(glyph, size)
+            Mark(button, markKey .. "Size", size)
+        end
+    end
+    return glyph
+end
+
 --- 窗口右上角"最大化 / 最小化"的**方向判据**：两族都是 24–28px 圆钮，每颗挂 4 张同尺寸 region （normal / pressed / disabled / `RedButton-Highlight` 红环）—— 只能靠 atlas 名分：`RedButton-Expand*` = max，
 --- `RedButton-Condense*` = min。⚠ **`RedButton-MiniCondense` 必须排除**：那是"收起"的 20px 小圆钮。
 --- @return "max" | "min" | nil
@@ -2983,7 +3014,8 @@ function Skin:FadeChildBoxArt(button)
     return n
 end
 
---- 把一颗暴雪圆钮换成我们的斜箭头（`monet_maximize_arrow` / `monet_minimize_arrow`）：四张 region 全换（状态靠染色分档），`RedButton-Highlight` 是**红色圆环**、留着就套一圈红 ⇒ 压掉（悬停靠轮询提亮）。
+--- 把一颗暴雪圆钮换成与关闭钮同字体的像素字形：最大化 `↗`、最小化 `↙`。
+--- 四张原生状态贴图全部压 α0（不再用实心三角：面积/重量与细笔画的 ✕ 不协调），字形统一跟主题色、悬停抬 highlight。
 --- 幂等且**可重入**：方向认过之后记在旁表 `mmKind` 上（atlas 已被换掉，第二次再也读不出来）。
 function Skin:MaximizeMinimize(button, kind)
     if not button then return false end
@@ -2994,41 +3026,12 @@ function Skin:MaximizeMinimize(button, kind)
     if not kind then return false end
     Mark(button, "mmKind", kind)
 
-    local key = (kind == "max") and "monet_maximize_arrow" or "monet_minimize_arrow"
+    self:Fade(self:TexOf(button, "GetNormalTexture"))
+    self:Fade(self:TexOf(button, "GetPushedTexture"))
+    self:Fade(self:TexOf(button, "GetDisabledTexture"))
+    self:Fade(self:TexOf(button, "GetHighlightTexture"))
 
-    local normal   = self:SwapArt(self:TexOf(button, "GetNormalTexture"), key)
-    local pushed   = self:SwapArt(self:TexOf(button, "GetPushedTexture"), key)
-    local disabled = self:SwapArt(self:TexOf(button, "GetDisabledTexture"), key)
-    self:FadeHold(self:TexOf(button, "GetHighlightTexture"))
-
-    local function tint(r, g, b)
-        if normal and normal.SetVertexColor then pcall(normal.SetVertexColor, normal, r, g, b) end
-        if pushed and pushed.SetVertexColor then pcall(pushed.SetVertexColor, pushed, r, g, b) end
-    end
-
-    -- 染色 / 主题钩子 / 悬停只登记一次：重入时再写一次基础色会把正悬停的箭头压回边框色。
-    if not Marked(button, "mmTint") then
-        Mark(button, "mmTint", true)
-        local br, bg, bb = Color:GetBorder()
-        tint(br, bg, bb)
-        if disabled and disabled.SetVertexColor then
-            -- 禁用档：同一张字形压暗一档（不跟主题走 —— 禁用就该比常态退后一步）。
-            pcall(disabled.SetVertexColor, disabled, 0.60, 0.60, 0.60)
-        end
-        self:Record(function() self:ClearTintersFor(button) end)
-        self:OnTheme(function()
-            local nr, ng, nb = Color:GetBorder()
-            tint(nr, ng, nb)
-        end, button)
-        -- 悬停：箭头抬到 highlight 档（轮询，不写暴雪脚本槽）。
-        Widget:HoverWatch(button, function()
-            local hr, hg, hb = Color:GetHighlight()
-            tint(hr, hg, hb)
-        end, function()
-            local nr, ng, nb = Color:GetBorder()
-            tint(nr, ng, nb)
-        end)
-    end
+    WindowButtonGlyph(self, button, (kind == "max") and "maximize" or "minimize", "mmGlyph")
     return true
 end
 
@@ -3243,11 +3246,55 @@ function Skin:Slider(slider)
     return slider
 end
 
---- Restyle a check button: fade the box art, draw a Monet box, keep the check glyph but tint it with the theme border colour.
+--- 复选框的勾选字形：读取引擎的 GetChecked 同步显隐（CheckedTexture 只负责让引擎维护状态，本身 α0）。
+--- 设置窗自建复选框在 OnClick / RefreshCheckboxes 里主动调 `Skin:SyncCheckGlyph`，零轮询；其他来源的
+--- 暴雪复选框由 ShowWatch + 0.25s PollWatch 兜底。字号按控件高度换算，居中，颜色跟随主题 border。
+local function ApplyCheckGlyph(check)
+    local glyph = Marked(check, "checkGlyph")
+    if not glyph then return end
+
+    local h = 0
+    if type(check.GetHeight) == "function" then
+        local okH, hh = pcall(check.GetHeight, check)
+        if okH and type(hh) == "number" and hh > 0 then h = hh end
+    end
+    if h <= 0 and type(check.GetCheckedTexture) == "function" then
+        local okT, tex = pcall(check.GetCheckedTexture, check)
+        if okT and tex and type(tex.GetHeight) == "function" then
+            local okH, hh = pcall(tex.GetHeight, tex)
+            if okH and type(hh) == "number" and hh > 0 then h = hh end
+        end
+    end
+    if h > 0 and Secrets.CanRead(h) then
+        local size = math.min(math.max(math.floor(h * 0.78 + 0.5), 14), 24)
+        if Marked(check, "checkGlyphSize") ~= size then
+            Widget:SetIconGlyphSize(glyph, size)
+            Mark(check, "checkGlyphSize", size)
+        end
+    end
+
+    local shown = false
+    if type(check.GetChecked) == "function" then
+        local ok, v = pcall(check.GetChecked, check)
+        if ok then shown = Secrets.Bool(v, false) end
+    end
+    if glyph.SetShown then glyph:SetShown(shown) else
+        if shown then glyph:Show() else glyph:Hide() end
+    end
+end
+
+function Skin:SyncCheckGlyph(check)
+    ApplyCheckGlyph(check)
+end
+
+local function CheckGlyphOnShow(check) ApplyCheckGlyph(check) end
+local function CheckGlyphPoll(check) ApplyCheckGlyph(check) end
+
+--- Restyle a check button: fade the box art, draw a Monet box, and draw the check as a MonetIcons glyph.
 function Skin:CheckButton(check, opts)
     if not check then return check end
 
-    -- Fade the box (Normal) and the pressed / disabled glows, but keep the check texture visible.
+    -- Fade the box art and the native CheckedTexture (the engine still toggles its Shown state for us).
     if check.GetNormalTexture   then self:Fade(check:GetNormalTexture()) end
     if check.GetPushedTexture   then self:Fade(check:GetPushedTexture()) end
     if check.GetDisabledTexture then self:Fade(check:GetDisabledTexture()) end
@@ -3256,19 +3303,24 @@ function Skin:CheckButton(check, opts)
     self:ControlBg(check, { thickness = 1, bgAlpha = (opts and opts.bgAlpha) or 0.55 })
 
     local checked = check.GetCheckedTexture and check:GetCheckedTexture()
-    if checked then
-        -- Our own checkmark art, tinted into the theme on top of it.
-        checked = self:SwapArt(checked, "monet_check") or checked
-        if checked.SetVertexColor then
-            local r, g, b = Color:GetBorder()
-            pcall(checked.SetVertexColor, checked, r, g, b)
-            if not Marked(check, "checkTint") then
-                Mark(check, "checkTint", true)
-                self:Record(function() self:ClearTintersFor(checked) end)
-                self:OnTheme(function()
-                    local nr, ng, nb = Color:GetBorder()
-                    if checked.SetVertexColor then checked:SetVertexColor(nr, ng, nb) end
-                end, checked)
+    if checked then self:Fade(checked) end
+
+    local glyph = Marked(check, "checkGlyph")
+    if not glyph then
+        glyph = Widget:IconGlyph(check, "check", 18, "border")
+        if glyph then
+            glyph:SetPoint("CENTER", check, "CENTER", 0, 0)
+            Mark(check, "checkGlyph", glyph)
+            self:Record(function() Mark(check, "checkGlyph", nil); glyph:Hide() end)
+        end
+    end
+    if glyph then
+        ApplyCheckGlyph(check)
+        if not Marked(check, "checkGlyphWatch") then
+            Mark(check, "checkGlyphWatch", true)
+            Widget:ShowWatch(check, CheckGlyphOnShow)
+            if not (opts and opts.stateHooks) then
+                Widget:PollWatch(check, CheckGlyphPoll, 0.25)
             end
         end
     end
@@ -3389,17 +3441,12 @@ function Skin:DropdownButtonArt(button, opts)
         Mark(button, "muiDropdownBtn", true)
         local ok, tex = pcall(button.CreateTexture, button, nil, "OVERLAY", nil, 7)
         if ok and tex then
-            -- 文件索引是客户端**启动那一刻**建的：新贴图要完全重启才认（1.60 实测 GetFileIDFromPath 对没索引的名字返回 nil）。没索引这次会话先用 chevron，重启后自动换成粗 caret —— 避免部署完到重启之间箭头是空白。
-            local caretKey = "monet_dropdown_caret"
-            if type(GetFileIDFromPath) == "function" then
-                local okF, id = pcall(GetFileIDFromPath, Media:Texture(caretKey))
-                if not okF or not id then caretKey = "monet_chevron_up" end
-            end
-            -- 按按钮高度自适应：高 = min(高/2, 8)，宽 = 高×2（caret 画布是 2:1）。
-            -- 没索引到 caret 时退回 chevron（正方形），那就用小边摆正方形、不要拉宽。
+            -- 零材质路径：纯色 + 顶点三角（Widget:Shape）画下拉三角，不再依赖 BLP 文件索引
+            -- （也省掉旧注释里 GetFileIDFromPath 探测 / 新贴图要重启才认的那套兼容）。
+            -- 按按钮高度自适应：高 = min(高/2, 8)，宽 = 高×2。
             local okH, bh = pcall(button.GetHeight, button)
             local h = math.max(6, math.min(math.floor((okH and bh or 24) / 2), 8))
-            local w = caretKey == "monet_dropdown_caret" and (h * 2) or h
+            local w = h * 2
             pcall(tex.SetSize, tex, w, h)
             -- 锚点分两类（1.60 实机）：带 `common-dropdown-textholder` 的是文字下拉，箭头靠右（RIGHT/-6）；纯箭头钮（地图 31×31 / 法术书 14×15）必须居中，否则 14px 的钮上偏左 6px，看着「左右不居中」，天赋那颗 25×24 只偏 1.5px 才显得正常。
             local hasText = false
@@ -3418,8 +3465,7 @@ function Skin:DropdownButtonArt(button, opts)
             else
                 pcall(tex.SetPoint, tex, "CENTER", button, "CENTER", 0, 0)
             end
-            pcall(tex.SetTexture, tex, Media:Texture(caretKey))
-            if caretKey == "monet_chevron_up" then Widget:Arrow(tex, "down") end
+            Widget:Shape(tex, "down", { span = 0.9, color = "border" })
             Mark(tex, "art", true)   -- Strip 的认脸探针只信标记与字符串路径（#44/#45）
             local function tint()
                 local r, g, b = Color:GetBorder()
@@ -3486,6 +3532,15 @@ end
 --- the texture carries mark "art" so Fade leaves it alone, and re-swapping is a no-op.  @return the texture, or
 --- nil
 --- `opts.keepAlpha = true` —— **不动这张贴图当前的 alpha**。默认换完把 alpha 复位到 1，但有些图集是"暴雪用 alpha 当开关"的（选中行才 α1、其余 α0），复位会把每一行都点亮（专业窗配方行 13 行全填满一片糊）。
+--- 零材质字形映射：这些原来走 BLP 的箭头 / 勾选 / 单选箭头，现在一律用 SetColorTexture + SetVertexOffset
+--- 画顶点形状（见 Widget:Shape）。check/radio 仍借用 CheckButton 引擎管理的 CheckedTexture 显隐（选中态由暴雪切），
+--- 所以形状跟着那块贴图走、不用额外轮询同步；arrow 的方向由 Widget:Arrow 改形状而不是旋转贴图。
+local SHAPE_ART = {
+    monet_chevron_up      = { kind = "up",      span = 0.55 },
+    monet_check           = { kind = "diamond", span = 0.42 },
+    monet_radio           = { kind = "diamond", span = 0.30 },
+}
+
 function Skin:SwapArt(tex, key, opts)
     if not tex or type(tex.SetTexture) ~= "function" then return nil end
     if Marked(tex, "art") then return tex end
@@ -3497,14 +3552,30 @@ function Skin:SwapArt(tex, key, opts)
     local alpha = tex.GetAlpha and tex:GetAlpha() or 1
 
     self:Record(function()
+        if tex.SetVertexOffset then
+            for i = 1, 4 do pcall(tex.SetVertexOffset, tex, i, 0, 0) end
+        end
         if atlas and tex.SetAtlas then pcall(tex.SetAtlas, tex, atlas)
         elseif tex.SetTexture then pcall(tex.SetTexture, tex, path or 0) end
         if tex.SetTexCoord then pcall(tex.SetTexCoord, tex, u1, v1, u2, v2) end
         if tex.SetAlpha then pcall(tex.SetAlpha, tex, alpha) end
         Mark(tex, "art", nil)
+        Mark(tex, "shapeKind", nil)
+        Mark(tex, "shapeSpan", nil)
     end)
 
     Mark(tex, "art", true)
+    local shape = SHAPE_ART[key]
+    if shape then
+        local span = (opts and opts.span) or shape.span
+        local r, g, b = Color:GetBorder()
+        if tex.SetTexCoord then pcall(tex.SetTexCoord, tex, 0, 1, 0, 1) end
+        Widget:Shape(tex, shape.kind, { span = span, color = { r, g, b, 1 } })
+        if not (opts and opts.keepAlpha) then
+            if tex.SetAlpha then pcall(tex.SetAlpha, tex, 1) end
+        end
+        return tex
+    end
     pcall(tex.SetTexture, tex, Media:Texture(key))
     if tex.SetTexCoord then pcall(tex.SetTexCoord, tex, 0, 1, 0, 1) end
     if not (opts and opts.keepAlpha) then
@@ -3548,31 +3619,15 @@ function Skin:CloseButton(button)
     -- 这步与"这张图是不是暴雪的 ✕"无关，重入时 atlas 早已被换掉、上面的签名判据必然落空，排在判据后面就永远压不掉（11-13 作者实测："close 的框也还在"）。
     self:FadeChildBoxArt(button)
 
-    -- 取图一律走 `Skin:TexOf`（带 self + pcall）：点调用会抛错或静默返回 nil，见 TexOf 的头注。
-    -- 四张都要换：disabled 不换就是"多一个方框"（模板的 `RedButton-Exit-Disabled` 是实心方板）。
-    local normal = self:SwapArt(self:TexOf(button, "GetNormalTexture"), "monet_close_normal")
-    local pushed = self:SwapArt(self:TexOf(button, "GetPushedTexture"), "monet_close_push")
-    self:SwapArt(self:TexOf(button, "GetHighlightTexture"), "monet_close_hover")
-    -- Disabled：换成灰色档 `monet_close_push`，并且**不跟着主题染色** —— 禁用态就该比常态暗一档。
-    self:SwapArt(self:TexOf(button, "GetDisabledTexture"), "monet_close_push")
+    -- 零材质路径：原生四态贴图（normal/pushed/highlight/disabled）全部压 α0，不改图集也不引新 BLP；
+    -- ✕ 用主题像素字体的字形表达（Widget:Font 自动跟着主题染 border 色，悬停轮询抬 highlight 色）。
+    self:Fade(self:TexOf(button, "GetNormalTexture"))
+    self:Fade(self:TexOf(button, "GetPushedTexture"))
+    self:Fade(self:TexOf(button, "GetHighlightTexture"))
+    self:Fade(self:TexOf(button, "GetDisabledTexture"))
 
-    if normal and normal.SetVertexColor then
-        local r, g, b = Color:GetBorder()
-        pcall(normal.SetVertexColor, normal, r, g, b)
-        if pushed and pushed.SetVertexColor then
-            pcall(pushed.SetVertexColor, pushed, r, g, b)
-        end
-        if not Marked(button, "closeTint") then
-            Mark(button, "closeTint", true)
-            self:Record(function() self:ClearTintersFor(normal) end)
-            self:OnTheme(function()
-                local nr, ng, nb = Color:GetBorder()
-                if normal.SetVertexColor then normal:SetVertexColor(nr, ng, nb) end
-                if pushed and pushed.SetVertexColor then pushed:SetVertexColor(nr, ng, nb) end
-            end, normal)
-        end
-    end
-    -- 补扫认钮只靠这个标记：换过图之后 atlas 签名就没了（见 CloseButtonByArt）。
+    WindowButtonGlyph(self, button, "close", "closeGlyph")
+    -- 补扫认钮只靠这个标记：原生图集压 α 后仍被 FadeChildBoxArt / 签名扫描当自己，见 CloseButtonByArt。
     Mark(button, "closeArt", true)
     return button
 end
@@ -4415,7 +4470,7 @@ end
 --- A themed divider the caller anchors itself.  Uses monet_hairline (256×1 single opaque row); height = whatever the caller gives via SetHeight, or 1 default.
 function Skin:Divider(parent)
     local line = parent:CreateTexture(nil, "ARTWORK")
-    line:SetTexture(Media.texture["monet_hairline"])
+    line:SetColorTexture(1, 1, 1, 1)
     local r, g, b = Color:GetNeutral()
     line:SetVertexColor(r, g, b, 0.3)
     self:Track(line)
