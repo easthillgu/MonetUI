@@ -734,30 +734,56 @@ local function LooksLikePageArrow(btn)
     return n >= 3
 end
 
+local function PageArrowDirection(btn)
+    -- PagingControls 模板把两颗钮暴露成父框的 PrevPageButton / NextPageButton；
+    -- 优先认这个语义字段。旧实现只按 GetLeft 排序，受限/未布局时读数可能是保密值或 nil，
+    -- 两颗都落成 0 后 table.sort 对相等项不保序，左右箭头会被互换。
+    local okP, parent = pcall(btn.GetParent, btn)
+    if okP and parent then
+        local okPrev, prev = pcall(function() return parent.PrevPageButton end)
+        if okPrev and prev == btn then return "left" end
+        local okNext, next = pcall(function() return parent.NextPageButton end)
+        if okNext and next == btn then return "right" end
+    end
+    local okN, name = pcall(btn.GetName, btn)
+    if okN and type(name) == "string" then
+        local low = string.lower(name)
+        if low:find("prev", 1, true) or low:find("left", 1, true) then return "left" end
+        if low:find("next", 1, true) or low:find("right", 1, true) then return "right" end
+    end
+    return nil
+end
+
 function Skin:SpellbookPageArrows(root)
     if not root or type(root.GetChildren) ~= "function" then return end
-    local hits = {}
+    local hits, seq = {}, 0
     local function walk(f, d)
         if d > 8 or not Widget:Readable(f) then return end
         local okC, kids = ns.Widget:ChildrenOf(f)
         if not (okC and type(kids) == "table") then return end
         for i = 1, #kids do
             local c = kids[i]
-            if LooksLikePageArrow(c) then hits[#hits + 1] = c end
+            if LooksLikePageArrow(c) then
+                seq = seq + 1
+                local okL, left = pcall(c.GetLeft, c)
+                hits[#hits + 1] = {
+                    btn = c,
+                    idx = seq,
+                    dir = PageArrowDirection(c),
+                    x = (okL and Secrets.CanRead(left) and type(left) == "number") and left or nil,
+                }
+            end
             walk(c, d + 1)
         end
     end
     walk(root, 0)
     table.sort(hits, function(a, b)
-        local okA, la = pcall(a.GetLeft, a)
-        local okB, lb = pcall(b.GetLeft, b)
-        local xa = (okA and Secrets.CanRead(la)) and la or 0
-        local xb = (okB and Secrets.CanRead(lb)) and lb or 0
-        return xa < xb
+        if a.x and b.x and a.x ~= b.x then return a.x < b.x end
+        return a.idx < b.idx
     end)
     for i = 1, math.min(2, #hits) do
-        local btn = hits[i]
-        local dir = (i == 1) and "left" or "right"
+        local btn = hits[i].btn
+        local dir = hits[i].dir or ((i == 1) and "left" or "right")
         local own = Marked(btn, "pageArrow")
         local okR, regs = pcall(function() return { btn:GetRegions() } end)
         if okR and type(regs) == "table" then
