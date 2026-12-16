@@ -3,6 +3,10 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.15.2.1 (2026-12-16)
+
+- Page arrows: merchant and other `Skin:PageArrow` buttons now use the shared `MonetIcons.ttf` left / right triangle glyphs with native state textures faded, fixing stretched / deformed proportions on 32×32 buttons. Corrected the horizontal span of vertex-shape left / right arrows as well.
+
 ## 0.15.2 (2026-12-16)
 
 - Boss frames: fixed combat updates stopping when `IsShown()` becomes a secret boolean, and moved range dimming to content regions so protected buttons are never written in combat. Added an optional boss cast bar with interruptible / channel / uninterruptible colours, event-driven updates, and a 0.25 s fallback tick.
