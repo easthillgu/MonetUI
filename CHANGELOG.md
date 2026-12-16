@@ -3,6 +3,16 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.15.2 (2026-12-16)
+
+- Boss frames: fixed combat updates stopping when `IsShown()` becomes a secret boolean, and moved range dimming to content regions so protected buttons are never written in combat. Added an optional boss cast bar with interruptible / channel / uninterruptible colours, event-driven updates, and a 0.25 s fallback tick.
+- Experience: players below level 60 keep the InfoBar XP line even when `UnitXPMax` is unavailable; the Blizzard XP/status tracking bar is muted and re-asserted if the client resurrects it.
+- Zero-texture icons: window close / maximize / minimize, checkboxes, arrows, tabs, and small utility buttons now draw from `MonetIcons.ttf` glyphs or vertex shapes instead of BLP files; settings checkboxes use the same glyph checkmark.
+- Chat: added duplicate-message spam filtering through the official `ChatFrameUtil.AddMessageEventFilter` path.
+- Performance: scheduler coalesces same-frame dirty marks; `Widget:Mute` gained the detached tombstone mode for non-protected HUD frames with re-assert support for frames the client recreates.
+- Fonts: stripped the unused 15–24 ppem embedded bitmap strikes and glyph names from `Pingfangpixel.ttf`, shrinking it from 30.4 MB to 17.1 MB while keeping 8–14 ppem pixel rendering.
+- Fixes: restored debuff stack display; corrected spellbook page arrow direction by using the `PrevPageButton` / `NextPageButton` fields instead of unreliable position sorting.
+
 ## 0.15.1 (2026-12-14)
 
 Performance pass, plus the visual work that came with it.
