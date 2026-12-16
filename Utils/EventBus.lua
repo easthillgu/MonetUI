@@ -66,32 +66,38 @@ local function RemoveFromList(list, value)
     end
 end
 
--- Refcount 收缩后按存活单位重注册；没人听了就整体 UnregisterEvent，否则死单位会永远留在 RegisterUnitEvent 的 filter 里。
+-- 引擎注册统一走普通 RegisterEvent：1.60（build 71427）实测 RegisterUnitEvent 在这条共享 frame 上
+-- 收不到事件 —— 同一个 UNIT_SPELLCAST_START，RegisterUnit 探针恒 0、旁边一个普通 Register 探针
+-- 立刻收到 9 次；给该事件补一个普通 callback 后单位回调也随之恢复。Dispatch 本来就按 entry.unit
+-- 精确过滤（见下），全单位投递 + 自己过滤在语义上与 RegisterUnitEvent 完全等价，且没有它的
+-- 2 单位上限 / 与 RegisterEvent 互相顶掉 / 早期注册失效这些坑。
+-- C_EventUtils.IsEventValid 门照抄自 Register：受限客户端上未知事件不能让模块初始化炸掉。
+local function RegisterEngineEvent(event)
+    if registered[event] then return end
+    registered[event] = true
+    if string.find(event, "^MONETUI_") then return end
+    local f = EnsureFrame()
+    local known = true
+    local valid = _G.C_EventUtils and _G.C_EventUtils.IsEventValid
+    if type(valid) == "function" then
+        local okValid, isValid = pcall(valid, event)
+        if okValid then known = isValid and true or false end
+    end
+    if known then
+        local ok, err = pcall(f.RegisterEvent, f, event)
+        if not ok then Report(event, err) end
+    end
+end
+
+-- Refcount 收缩：最后一个监听走了就退掉引擎注册，否则事件会一直往我们身上派发。
 local function ResyncUnitFilter(event)
     local list = callbacks[event]
-    local plainCount = (list and #list) or 0
-    local sets = unitSets[event]
-    -- 关键边界（与 RegisterUnit 里那条必须对称）：同一事件上只要还有普通 Register 回调，引擎就必须保持
-    -- 「全单位」投递；RegisterUnitEvent 会顶掉 RegisterEvent 的整事件投递，残留的普通回调就只在那几个单位上触发。
-    if sets and plainCount == 0 then
-        local units = {}
-        for u in pairs(sets) do units[#units + 1] = u end
-        if #units > 0 then
-            pcall(frame.RegisterUnitEvent, frame, event, unpack(units))
-            return
-        end
-        unitSets[event] = nil
-    end
-    if plainCount > 0 then
-        if not registered[event] then
-            registered[event] = true
-            pcall(frame.RegisterEvent, frame, event)
-        end
+    local listeners = unitListeners[event]
+    if (list and #list > 0) or (listeners and #listeners > 0) then
+        RegisterEngineEvent(event)
         return
     end
-    local listeners = unitListeners[event]
-    if listeners and #listeners > 0 then return end
-    unitListeners[event] = nil
+    unitSets[event] = nil
     if frame then pcall(frame.UnregisterEvent, frame, event) end
     registered[event] = nil
 end
@@ -108,25 +114,7 @@ function EventBus:Register(event, callback)
     end
     list[#list + 1] = callback
 
-    if not registered[event] then
-        registered[event] = true
-        -- Internal MONETUI_* events are fired by Fire(): the shared frame must never RegisterEvent them.
-        if not string.find(event, "^MONETUI_") then
-            -- EnsureFrame() 必须在 pcall 之外先求值：pcall(frame.RegisterEvent, EnsureFrame(), event) 会在 pcall 外索引仍是 nil 的 `frame`；未知 / 受限事件绝不能中止模块初始化。
-            local f = EnsureFrame()
-            -- 零售服删掉 / 改名了的事件（例如 WORLD_MAP_UPDATE）不必在登录时报一行：先问 C_EventUtils.IsEventValid 认不认，没有这个 API 的客户端退回 pcall 兜底。
-            local known = true
-            local valid = _G.C_EventUtils and _G.C_EventUtils.IsEventValid
-            if type(valid) == "function" then
-                local okValid, isValid = pcall(valid, event)
-                if okValid then known = isValid and true or false end
-            end
-            if known then
-                local ok, err = pcall(f.RegisterEvent, f, event)
-                if not ok then Report(event, err) end
-            end
-        end
-    end
+    RegisterEngineEvent(event)
     return callback
 end
 
@@ -134,8 +122,6 @@ end
 function EventBus:RegisterUnit(event, unit, callback)
     if type(event) ~= "string" or type(unit) ~= "string" then return end
     if type(callback) ~= "function" then return end
-
-    EnsureFrame()
 
     local listeners = unitListeners[event]
     if not listeners then
@@ -151,26 +137,8 @@ function EventBus:RegisterUnit(event, unit, callback)
     end
     sets[unit] = (sets[unit] or 0) + 1
 
-    -- **同一事件上已经有普通 Register 回调时不能设单位过滤**：RegisterUnitEvent 会顶掉 RegisterEvent 的整事件投递，
-    -- 普通回调从此只在那几个单位上触发。这时退成普通注册，单位过滤交给 Dispatch 自己做（它本来就按 entry.unit 比）。
-    local plain = callbacks[event]
-    if plain and #plain > 0 then
-        if not registered[event] then
-            registered[event] = true
-            pcall(frame.RegisterEvent, frame, event)
-        end
-        return callback
-    end
-
-    local units = {}
-    for u in pairs(sets) do
-        units[#units + 1] = u
-    end
-    local ok = pcall(frame.RegisterUnitEvent, frame, event, unpack(units))
-    if not ok and not registered[event] then
-        registered[event] = true
-        pcall(frame.RegisterEvent, frame, event)
-    end
+    -- 引擎注册统一走普通事件 + Dispatch 按 entry.unit 过滤（见 RegisterEngineEvent 注释）。
+    RegisterEngineEvent(event)
     return callback
 end
 

@@ -1083,14 +1083,12 @@ function M:UpdateUnit(unit, kind, powerType)
     local frame = frames[unit]
     if not frame then return end
 
-    -- **施法事件不受"框是否显示"的门控**：以前这里统一 IsShown 早退，于是"目标消失时结束的那次施法"收不到收尾、
-    -- 三角停在显示状态。现在：显示着才查数据刷新，隐藏着只收状态，等重新显示时 RefreshUnit 再按真实情况摆回来。
+    -- **施法事件不拿框显隐当门**（2026-12-16 修）：1.60 的 `IsShown` 标了 SecretReturnsForAspect(Shown)，
+    -- 战斗 / 受限窗口里是机密布尔 —— `Secrets.Bool(x, false)` 读不动就落回 false，
+    -- 于是每次 UNIT_SPELLCAST_START / CHANNEL_UPDATE 都当成 STOP 走 HideCast，玩家 / 目标三角整段不出现。
+    -- 单位不在时 `CastInfo` 自身返回 nil，`UpdateCast` 内部会 HideCast 收尾，不需要这层前置门。
     if kind == "cast" then
-        if Secrets.Bool(frame:IsShown(), false) then
-            M.castbar.UpdateCast(frame)
-        else
-            M.castbar.HideCast(frame)
-        end
+        if M.castbar then M.castbar.UpdateCast(frame) end
         return
     end
 
