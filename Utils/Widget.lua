@@ -1435,12 +1435,15 @@ local SHAPES = {
         return { dx, 0 }, { w / 2, dy }, { -dx, 0 }, { -w / 2, dy }
     end,
     left = function(w, h, s)
-        local dy = h * (1 - s) / 2
-        return { 0, -h / 2 }, { 0, h / 2 }, { 0, -dy }, { 0, dy }
+        -- 与 up/down 同一口径旋转：三角形沿箭头方向收成 (1+s)/2，横向宽度 s；
+        -- 之前漏了 dx，左右箭头始终占满整宽 32px，方形按钮上（商人翻页 32×32）
+        -- 就会显得扁宽变形。
+        local dx, dy = w * (1 - s) / 2, h * (1 - s) / 2
+        return { dx, -h / 2 }, { dx, h / 2 }, { 0, -dy }, { 0, dy }
     end,
     right = function(w, h, s)
-        local dy = h * (1 - s) / 2
-        return { 0, -dy }, { 0, dy }, { 0, -h / 2 }, { 0, h / 2 }
+        local dx, dy = w * (1 - s) / 2, h * (1 - s) / 2
+        return { 0, -dy }, { 0, dy }, { -dx, -h / 2 }, { -dx, h / 2 }
     end,
     -- 菱形沿用 Aurora 那组偏移（引擎按 1-2-4 / 1-4-3 三角化，实测成立）；同样受 s（字形占比）约束。
     diamond = function(w, h, s)

@@ -3135,23 +3135,27 @@ end
 --- 翻页按钮的左右箭头（商人 / 邮件 / 拾取 / 任务文本）：换 Normal/Pushed 贴图 + 主题色。
 function Skin:PageArrow(button, dir)
     if not button then return button end
-    -- 一张朝上的图 + `Widget:Arrow` 转向（dir 仍是 "left" / "right"，调用点不用改）。
-    local normal = self:SwapArt(self:TexOf(button, "GetNormalTexture"), "monet_chevron_up")
-    local pushed = self:SwapArt(self:TexOf(button, "GetPushedTexture"), "monet_chevron_up")
-    Widget:Arrow(normal, dir)
-    Widget:Arrow(pushed, dir)
-    if normal and normal.SetVertexColor then
-        local r, g, b = Color:GetBorder()
-        normal:SetVertexColor(r, g, b)
-        if not Marked(button, "pageArrowTint") then
-            Mark(button, "pageArrowTint", true)
-            self:Record(function() self:ClearTintersFor(normal) end)
-            self:OnTheme(function()
-                local nr, ng, nb = Color:GetBorder()
-                if normal.SetVertexColor then normal:SetVertexColor(nr, ng, nb) end
-            end, normal)
-        end
+    -- 原生四态贴图全部压掉，箭头改用统一的 MonetIcons 字形（与标题栏按钮同一套轮廓）：
+    -- 直接给按钮原贴图做顶点三角会沿用旧按钮/贴图的非方形尺寸，商人页 32×32 上容易被拉变形。
+    for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture" }) do
+        local tex = self:TexOf(button, getter)
+        if tex then self:FadeHold(tex) end
     end
+
+    local glyph = Marked(button, "pageGlyph")
+    if not glyph then
+        local h = 32
+        local okH, raw = pcall(button.GetHeight, button)
+        if okH and type(raw) == "number" and Secrets.CanRead(raw) and raw > 0 then h = raw end
+        local size = math.max(12, math.min(20, math.floor(h * 0.62 + 0.5)))
+        glyph = Widget:IconGlyph(button, dir, size, "border")
+        if not glyph then return button end
+        glyph:SetPoint("CENTER", button, "CENTER", 0, 0)
+        Mark(button, "pageGlyph", glyph)
+        self:Record(function() Mark(button, "pageGlyph", nil); glyph:Hide() end)
+    end
+    local text = Media:GlyphText(dir)
+    if text and glyph.SetText then pcall(glyph.SetText, glyph, text) end
     return button
 end
 
