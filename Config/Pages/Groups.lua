@@ -19,6 +19,7 @@ SimpleConfig:SetKeywords("groups", {
     ["首领框宽度"] = "首领 宽度",
     ["首领血条高度"] = "首领 血条 高度",
     ["首领血量文字"] = "首领 血量 文字",
+    ["首领施法条"] = "首领 施法 读条 打断 cast",
 })
 
 SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = function()
@@ -131,6 +132,11 @@ SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = functi
     MakeDropdown(content, row(T.dropH), "首领血量文字", HEALTH_TEXT_MODES,
         Bind("bossFrames.healthText", { apply = RefreshBossFrames,
             depends = ctx.Requires("bossFrames", "enabled") }))
+
+    MakeCheckbox(content, "首领施法条", row(T.rowH),
+        Bind("bossFrames.showCast", { apply = RefreshBossFrames,
+            depends = ctx.Requires("bossFrames", "enabled") }))
+    Hint(content, row, "显示在每颗首领框正下方：法术名 + 倒计时；不可打断为中性灰，引导为蓝紫。")
 
         EndPage()
     end })

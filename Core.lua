@@ -228,6 +228,7 @@ local DEFAULTS = {
         power      = 4,
         spacing    = 2,
         healthText = "none",
+        showCast   = true,
         point = "RIGHT", relativeTo = "UIParent", relativePoint = "RIGHT", x = -200, y = -100,
     },
     -- Blizzard's bottom chrome is re-parented off screen, not destroyed, so the buttons keep working for keybinds.

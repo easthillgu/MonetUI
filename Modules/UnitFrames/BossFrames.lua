@@ -21,11 +21,28 @@ local Media    = function() return S("Media") end
 local Math     = function() return S("Math") end
 local EventBus = function() return S("EventBus") end
 local Mover    = function() return S("Mover") end
+local Compat   = function() return S("Compat") end
 
 local MAX_BOSS  = 5
 local BORDER     = 1
 local RANGE_ALPHA = 0.45
 local RANGE_INTERVAL = 0.25
+local CAST_HEIGHT = 10
+local CAST_GAP = 2
+
+-- 施法条倒计时文字格式化（与姓名板同一套 C_StringUtil 对象；没这个 API 时退回纯时钟）
+local castFormatter
+if type(_G.C_StringUtil) == "table" and type(C_StringUtil.CreateSecondsFormatter) == "function" then
+    local ok, f = pcall(C_StringUtil.CreateSecondsFormatter)
+    if ok and f then
+        castFormatter = f
+        local E = _G.Enum
+        if E and E.SecondsFormatterAbbreviation and E.SecondsFormatterAbbreviation.OneLetter then
+            pcall(f.SetDefaultAbbreviation, f, E.SecondsFormatterAbbreviation.OneLetter)
+        end
+        pcall(f.SetMillisecondsThreshold, f, 60)
+    end
+end
 
 -- ================================ 配置 ================================
 
@@ -53,6 +70,14 @@ local function FrameHeight(cfg)
     return b * 2 + (cfg.health or 16) + (power > 0 and (1 + power) or 0)
 end
 
+local function ShowCast(cfg)
+    return cfg.showCast ~= false
+end
+
+local function SlotHeight(cfg)
+    return FrameHeight(cfg) + (ShowCast(cfg) and (CAST_GAP + CAST_HEIGHT) or 0)
+end
+
 -- ================================ 复用 Groups.lua 的样式函数 ================================
 
 local function StyleReady()
@@ -67,10 +92,37 @@ end
 -- ================================ 状态更新（首领框独立路径） ================================
 
 local byIndex = {}   -- [1..5] → button
+local byUnit = {}    -- "bossN" → button
+
+local UpdateCast   -- 前向声明：状态更新尾部会顺带刷新施法状态
+
+--- 受保护安全按钮不能写 button:SetAlpha（战斗中/受限窗口会被拒）；按 Groups.lua 同一做法，
+--- 只把 alpha 落到它里面的子框 / 覆盖层。
+local function SetContentAlpha(button, alpha)
+    if button.contentAlpha == alpha then return end
+    button.contentAlpha = alpha
+    if button.health then button.health:SetAlpha(alpha) end
+    if button.power then button.power:SetAlpha(alpha) end
+    if button.overlay then button.overlay:SetAlpha(alpha) end
+    local cast = button.cast
+    if cast then
+        cast:SetAlpha((alpha or 1) * (cast.visible and 1 or 0))
+    end
+end
+
+--- 受限期 UnitExists 可能返回机密布尔：真值测试会被拦，这里用 Secrets.Bool；机密时按 true 处理
+--- （宁可多刷一次，不可让首领框在战斗中停更）。
+local function UnitExistsSafe(unit)
+    local ok, exists = pcall(_G.UnitExists, unit)
+    if not ok then return false end
+    local secrets = Secrets()
+    if not secrets then return exists == true end
+    return secrets.Bool(exists, true)
+end
 
 local function UpdateState(button)
     local unit = button.unit
-    if not unit or not UnitExists(unit) then button.cachedName = nil; return end
+    if not unit or not UnitExistsSafe(unit) then button.cachedName = nil; return end
 
     local secrets = Secrets()
     local widget = Widget()
@@ -153,14 +205,182 @@ local function UpdateState(button)
     elseif ok then
         near = secrets.Bool(inRange, true)
     end
-    button:SetAlpha((known and not near) and RANGE_ALPHA or 1)
+    SetContentAlpha(button, (known and not near) and RANGE_ALPHA or 1)
 
     local gf = GetGroupFrames()
     if gf and type(gf.UpdateHealthText) == "function" then
         gf.UpdateHealthText(button)
     end
+    if UpdateCast then UpdateCast(button) end
 end
 
+-- ================================ 首领施法条 ================================
+-- 挂在按钮正下方（按钮的普通子框）：按钮被 visibility 驱动隐藏时一起消失；
+-- 位置只在建框 / Restyle（脱战）时写，战斗中只更新 SetValue / SetText / 顶点色与子框 alpha。
+
+local function HideCastBar(button)
+    local cast = button and button.cast
+    if not cast or not cast.visible then return end
+    cast.visible = false
+    cast.engine, cast.engineText = nil, nil
+    cast.endClock, cast.startClock = nil, nil
+    cast:SetScript("OnUpdate", nil)
+    if cast.binding then pcall(cast.binding.SetEnabled, cast.binding, false) end
+    if cast.timer then cast.timer:SetText("") end
+    cast:SetAlpha(0)
+end
+
+local function CastOnUpdate(self)
+    local now = _G.GetTime()
+    if not self.engine then
+        pcall(self.fill.SetValue, self.fill, now * 1000)
+    end
+    if self.engineText then return end
+    local endClock = self.endClock
+    if endClock then
+        local left = endClock - now
+        if left < 0 then left = 0 end
+        if left < 10 then
+            self.timer:SetText(string.format("%.1f", left))
+        else
+            self.timer:SetText(string.format("%d", math.floor(left + 0.5)))
+        end
+    else
+        self.timer:SetText("")
+    end
+end
+
+local function StyleCastBar(button, cfg)
+    if not ShowCast(cfg) then
+        if button.cast then HideCastBar(button); button.cast:SetAlpha(0) end
+        return
+    end
+    local widget = Widget()
+    if not widget then return end
+    local cast = button.cast
+    local inner = (cfg.width or 180) - BORDER * 2
+    if not cast then
+        cast = widget:CreateFrame(nil, button, inner, CAST_HEIGHT)
+        widget:Theme(cast, { thickness = 1, bgAlpha = 0.92 })
+        cast:SetPoint("TOPLEFT", button, "BOTTOMLEFT", BORDER, -CAST_GAP)
+
+        local fill = widget:Bar(cast, inner - 2, math.max(1, CAST_HEIGHT - 2))
+        fill:SetPoint("TOPLEFT", cast, "TOPLEFT", BORDER, -BORDER)
+        fill:SetPoint("BOTTOMRIGHT", cast, "BOTTOMRIGHT", -BORDER, BORDER)
+
+        local text = widget:Font(cast, 9, "pixel", "white", "LEFT")
+        text:SetPoint("LEFT", cast, "LEFT", 4, 0)
+        text:SetPoint("RIGHT", cast, "RIGHT", -30, 0)
+        text:SetWordWrap(false)
+
+        local timer = widget:Font(cast, 9, "pixel", "neutral", "RIGHT")
+        timer:SetPoint("RIGHT", cast, "RIGHT", -3, 0)
+
+        cast.fill, cast.text, cast.timer = fill, text, timer
+        cast.unit = button.unit
+        cast.visible = false
+        cast:SetAlpha(0)
+
+        -- 引擎倒计时（战斗机密施法时间下照常走）；没有这个 API 时由 CastOnUpdate 走时钟。
+        if type(_G.C_DurationUtil) == "table" and type(C_DurationUtil.CreateDurationTextBinding) == "function" then
+            local okB, binding = pcall(C_DurationUtil.CreateDurationTextBinding)
+            if okB and binding and type(binding.SetFontString) == "function" then
+                local E = _G.Enum
+                if castFormatter and E and E.DurationTextBindingProperty and type(binding.SetTextFormat) == "function" then
+                    pcall(binding.SetTextFormat, binding, "{}", {
+                        { property = E.DurationTextBindingProperty.RemainingDuration, formatter = castFormatter },
+                    })
+                elseif castFormatter and type(binding.SetFormatter) == "function" then
+                    pcall(binding.SetFormatter, binding, castFormatter)
+                end
+                if pcall(binding.SetFontString, binding, timer) then
+                    pcall(binding.SetEnabled, binding, false)
+                    cast.binding = binding
+                end
+            end
+        end
+        button.cast = cast
+    else
+        cast:SetSize(inner, CAST_HEIGHT)
+        cast.fill:SetSize(inner - 2, math.max(1, CAST_HEIGHT - 2))
+        cast.unit = button.unit
+    end
+    return cast
+end
+
+UpdateCast = function(button)
+    local cast = button and button.cast
+    if not cast then return end
+    local cfg = Config()
+    if not cfg or cfg.enabled == false or not ShowCast(cfg) then return HideCastBar(button) end
+    local unit = button.unit
+    if not unit or not UnitExistsSafe(unit) then return HideCastBar(button) end
+    local compat = Compat()
+    if not compat or type(compat.CastInfo) ~= "function" then return HideCastBar(button) end
+
+    local name, _, startMS, endMS, notInterruptible = compat:CastInfo(unit, false)
+    local channel = false
+    if type(name) == "nil" then
+        name, _, startMS, endMS, notInterruptible = compat:CastInfo(unit, true)
+        channel = true
+    end
+    if type(name) == "nil" then return HideCastBar(button) end
+
+    local secrets = Secrets()
+    local color = Color()
+    if not secrets or not color then return HideCastBar(button) end
+
+    cast.visible = true
+    cast:SetScript("OnUpdate", CastOnUpdate)
+    cast.text:SetText(name)
+
+    -- 原始时间直接交给状态条；机密值不做算术、不比较（同姓名板/目标施法条）。
+    local from, to = startMS, endMS
+    if not secrets.IsSecret(from) then from = from or 0 end
+    if not secrets.IsSecret(to) then to = to or 1 end
+    pcall(cast.fill.SetMinMaxValues, cast.fill, from, to)
+
+    local notInt = secrets.Bool(notInterruptible, false)
+    if notInt then
+        cast.fill:SetStatusBarColor(color:GetNeutral())
+    elseif channel then
+        cast.fill:SetStatusBarColor(0.62, 0.62, 0.92)
+    else
+        cast.fill:SetStatusBarColor(color:GetResource())
+    end
+
+    local durationObj
+    local durationFn = channel and _G.UnitChannelDuration or _G.UnitCastingDuration
+    if type(durationFn) == "function" then
+        local okD, d = pcall(durationFn, unit)
+        if okD then durationObj = d end
+    end
+    cast.engine, cast.engineText = nil, nil
+    if durationObj and type(cast.fill.SetTimerDuration) == "function" then
+        local E = _G.Enum
+        local dir = channel and E and E.StatusBarTimerDirection and E.StatusBarTimerDirection.RemainingTime
+                            or E and E.StatusBarTimerDirection and E.StatusBarTimerDirection.ElapsedTime
+        if pcall(cast.fill.SetTimerDuration, cast.fill, durationObj, nil, dir) then
+            cast.engine = true
+            cast.timer:SetText("")
+            local b = cast.binding
+            if b and type(b.SetDuration) == "function" then
+                pcall(b.SetEnabled, b, true)
+                if pcall(b.SetDuration, b, durationObj) then cast.engineText = true end
+            end
+        end
+    end
+    if not cast.engine then
+        local endClock = secrets.Number(endMS)
+        cast.endClock = endClock and (endClock / 1000) or nil
+        local startClock = secrets.Number(startMS)
+        cast.startClock = (startClock and cast.endClock) and (startClock / 1000) or nil
+    else
+        cast.endClock, cast.startClock = nil, nil
+    end
+
+    cast:SetAlpha(button.contentAlpha or 1)
+end
 -- ================================ 样式 + 建按钮 ================================
 
 -- 底板压到不透明：面板那档本就比血条暗，半透明会让背后框体透上来吃掉对比度（Theme 不认 bg 键）。
@@ -182,6 +402,7 @@ local function StyleButton(button, cfg)
                 button.nameCap = gf.NameCap(cfg)
             end
             ThemeOpaque(button)
+            StyleCastBar(button, cfg)
         end
         return
     end
@@ -231,6 +452,7 @@ local function StyleButton(button, cfg)
         button.name:SetPoint("LEFT", button, "LEFT", BORDER + 3, 0)
         button.name:SetSize(inner - 6, 13)
     end
+    StyleCastBar(button, cfg)
 end
 
 local function CreateButton(index, cfg)
@@ -260,13 +482,14 @@ local function CreateButton(index, cfg)
 
     StyleButton(button, cfg)
 
-    -- visibility 驱动
+    return button
+end
+
+local function RegisterBossDriver(button, unit)
     if type(_G.RegisterStateDriver) == "function" then
         pcall(_G.RegisterStateDriver, button, "visibility",
             "[@" .. unit .. ",exists] show; hide")
     end
-
-    return button
 end
 
 -- ================================ 容器 / 锚点 ================================
@@ -275,47 +498,67 @@ local bossAnchor
 local bossButtons = {}
 local ticker
 
-local function BuildBoss(cfg)
-    if bossAnchor then return bossButtons end
+local bossActive = false
 
+local function Tick()
+    local secrets = Secrets()
+    if not secrets then return end
+    for i = 1, MAX_BOSS do
+        local btn = bossButtons[i]
+        -- 绝不拿 IsShown() 当门：受限窗口里它可能是机密布尔，Secrets.Bool 会落回 false，
+        -- 首领框就会在整个战斗里停更（这正是 12-16 玩家报「首领框失效」的直接原因）。
+        if btn and btn.unit and UnitExistsSafe(btn.unit) then
+            UpdateState(btn)
+        end
+    end
+end
+
+local function StartTicker()
+    if ticker then return end
+    if type(ns.Scheduler) == "table" and type(ns.Scheduler.Every) == "function" then
+        ticker = ns.Scheduler:Every(RANGE_INTERVAL * 1000, Tick, "首领框:距离扫描")
+    end
+end
+
+local function BuildBoss(cfg)
+    if bossAnchor then
+        bossActive = true
+        bossAnchor:Show()
+        StartTicker()
+        return bossButtons
+    end
+
+    local slot = SlotHeight(cfg)
+    local spacing = cfg.spacing or 2
     bossAnchor = CreateFrame("Frame", "MonetBossAnchor", UIParent)
-    bossAnchor:SetSize(cfg.width, MAX_BOSS * FrameHeight(cfg) + (MAX_BOSS - 1) * (cfg.spacing or 2))
+    bossAnchor:SetSize(cfg.width or 180, MAX_BOSS * slot + (MAX_BOSS - 1) * spacing)
 
     for i = 1, MAX_BOSS do
         local btn = CreateButton(i, cfg)
         if btn then
+            local unit = btn.unit
             btn:SetParent(bossAnchor)
+            local extra = slot - FrameHeight(cfg) + spacing
             if i == 1 then
                 btn:SetPoint("TOPLEFT", bossAnchor, "TOPLEFT", 0, 0)
             else
-                btn:SetPoint("TOPLEFT", bossButtons[i - 1], "BOTTOMLEFT", 0, -(cfg.spacing or 2))
+                btn:SetPoint("TOPLEFT", bossButtons[i - 1], "BOTTOMLEFT", 0, -extra)
             end
-            btn:Hide()  -- visibility 驱动控制
+            btn:Hide()  -- 先隐藏，再挂 visibility 驱动（驱动注册时会立即按当前 bossN 状态评估）
+            RegisterBossDriver(btn, unit)
             bossButtons[i] = btn
             byIndex[i] = btn
+            byUnit[unit] = btn
         end
     end
 
-    local function Tick()
-        local secrets = Secrets()
-        if not secrets then return end
-        for i = 1, MAX_BOSS do
-            local btn = bossButtons[i]
-            if btn and secrets.Bool(btn:IsShown(), false) and btn.unit and UnitExists(btn.unit) then
-                UpdateState(btn)
-            end
-        end
-    end
-
-    if type(ns.Scheduler) == "table" and type(ns.Scheduler.Every) == "function" then
-        ticker = ns.Scheduler:Every(RANGE_INTERVAL * 1000, Tick, "首领框:距离扫描")
-    end
-
+    bossActive = true
+    StartTicker()
     return bossButtons
 end
 
 local function RestyleBoss(cfg)
-    if not bossAnchor then return end
+    if not bossAnchor or not bossActive then return end
     -- **战斗中一个尺寸都不能改**：MonetBossAnchor 挂着 SecureUnitButtonTemplate 子按钮，自身也算
     -- 受保护框（改它的几何等于挪安全子按钮），SetSize 直接被拒（实机曾刷出 6 条 ADDON_ACTION_BLOCKED）。
     -- 主题事件在战斗里照常派发（区域切换 / MonetColor 回调 / 手动 /mui），所以这里必须排队到脱战。
@@ -328,13 +571,24 @@ local function RestyleBoss(cfg)
         end
         return
     end
-    bossAnchor:SetSize(cfg.width, MAX_BOSS * FrameHeight(cfg) + (MAX_BOSS - 1) * (cfg.spacing or 2))
+    local slot = SlotHeight(cfg)
+    local spacing = cfg.spacing or 2
+    bossAnchor:SetSize(cfg.width or 180, MAX_BOSS * slot + (MAX_BOSS - 1) * spacing)
+    local extra = slot - FrameHeight(cfg) + spacing
     for i = 1, MAX_BOSS do
         local btn = bossButtons[i]
-        if btn then StyleButton(btn, cfg) end
+        if btn then
+            StyleButton(btn, cfg)
+            btn:ClearAllPoints()
+            if i == 1 then
+                btn:SetPoint("TOPLEFT", bossAnchor, "TOPLEFT", 0, 0)
+            elseif bossButtons[i - 1] then
+                btn:SetPoint("TOPLEFT", bossButtons[i - 1], "BOTTOMLEFT", 0, -extra)
+            end
+            UpdateCast(btn)
+        end
     end
 end
-
 local StopSuppressTicker   -- 前向声明：TeardownBoss 在定义之前，见下面「压制暴雪首领框」
 local RestoreBlizzardBoss
 local restoreBlizzardPending = false
@@ -342,21 +596,17 @@ local restoreBlizzardPending = false
 local function TeardownBoss()
     if ticker then ns.Scheduler:Unregister(ticker); ticker = nil end
     if StopSuppressTicker then StopSuppressTicker() end
-    -- 必须先归还暴雪框，再拆自绘框。恢复按节点独立 pcall；失败的节点留在账本里，
+    -- 必须先归还暴雪框，再藏自绘框。恢复按节点独立 pcall；失败的节点留在账本里，
     -- 等限制解除事件重试，不会因某一颗失败而把其余已压制的框永久丢掉。
     restoreBlizzardPending = true
     if RestoreBlizzardBoss then RestoreBlizzardBoss() end
-    if bossAnchor then bossAnchor:Hide(); bossAnchor = nil end
+    -- **不要销毁 / 清空按钮与 visibility 驱动**：重新启用时再 CreateFrame 同名安全按钮会撞名，
+    -- 旧对象还占着全局名；只把容器藏起来（子按钮全在隐藏父链下），重新启用时直接复用并 Show。
+    bossActive = false
+    if bossAnchor then bossAnchor:Hide() end
     for i = 1, MAX_BOSS do
-        local btn = bossButtons[i]
-        if btn then
-            if type(_G.UnregisterStateDriver) == "function" then
-                pcall(_G.UnregisterStateDriver, btn, "visibility")
-            end
-            btn:Hide()
-            bossButtons[i] = nil
-            byIndex[i] = nil
-        end
+        local cast = bossButtons[i] and bossButtons[i].cast
+        if cast then HideCastBar(bossButtons[i]) end
     end
 end
 
@@ -483,6 +733,7 @@ function M:Apply()
 
     if cfg.enabled ~= false then
         BuildBoss(cfg)
+        RestyleBoss(cfg)
         -- 压制 ticker：暴雪首领框是懒创建且会自己重设 alpha，一次压制盖不住整场。
         -- 它只在脱战跑（受保护框），战斗中什么都不做。
         StartSuppressTicker()
@@ -522,9 +773,34 @@ function M:RegisterEvents()
     eb:Register("UNIT_TARGET", function()
         for i = 1, MAX_BOSS do
             local btn = bossButtons[i]
-            if btn and Secrets().Bool(btn:IsShown(), false) then UpdateState(btn) end
+            if btn and btn.unit and UnitExistsSafe(btn.unit) then UpdateState(btn) end
         end
     end)
+
+    -- 首领施法事件：只订 boss1..boss5，按单位过滤；事件到就立刻刷对应按钮的施法条，
+    -- 不依赖 0.25s 距离扫描（它只做兜底）。受限时事件照常派发，CastInfo 返回机密值由
+    -- Compat / 引擎时长对象处理。
+    local CAST_EVENTS = {
+        "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_FAILED",
+        "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_DELAYED",
+        "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_UPDATE",
+        "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_INTERRUPTIBLE",
+        "UNIT_SPELLCAST_NOT_INTERRUPTIBLE",
+    }
+    for i = 1, MAX_BOSS do
+        local unit = "boss" .. i
+        local function onCastEvent()
+            local btn = byUnit[unit]
+            if btn then UpdateCast(btn) end
+        end
+        for j = 1, #CAST_EVENTS do
+            if type(eb.RegisterUnit) == "function" then
+                eb:RegisterUnit(CAST_EVENTS[j], unit, onCastEvent)
+            else
+                eb:Register(CAST_EVENTS[j], onCastEvent)
+            end
+        end
+    end
     eb:Register("MONETUI_THEME_CHANGED", function()
         local cfg = Config()
         if cfg then RestyleBoss(cfg) end
