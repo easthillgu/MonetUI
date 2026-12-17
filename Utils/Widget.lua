@@ -1195,15 +1195,17 @@ local function MuteMouseTree(node, depth, on)
                 local was
                 if canReadMouse then
                     local ok, value = pcall(node.IsMouseEnabled, node)
-                    if not ok or not Secrets.CanRead(value) then return false end
-                    was = value
+                    -- 受限窗口可能让这个普通状态变成“不可读”，但不代表
+                    -- EnableMouse 的写入失败。写入成功时继续记账；只有能安全
+                    -- 读到的值才用于还原，避免把一次成功的静音误报成失败。
+                    if ok and Secrets.CanRead(value) then was = value end
                 end
                 if not pcall(node.EnableMouse, node, false) then return false end
                 if node.EnableMouseClicks and not pcall(node.EnableMouseClicks, node, false) then return false end
                 if node.EnableMouseMotion and not pcall(node.EnableMouseMotion, node, false) then return false end
                 if canReadMouse then
                     local okNow, now = pcall(node.IsMouseEnabled, node)
-                    if not okNow or not Secrets.CanRead(now) or now ~= false then return false end
+                    if okNow and Secrets.CanRead(now) and now ~= false then return false end
                 end
                 Mark(node, "muiMouseHeld", true)
                 if was == true then Mark(node, "muiMousePrior", true) end
@@ -1216,7 +1218,7 @@ local function MuteMouseTree(node, depth, on)
                 if node.EnableMouseMotion and not pcall(node.EnableMouseMotion, node, true) then return false end
                 if type(node.IsMouseEnabled) == "function" then
                     local ok, now = pcall(node.IsMouseEnabled, node)
-                    if not ok or not Secrets.CanRead(now) or now ~= true then return false end
+                    if ok and Secrets.CanRead(now) and now ~= true then return false end
                 end
             end
             Mark(node, "muiMouseHeld", nil)
@@ -1311,7 +1313,9 @@ function Widget:Mute(frame, opts)
     end
     if not pcall(frame.SetAlpha, frame, opts.alpha or 0) then return false end
     local okAlpha, alpha = pcall(frame.GetAlpha, frame)
-    if not okAlpha or not Secrets.CanRead(alpha) or alpha ~= (opts.alpha or 0) then return false end
+    -- SetAlpha 是写入判据。受限窗口下 GetAlpha 可能不可读，不能因此把已
+    -- 成功的隐藏判成失败；能读到时仍严格确认，防止真正被拒绝的写入漏过。
+    if okAlpha and Secrets.CanRead(alpha) and alpha ~= (opts.alpha or 0) then return false end
     if not MuteMouseTree(frame, opts.depth or 2, true) then return false end
     if opts.detach then
         -- detach 失败（受保护 / 受限 / 不支持）不算整体失败：alpha + 鼠标已经压好了，
@@ -1331,7 +1335,7 @@ function Widget:Unmute(frame, opts)
     local prior = Marked(frame, "muiMuteAlpha")
     if not pcall(frame.SetAlpha, frame, prior or 1) then return false end
     local okAlpha, alpha = pcall(frame.GetAlpha, frame)
-    if not okAlpha or not Secrets.CanRead(alpha) or alpha ~= (prior or 1) then return false end
+    if okAlpha and Secrets.CanRead(alpha) and alpha ~= (prior or 1) then return false end
     if not MuteMouseTree(frame, opts.depth or 2, false) then return false end
     if Marked(frame, "muiDetached") then
         local target = Marked(frame, "muiMuteParent")

@@ -280,9 +280,24 @@ local function InCombat()
     return type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown()
 end
 
+local function InEditMode()
+    local em = _G.EditModeManagerFrame
+    if not em then return false end
+    if type(em.IsShown) == "function" then
+        local ok, shown = pcall(em.IsShown, em)
+        if ok and Secrets.CanRead(shown) then return Secrets.Bool(shown, false) end
+    end
+    return false
+end
+
 local function ApplyOne(entry)
     local frame = entry.frame
     if not frame then return end
+
+    -- 编辑模式正在接管系统布局时，任何外部 ClearAllPoints/SetPoint 都可能
+    -- 与 EditModeManagerFrame 的同帧写入互相覆盖。等退出后由事件/下一次 Apply
+    -- 重新落位；拖动入口仍可用，但不在编辑模式内提交几何。
+    if InEditMode() then return end
 
     -- 挪受保护框（安全单位框 / 动作条）只能在脱战做：战斗中 SetPoint 会被拒，而且这记失败会算在 MonetUI 名下。
     local isProtected = frame.IsProtected and frame:IsProtected()
@@ -472,6 +487,7 @@ local function InstallDrag(entry)
     frame:SetScript("OnDragStart", function(self)
         entry.moving = false
         if Mover:IsLocked(entry.group) then return end
+        if InEditMode() then return end
         if self.IsProtected and self:IsProtected() and InCombat() then
             return
         end
@@ -527,4 +543,16 @@ end
 --- 读一个框登记的 entry（诊断用）。
 function Mover:Get(key)
     return entries[key]
+end
+
+-- 编辑模式完成布局切换后再应用一次插件自己的位置。只监听布局完成事件，
+-- 不把我们的写入插进 EditModeManagerFrame 的内部更新调用链。
+if ns.EventBus and type(ns.EventBus.Register) == "function" then
+    ns.EventBus:Register("EDIT_MODE_LAYOUTS_UPDATED", function()
+        if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+            _G.C_Timer.After(0, function() Mover:Apply() end)
+        else
+            Mover:Apply()
+        end
+    end)
 end

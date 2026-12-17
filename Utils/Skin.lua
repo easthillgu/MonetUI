@@ -2085,7 +2085,6 @@ local function HidePortraitTree(self, host, depth)
             end
         end
         self:FadeHold(host)
-        pcall(host.SetShown, host, false)
         return 1
     end
     if (kind ~= "Frame" and kind ~= "Button") or depth > 2 then return 0 end
@@ -2096,7 +2095,6 @@ local function HidePortraitTree(self, host, depth)
             local okT, t = pcall(reg.GetObjectType, reg)
             if okT and t == "Texture" then
                 self:FadeHold(reg)
-                pcall(reg.SetShown, reg, false)
                 n = n + 1
             end
         end

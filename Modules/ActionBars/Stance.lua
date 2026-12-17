@@ -60,6 +60,30 @@ local STANCE_VISIBILITY = "[petbattle][overridebar][vehicleui][possessbar] hide;
 --- 上一次读到的形态数：读不到时沿用，绝不让机密数流进调用点的 `> 0` 比较。
 local lastForms = 0
 
+local function MuteStanceButton(btn)
+    local data = GetFFD(btn)
+    if not data.stanceMuted then
+        local ok, alpha = pcall(btn.GetAlpha, btn)
+        data.stanceAlpha = ok and Secrets.CanRead(alpha) and alpha or 1
+        data.stanceMuted = true
+    end
+    pcall(btn.SetAlpha, btn, 0)
+    pcall(btn.EnableMouse, btn, false)
+    if btn.EnableMouseClicks then pcall(btn.EnableMouseClicks, btn, false) end
+    if btn.EnableMouseMotion then pcall(btn.EnableMouseMotion, btn, false) end
+end
+
+local function UnmuteStanceButton(btn)
+    local data = GetFFD(btn)
+    if not data.stanceMuted then return end
+    pcall(btn.SetAlpha, btn, data.stanceAlpha or 1)
+    pcall(btn.EnableMouse, btn, true)
+    if btn.EnableMouseClicks then pcall(btn.EnableMouseClicks, btn, true) end
+    if btn.EnableMouseMotion then pcall(btn.EnableMouseMotion, btn, true) end
+    data.stanceMuted = nil
+    data.stanceAlpha = nil
+end
+
 local function StanceFormCount()
     -- 本客户端只有复数那个全局（`GetNumShapeshiftForms`，实机返回 3）；单数名不存在。
     if not GetNumShapeshiftForms then return lastForms end
@@ -112,7 +136,11 @@ local function AdoptStanceButtons(bar)
         local offset = (i - 1) * step
         -- 竖直方向锚**底边**对齐条底边（不是中心）：这样即使条的尺寸没设上，这一排也和 3 号条同一行。
         pcall(btn.SetPoint, btn, "BOTTOMLEFT", frame, "BOTTOMLEFT", offset, 0)
-        if forms >= 1 and i > forms then pcall(btn.Hide, btn) else pcall(btn.Show, btn) end
+        if forms >= 1 and i > forms then
+            MuteStanceButton(btn)
+        else
+            UnmuteStanceButton(btn)
+        end
         -- 竖向裁切比例先登记再换肤：`EnsureAdoptedIcon` 按它把图标取中间 0.75 那条，
         -- 画面因此不拉伸（与宠物条同一套机制，宠物条另有更紧的采样范围）。
         ns:Mark(btn, "iconCropV", STANCE_HEIGHT_RATIO)
@@ -163,6 +191,7 @@ end
 local function ReleaseStance(bar)
     if bar then
         for i, btn in ipairs(bar.buttons) do
+            UnmuteStanceButton(btn)
             -- 我们自己的边框子框体藏起来（按钮回到原生样子时不该多一圈）。
             local border = GetFFD(btn).adoptedBorder
             if border then pcall(border.Hide, border) end

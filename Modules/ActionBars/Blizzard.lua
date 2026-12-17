@@ -71,7 +71,9 @@ local Restore
 local function AlphaBackUp(frame)
     if type(frame.GetAlpha) ~= "function" then return false end
     local ok, alpha = pcall(frame.GetAlpha, frame)
-    if not ok or type(alpha) ~= "number" or not Secrets.CanRead(alpha) then return false end
+    -- 受限窗口里 alpha 可能不可读；这不能证明暴雪没有把它顶回去。
+    -- 交给 KeepParked 再写一次，SetAlpha 本身是唯一可靠的写入判据。
+    if not ok or type(alpha) ~= "number" or not Secrets.CanRead(alpha) then return true end
     return alpha > 0
 end
 
@@ -183,7 +185,8 @@ local function ParkBag(name)
     GetFFD(frame).parked = true
     GetFFD(frame).name = name
     Mark(frame, "hidden", true)
-    GetFFD(frame).alpha = frame:GetAlpha()
+    local okAlpha, alpha = pcall(frame.GetAlpha, frame)
+    GetFFD(frame).alpha = okAlpha and Secrets.CanRead(alpha) and alpha or 1
     -- 同样不挂 Show 后钩（会夹在暴雪调用链里）：交给 0.5s 的驱动再藏一次。
     ParkWatch(frame)
     return true
@@ -209,8 +212,10 @@ Restore = function(name)
         if not pcall(frame.Show, frame) or not pcall(frame.SetAlpha, frame, alpha) then return false end
         local okShown, shown = pcall(frame.IsShown, frame)
         local okAlpha, current = pcall(frame.GetAlpha, frame)
-        if not okShown or not Secrets.Bool(shown, false)
-            or not okAlpha or not Secrets.CanRead(current) or current ~= alpha then
+        if not okShown or not Secrets.Bool(shown, false) then
+            return false
+        end
+        if okAlpha and Secrets.CanRead(current) and current ~= alpha then
             return false
         end
         Mark(frame, "hidden", nil)
