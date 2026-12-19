@@ -699,7 +699,11 @@ function M:Initialize()
             for j = 1, #block.events do
                 local eventName = block.events[j]
                 EventBus:Register(eventName, function()
-                    if M.active then ScheduleBlockUpdate(block) end
+                    if M.active then
+                        -- 块自带 onEvent 先作废缓存（货币块的全量枚举），再去抖刷新。
+                        if block.onEvent then pcall(block.onEvent, eventName) end
+                        ScheduleBlockUpdate(block)
+                    end
                 end)
             end
         end

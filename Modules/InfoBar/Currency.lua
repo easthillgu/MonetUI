@@ -168,7 +168,25 @@ end
 --- 当前可读的货币全集：先按货币页列表顺序取，再把"清单里没有、但玩家已经勾过 /
 --- 背包条正在显示"的 ID 按 ID 补问一遍。返回 (list, byID)。
 --- extraIDs 是可选的额外待补 ID（背包兜底用）。
-function C:Available(extraIDs)
+--- Available() 的缓存瓦片：完整枚举最多 400 行 × 2 pcall（平均 1.3ms、撞 GC 39.6ms），
+--- 而 PLAYER_MONEY / 5s 慢刷 / 事件连发都会反复触发同一份全量。金币由 GoldEntry() 单独读
+--- GetMoney()，不在这张表里 ⇒ 把非金币清单缓存很短一段时间，事件到达时由 Blocks 的
+--- onEvent 主动作废。TTL 只是"面板背包显示无事件"那一档的兜底（见 Blocks.CurrencyOnUpdate）。
+local availableCache = {}   -- [mode.."|"..extraIDs签名] = { list, byID, at }
+local AVAILABLE_TTL = 1
+local function AvailableKey(extraIDs)
+    local key = C:Mode()
+    if extraIDs then
+        for i = 1, #extraIDs do key = key .. "|" .. tostring(extraIDs[i]) end
+    end
+    return key
+end
+
+function C:InvalidateAvailable()
+    wipe(availableCache)
+end
+
+local function AvailableUncached(self, extraIDs)
     local api = _G.C_CurrencyInfo
     local list, byID = {}, {}
 
@@ -228,6 +246,20 @@ function C:Available(extraIDs)
         end
     end
 
+    return list, byID
+end
+
+--- 公开入口：命中缓存就直接返回同一份 list/byID（调用方只读它们，不会改），
+--- 否则跑一次完整枚举并记入缓存。GetTime 读不到时按 0 记，等于每次重枚举（安全降级）。
+function C:Available(extraIDs)
+    local key = AvailableKey(extraIDs)
+    local hit = availableCache[key]
+    local now = GetTime() or 0
+    if hit and (now - hit.at) < AVAILABLE_TTL then
+        return hit.list, hit.byID
+    end
+    local list, byID = AvailableUncached(self, extraIDs)
+    availableCache[key] = { list = list, byID = byID, at = now }
     return list, byID
 end
 

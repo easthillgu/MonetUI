@@ -317,6 +317,11 @@ M:RegisterBlock({
     -- 全量重枚举（每行 pcall + 两张表）。0.25 秒窗口里的连发只枚举一次；另有 5 秒慢刷兜底
     -- （暴雪改「背包显示」不发事件，见 CurrencyOnUpdate 注释），所以慢半拍不会漏。
     eventDelay = 0.25,
+    -- 货币列表变化时作废 Available() 的短缓存；PLAYER_MONEY 只动金币（另走 GetMoney），不必作废。
+    onEvent    = function(event)
+        if event == "PLAYER_MONEY" then return end
+        if M.Currency then pcall(M.Currency.InvalidateAvailable, M.Currency) end
+    end,
     update     = CurrencyUpdate,
     tooltip    = CurrencyTooltip,
     onUpdate   = CurrencyOnUpdate,

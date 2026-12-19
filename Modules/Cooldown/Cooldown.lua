@@ -168,6 +168,7 @@ local function TakeOver(cd, state)
     if state.own then return end
     state.own = true
     state.look = nil
+    state.numbersCheckedAt = nil   -- 接管当拍必查一次暴雪是否又打开了数字
     EnsureText(cd, state):Show()
     SetNumbers(cd, true)
 end
@@ -333,8 +334,15 @@ local function Tick(cd, elapsed)
     end
 
     -- Outside code may have re-enabled Blizzard's numbers (every action bar update does); take the display back rather than trusting one write.
-    local ok, hidden = pcall(cd.GetHideCountdownNumbers, cd)
-    if ok and not hidden then SetNumbers(cd, true) end
+    -- 节流：每次唤醒都做一次 pcall(GetHideCountdownNumbers) 是 20Hz 扫描里最贵的固定开销，
+    -- 但数字只会被外部在动作条更新时重新打开（低频）⇒ 每 0.5s 复检一次足够，接管那一拍
+    -- 必然复检（state.numbersCheckedAt 在 TakeOver 里清掉）。
+    local now = GetTime() or 0
+    if not state.numbersCheckedAt or (now - state.numbersCheckedAt) >= 0.5 then
+        state.numbersCheckedAt = now
+        local ok, hidden = pcall(cd.GetHideCountdownNumbers, cd)
+        if ok and not hidden then SetNumbers(cd, true) end
+    end
 
     local tight = alert and remain < 60
         and math.floor(remain + 0.5) <= alertSeconds

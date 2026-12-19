@@ -506,6 +506,18 @@ local function MouseOver(frame)
     return false
 end
 
+--- 批处理命中：每拍取一次 GetMouseFoci()（返回普通 region 表、不是机密；run 探针实测），
+--- 用暴雪自己的 DoesAncestryIncludeAny 判"框在焦点父链上"，替代逐框 IsMouseOver pcall。
+--- 焦点里有 forbidden region 时 GetParent 可能抛 ⇒ 整个判定 pcall 包住，失败退回逐框 MouseOver。
+local function FociMouseOver(foci, frame)
+    if type(foci) ~= "table" or #foci == 0 then return MouseOver(frame) end
+    if type(_G.DoesAncestryIncludeAny) == "function" then
+        local ok, inside = pcall(_G.DoesAncestryIncludeAny, frame, foci)
+        if ok then return inside and true or false end
+    end
+    return MouseOver(frame)
+end
+
 --- 三路 watch 的**单一驱动**（2026-12-04 合并）：hover(100ms) / show(200ms) / poll(100ms) 原来是三个独立订阅，
 --- 每拍各自 `GetTime()`、各走一次 `Keys`、各付一次 Scheduler 的 acc 记账与 pcall。现在只有一路 100ms 订阅，
 --- 一次 `GetTime()` 给三段共用，show 用绝对到期时间（`showDue`）隔拍跑。
@@ -847,6 +859,13 @@ end
 --- hover 段（每 100ms）。**注意**：进入这里时 `now` 已经由驱动取过，本段不再调 GetTime。
 local function HoverPass(now, down)
     if HoverPrune(now, down) then return end
+    -- 每拍只取一次鼠标焦点表（GetMouseFoci 实测返回普通 table、非机密），逐框用父链判定
+    -- 替代 IsMouseOver pcall；拿不到就传 nil，FociMouseOver 会退回逐框 MouseOver。
+    local foci = nil
+    if type(_G.GetMouseFoci) == "function" then
+        local ok, list = pcall(_G.GetMouseFoci)
+        if ok and type(list) == "table" then foci = list end
+    end
     for _, frame in pairs(Keys(hoverWatch)) do
             local st = hoverWatch[frame]
             if st then
@@ -862,7 +881,7 @@ local function HoverPass(now, down)
                     probe = true
                 end
                 if probe then
-                    local real = MouseOver(frame)
+                    local real = FociMouseOver(foci, frame)
                     if real ~= st.inside then SettleInside(st, frame, real, true) end
                 end
                 if st.inside then DrivePress(st, frame, down, true) end
@@ -871,7 +890,7 @@ local function HoverPass(now, down)
             local shown, readable = WatchVisibility(st, frame, now)
             -- 暂停中的框：shown=false → inside=false，状态照常推进但 list 为空，一个回调都不跑（回调全是往这个框写）。
             -- **快照**只在**真要跑回调**时才拷，代价是"每拍 × 每个在册框一张表"（10Hz，全仓 77 处登记点）。
-            local inside = shown and MouseOver(frame)
+            local inside = shown and FociMouseOver(foci, frame)
             local list = SettleInside(st, frame, inside, readable)
             if inside then
                 DrivePress(st, frame, down, readable)

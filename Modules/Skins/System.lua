@@ -772,6 +772,37 @@ local function MacroPopupPass()
     Skin.With("macros", SkinMacroPopup)
 end
 
+--- 宏列表只显示"实际存在的宏"：暴雪 MacroFrame 的 MacroSelector 数据源用
+--- GetNumMacros 返回的**上限**铺格子（账号页 120 格、角色页 30 格），没用的槽位
+--- 全是禁用空格子 —— 玩家看到的就是"一大堆空白的宏"。这里把数据源收窄到实际数量：
+--- 每次显示期间比对当前 provider 数量与 GetNumMacros()，不一致就重新 SetSelectionsDataProvider
+--- （暴雪自己的 MacroFrame:Update 会把 provider 改回满槽，所以要靠轮询补回）。
+--- provider 回调提到模块级，避免每次 re-trim 都造两个闭包；base/want 从旁表读，不写暴雪对象。
+local trimBase, trimWant = 0, 0
+local function MacroTrimGetByIndex(index)
+    return GetMacroInfo(trimBase + index)
+end
+local function MacroTrimGetCount()
+    return trimWant
+end
+local function MacroSelectorTrim(frame)
+    if not frame then return end
+    -- 幂等：把"已 trim 到几格"记在 ns:Mark 旁表（不写暴雪对象字段），与当前 provider
+    -- 数量一起判断；已在目标态就跳过，暴雪 Update 把 provider 改回满槽时仍能由轮询重涂。
+    local sel = frame.MacroSelector
+    if not sel or type(sel.SetSelectionsDataProvider) ~= "function" then return end
+    local base = tonumber(frame.macroBase) or 0
+    local okN, numAccount, numChar = pcall(GetNumMacros)
+    if not okN then return end
+    local want = base == 0 and (tonumber(numAccount) or 0) or (tonumber(numChar) or 0)
+    local applied = Marked(frame, "macroSelectorTrim")
+    local okC, cur = pcall(sel.GetNumSelections, sel)
+    if applied == want and okC and cur == want then return end
+    trimBase, trimWant = base, want
+    pcall(sel.SetSelectionsDataProvider, sel, MacroTrimGetByIndex, MacroTrimGetCount)
+    Mark(frame, "macroSelectorTrim", want)
+end
+
 local function SkinMacros()
     local frame = Skin:Need("MacroFrame")
     if not frame then return end
@@ -788,6 +819,8 @@ local function SkinMacros()
     -- MacroPopupFrame 点"选图标"时才创建 ⇒ 挂在主窗口 PollWatch 上等它出现（主窗口关着时轮询不跑）。
     MacroPopupPass()
     ns.Widget:PollWatch(frame, MacroPopupPass)
+    MacroSelectorTrim(frame)
+    ns.Widget:PollWatch(frame, MacroSelectorTrim, 0.2)
 end
 
 M:Panel("macros", { label = "宏编辑器", group = "系统", apply = SkinMacros,

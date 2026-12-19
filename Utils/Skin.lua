@@ -4311,11 +4311,14 @@ local function QualityGeo(btn, origins)
     return l + o[1], b + o[2], w, h, s
 end
 
+--- 复用父链原点表：500ms 每拍造一张新表是纯分配，提到模块级复用，每拍开头 wipe 即可。
+local qualityOrigins = {}
 local function EnsureQualityDriver()
     if qualityId then return end
     qualityId = Scheduler:Every(500, function()
         -- 清单#7：父链原点同一拍只算一次（见 QualityGeo）。
-        local origins = {}
+        local origins = qualityOrigins
+        wipe(origins)
         for btn, entry in pairs(qualityBorders) do
             local border = entry.frame
             if border and border.GetAlpha then
