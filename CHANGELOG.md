@@ -3,6 +3,20 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.15.2.3 (2026-12-20)
+
+- Tweaks: the "fewer spell particles" switch no longer writes `particleDensity=0` — on 1.60.1 that
+  value wipes ground-target effects entirely (rain of fire, poison pools, blizzard), while
+  `projectedTextures` and spell density still read normal, so the symptom looked like a broken addon
+  rather than a CVar. The switch now writes `60` and manages `particleMTDensity` alongside it (both are
+  usually zeroed by the same "optimisation" scripts). The switch itself stays off by default.
+- Tweaks: `/mui tweaks vision` gained a multi-threaded particle row, and multi-CVar switches now say
+  plainly when a `set` command changed nothing instead of only printing "0/2 at target".
+- Public API: `CanRead` was declared after `API:Has()` and resolved to a global nil, so any third-party
+  call to `API:Has()` raised "attempt to call global 'CanRead'". Moved above its use, logic unchanged.
+- Tools: the three `tweaks-*` probes gained the `ns.Compat:ReadCVar` stub they were missing (they could
+  not start since the module moved its CVar reads) and their drifted assertions were corrected.
+
 ## 0.15.2.1 (2026-12-16)
 
 - Page arrows: merchant and other `Skin:PageArrow` buttons now use the shared `MonetIcons.ttf` left / right triangle glyphs with native state textures faded, fixing stretched / deformed proportions on 32×32 buttons. Corrected the horizontal span of vertex-shape left / right arrows as well.

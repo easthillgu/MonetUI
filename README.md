@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](#-协议)
 ![Interface](https://img.shields.io/badge/Interface-16001-orange.svg)
-![Version](https://img.shields.io/badge/version-0.15.0-informational.svg)
+![Version](https://img.shields.io/badge/version-0.15.2.3-informational.svg)
 ![Lua](https://img.shields.io/badge/Lua-5.1-2C2D72.svg)
 ![Status](https://img.shields.io/badge/status-1.60_实机已验-brightgreen.svg)
 [![CurseForge](https://img.shields.io/badge/CurseForge-MonetUI-F16436.svg)](https://www.curseforge.com/wow/addons/monetui)
@@ -46,11 +46,13 @@
 | **Toast** | 通知横幅：屏幕顶部一条主题化提示，一次一条、排队播完，底边细线随停留时间排空。接三件事——新邮件（小地图邮件图标默认隐藏）、背包满、进出战斗提示（自绘剑 + 盾 + 大字）。 |
 | **Durability** | 装备耐久警告：最低的那件跌破阈值时用横幅提醒一次，修好或换装回到阈值以上才重新武装。 |
 
-另有四个工具模块不进上表：`Report`（`/mui report`，一份可贴回来的诊断包）、`DevTools`（`/mui perf` 调度器总账）、`Tweaks`（`/console` 设置逐条开关，默认开着作者调好的那几条：视距 / 伤害数字 ×0.5 / 战斗文字只留伤害 / 任务物品发光 / 复活不灰屏 / 关雨雪）、`WhatsNew`（版本更新一次性提示，`/mui whatsnew` 重看）。原 `CombatText` 已于 2026-11-02 撤销：浮动战斗文字交回**暴雪原生**（机密值下我们的数字拿不到明文），进出战斗提示并入 `Toast`。
+另有四个工具模块不进上表：`Report`（`/mui report`，一份可贴回来的诊断包）、`DevTools`（`/mui perf` 调度器总账）、`Tweaks`（`/console` 设置逐条开关，默认开着作者调好的那几条：视距 / 战斗文字速率 ×0.5 / 只留伤害数字 / 任务物品发光 / 复活不灰屏 / 强制锐化 / 法术密度两档；**关雨雪天气、降法术粒子、体积雾这三条默认关** —— 它们会把天气、空气粒子与体积雾压掉，画面发平，需要时手动开）、`WhatsNew`（版本更新一次性提示，`/mui whatsnew` 重看）。原 `CombatText` 已于 2026-11-02 撤销：浮动战斗文字交回**暴雪原生**（机密值下我们的数字拿不到明文），进出战斗提示并入 `Toast`。
+
+> 关于「降法术粒子」：目标值是 `60` 而不是 `0`。1.60.1 实测 `particleDensity=0` 不是"粒子少一点"，而是把火雨 / 毒圈 / 暴风雪这类**地面范围效果整片灭掉**，同时 `projectedTextures` 与法术密度都还是正常值 —— 表现像"插件把范围效果弄没了"。这条开关连同 `particleMTDensity` 一起写、一起还原。
 
 ## 📦 安装
 
-**CurseForge（推荐）**：<https://www.curseforge.com/wow/addons/monetui> —— 当前 `0.15.0`，
+**CurseForge（推荐）**：<https://www.curseforge.com/wow/addons/monetui> —— 当前 `0.15.2.3`，
 Forever `1.60.1` / Release；首版 `0.12.0` 的文件 ID 是 `9506208`。用 CurseForge 客户端可直接订阅更新。
 自动发版走 GitHub tag：纯数字 tag 触发 Actions 打包上传，见 `docs/HANDOFF.md` §8.69.4；
 新版本上传后通常要过 CF 审核才会在公开文件页出现，期间可从
@@ -126,6 +128,8 @@ MonetUI/
 更早的 12.1.5 验收记录现在只是历史证据；下面写的都是 1.60 实测。
 
 **2026-11-08 追加**：`1.60.1 · build 70862` 上，`/reload` 后全 33 区实机逐区对账 **33/33 完全一致**（17 贴图 override + 15 trip + 1 game）；`/mui colors` 四级亮度阶梯 **4/4 对比度过线**（阈值 1.4）；`ERR / BLOCKED` 零条，加载 21/21 模块。细节见本地开发文档 `docs/HANDOFF.md` §8.68。
+
+**2026-12-20 追加**：`1.60.1 · build 71542` 上 `/reload` 后 `ERR / BLOCKED` 零条（同窗口内只有其它插件自己的报错）；`Tweaks` 的粒子开关改成写 `60` 之后实机确认 `particleDensity` / `particleMTDensity` 保持玩家自己的 `100`，插件不再碰它们。
 
 - 登录：`已加载 20/20 个模块`、`界面美化已启用（46 个窗口）`、`/mui report` 四段（环境 / 角色 / 位置 / 受限）都对。
 - 只读诊断全跑过：`/mui compat`（58 项，与假设不符 6 项已逐条处置）、`/mui skins diagnose`
