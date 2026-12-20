@@ -19,14 +19,16 @@ local CAPABILITIES = {
     resolve   = true,   -- 点路径解析（Resolve）
     refresh   = true,   -- 主题重绘（Refresh）
 }
+-- 外部参数先做值级守卫，机密选项不得进入内部比较或表索引。
+-- ⚠ 必须声明在 API:Has 之前：写在它后面会让 Has 里的 CanRead 解析成全局 nil，
+-- 只有第三方真的调用 API:Has 时才抛 "attempt to call global 'CanRead'"（静态闸门抓不到的经典坑）。
+local function CanRead(value)
+    return Secrets ~= nil and type(Secrets.CanRead) == "function" and Secrets.CanRead(value)
+end
+
 function API:Has(capability)
     if not CanRead(capability) then return false end
     return type(capability) == "string" and CAPABILITIES[capability] == true
-end
-
--- 外部参数先做值级守卫，机密选项不得进入内部比较或表索引。
-local function CanRead(value)
-    return Secrets ~= nil and type(Secrets.CanRead) == "function" and Secrets.CanRead(value)
 end
 
 local function OptionalString(value)
