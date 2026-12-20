@@ -44,7 +44,13 @@ local TWEAKS = {
     -- （渲染比例 < 100%）时才起作用；留着是因为它仍对「渲染比例拉低」的配置有用，标签必须说实话。
     { key = "sharpen",     cvar = "ResampleAlwaysSharpen",                 value = "1", label = "画面锐化（仅渲染比例 <100% 时有效）" },
     { key = "noWeather",   cvar = "weatherDensity",                        value = "0", label = "关闭雨雪天气（画面干净、帧数更稳）" },
-    { key = "fewParticles",cvar = "particleDensity",                       value = "0", label = "降低法术粒子" },
+    -- 实机判例（2026-12-20 · 1.60.1 / 71542）：`particleDensity=0` 不是"粒子少一点"而是**全灭** ——
+    -- 火雨 / 毒圈 / 暴风雪这类地面范围法术特效整片消失，玩家只看到"放了技能地上什么都没有"，
+    -- 而 projectedTextures=1、法术密度=2 都还是正常值，按旧的排查顺序永远怀疑不到它。
+    -- 目标值定为 60：粒子量降下来（仍省 GPU），地面范围效果保留；`particleMTDensity` 一起管，
+    -- 本机实测这两条会被同一批"优化脚本"同时写成 0，只改一条等于没修。
+    { key = "fewParticles",cvar = "particleDensity",                       value = "60", label = "降低法术粒子（60，地面范围效果保留）",
+      extra = { "particleMTDensity" } },
     -- 实机：`raidGraphicsSpellDensity=0` 让团队 / 副本里的地面法术效果全部消失；两条都要由开关接管，
     -- 免得快照 / 游戏内设置互相顶。0 = 只显示重要法术、1 = 减少、2 = 所有（Graphics.lua 的 GetSpellDensityOptions）。
     { key = "spellDensity",     cvar = "graphicsSpellDensity",     value = "2", label = "法术密度：所有（普通场景，含地面效果）" },
@@ -106,7 +112,7 @@ local FACTORY_VISION = {
     ffxGlow               = "1",
 }
 
--- 出厂默认开关组合（9 条全部默认开）：只用于**新存档**，老存档按 SEED_ADDITIONS 只补新增的键。
+-- 出厂默认开关组合（8 条默认开）：只用于**新存档**，老存档按 SEED_ADDITIONS 只补新增的键。
 -- 改这里的默认值不影响已在用的存档（SEED_VERSION 不因默认值变了而上调，否则会把玩家亲手关掉的开关重开）。
 -- 稀疏存：关着的键不写，IsOn 判 nil 就是关；注：lootRange（autoLootRange）已移除，该 CVar 在 1.60 不存在。
 local DEFAULT_SWITCHES = {
@@ -619,7 +625,8 @@ local VISION = {
     { cvar = "brightness",            key = nil,            note = "亮度：调太高会让整屏发白、黑变灰" },
     { cvar = "contrast",              key = nil,            note = "对比度：偏低 = 黑的不黑、画面糊成一片灰" },
     { cvar = "ResampleAlwaysSharpen", key = "sharpen",      note = "强制锐化重采样：只在渲染比例 <100%（发生重采样）时起作用；100% 下开关无差异" },
-    { cvar = "particleDensity",       key = "fewParticles", note = "粒子密度：0 = 光效/尘埃/萤火全灭，画面发平" },
+    { cvar = "particleDensity",       key = "fewParticles", note = "粒子密度：0 = 光效/尘埃/萤火全灭，且火雨/毒圈/暴风雪这类地面范围效果一起消失（2026-12-20 判例）；画面发平" },
+    { cvar = "particleMTDensity",     key = "fewParticles", note = "多线程粒子密度：与粒子密度通常被同一批「优化脚本」一起写成 0，只看 particleDensity 会漏" },
     { cvar = "graphicsSpellDensity",  key = "spellDensity",     note = "法术密度（普通）：0 = 只显示重要法术，地面法术效果消失" },
     { cvar = "raidGraphicsSpellDensity", key = "raidSpellDensity", note = "法术密度（团队/副本）：0 = 地面法术效果消失" },
     { cvar = "volumefog",             key = "noFog",        note = "体积雾：关掉失去大气透视，远景发平" },
@@ -1000,6 +1007,14 @@ function M:HandleCommand(rest)
             if on and atTarget < #list then
                 ns:Print(("  |cffffa940注意|r：%d 条没到 %s —— 有的是本来就在这个值，有的是这个客户端没有那个名字 / 拒写（/mui tweaks status 看逐条账本）。")
                     :format(#list - atTarget, t.value))
+            end
+            -- 多 CVar 的条目也要明说「值没变」：单 CVar 那条路径一直有，这里以前只报"0/2 条 = 60"，
+            -- 玩家读到的是"已关"却看不出插件根本没动他的值（fewParticles 收编 particleMTDensity 后才暴露）。
+            if before ~= nil and after ~= nil
+                and not Secrets.IsSecret(before) and not Secrets.IsSecret(after)
+                and SameValue(before, after) then
+                ns:Print(on and "  值没变 —— 本来就是这个值，或者写入被客户端拒了（/mui tweaks status 看账本）。"
+                    or "  值没变 —— 没记账（或玩家自己改过），插件不会抢他的值。")
             end
             return true
         end

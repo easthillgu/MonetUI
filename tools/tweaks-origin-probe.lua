@@ -26,6 +26,7 @@ env._G = env
 local CVARS = {
     ResampleAlwaysSharpen = { value = "0", default = "0" },
     particleDensity       = { value = "100", default = "100" },
+    particleMTDensity     = { value = "100", default = "100" },
     volumefog             = { value = "1", default = "1" },
     ffxDeath              = { value = "1", default = "1" },
     weatherDensity        = { value = "2", default = "2" },
@@ -95,6 +96,13 @@ local out = {}
 local function MakeNS()
     local ns = {}
     ns.Secrets = { IsSecret = function() return false end }
+    -- Tweaks.lua 的读值已收口到 ns.Compat:ReadCVar（Utils/Compat.lua:316 本质是 pcall(C_CVar.GetCVar)），
+    -- 桩件必须补上，否则模块一进 Settings() 就 index nil。
+    ns.Compat = { ReadCVar = function(_, name)
+        local r = CVARS[name]
+        if not r then return nil, false end
+        return r.value, true
+    end }
     ns.Print = function(_, msg) out[#out + 1] = tostring(msg) end
     ns.DevPrint = function(_, msg) out[#out + 1] = tostring(msg) end   -- 同 Print，诊断文本也要被 Text() 捕获
     ns.DB = function() return DB end
@@ -153,7 +161,10 @@ DB.tweaks = { fewParticles = true }
 DB.tweakOrigin = nil
 local M4 = Load()
 M4:Initialize()
-check("粒子被写成 0", CVARS.particleDensity.value == "0", CVARS.particleDensity.value)
+-- 目标值 60（2026-12-20 起；旧版是 0，会把地面范围法术效果整片灭掉），两个 CVar 一起写。
+check("粒子被写成 60（particleDensity + particleMTDensity）",
+    CVARS.particleDensity.value == "60" and CVARS.particleMTDensity.value == "60",
+    CVARS.particleDensity.value .. "/" .. CVARS.particleMTDensity.value)
 CVARS.particleDensity.value = "55" -- 玩家自己动手改成 55
 DB.tweaks.fewParticles = false
 local M5 = Load()

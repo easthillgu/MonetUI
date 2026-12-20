@@ -117,6 +117,12 @@ local out = {}
 local function MakeNS()
     local ns = {}
     ns.Secrets = { IsSecret = function(v) return v == SECRET end }
+    -- Tweaks.lua 的读值已收口到 ns.Compat:ReadCVar（Utils/Compat.lua:316 本质是 pcall(C_CVar.GetCVar)）。
+    ns.Compat = { ReadCVar = function(_, name)
+        local r = CVARS[name]
+        if not r then return nil, false end
+        return r.value, true
+    end }
     ns.Print = function(_, msg) out[#out + 1] = tostring(msg) end
     ns.DevPrint = function(_, msg) out[#out + 1] = tostring(msg) end   -- 同 Print，诊断文本也要被 Text() 捕获
     ns.DB = function() return DB end
@@ -170,9 +176,10 @@ for _, key in ipairs(SEEDED) do
     if s1[key] then on = on + 1 end
 end
 for _ in pairs(s1) do total = total + 1 end
-check("新存档 11 条默认开关全部打开（11-22 加法术密度两档）", on == 11, tostring(on) .. "/11")
-check("新存档没多写别的键", total == 11, tostring(total))
-check("新存档记下种子版本", DB.tweakSeed == 3, tostring(DB.tweakSeed))
+check("新存档 8 条默认开关全部打开（11-22 加法术密度两档；12-20 起 noWeather/fewParticles/noFog 默认关）",
+    on == 8, tostring(on) .. " 条开 / 11 个检查键")
+check("新存档没多写别的键", total == 8, tostring(total))
+check("新存档记下种子版本", DB.tweakSeed == 4, tostring(DB.tweakSeed))
 
 -- 老存档 = 本机制之前就在的那批。稀疏存里「键不存在」既可能是「关掉」也可能是「没见过」，
 -- 所以只有 SEED_ADDITIONS 点过名的新键才允许补；玩家拨过的（combatText = false）绝不回滚。
@@ -185,7 +192,7 @@ check("老存档没见过的旧键不补（cameraZoom 仍是 nil）", s2.cameraZ
 check("老存档补上本版新增的 damageTextOnly", s2.damageTextOnly == true, tostring(s2.damageTextOnly))
 check("老存档补上第 3 版新增的法术密度两档", s2.spellDensity == true and s2.raidSpellDensity == true,
     tostring(s2.spellDensity) .. "/" .. tostring(s2.raidSpellDensity))
-check("老存档也记下种子版本", DB.tweakSeed == 3, tostring(DB.tweakSeed))
+check("老存档也记下种子版本", DB.tweakSeed == 4, tostring(DB.tweakSeed))
 
 -- 种子标记已是最新时不许再补：否则玩家关掉它之后，每次登录都会被自己开回来。
 s2.damageTextOnly = nil
@@ -208,13 +215,14 @@ CVARS.volumefog.value = "1"
 CVARS.ResampleAlwaysSharpen.value = "1"
 CVARS.ffxDeath.value = "1"
 CVARS.weatherDensity.value = "3"
+CVARS.ffxGlow.value = "0"   -- 快照目标 1（2026-12-20 前是 0，会把亮部溢光关掉），这里必须真的被写一次
 DB = { tweaks = LiveSwitches() }
 out = {}
 local M3 = Load()
 M3:Initialize()
 check("brightness 拉回 55", CVARS.brightness.value == "55", CVARS.brightness.value)
 check("contrast 拉回 75", CVARS.contrast.value == "75", CVARS.contrast.value)
-check("ffxGlow 拉回 0", CVARS.ffxGlow.value == "0", CVARS.ffxGlow.value)
+check("ffxGlow 拉回 1", CVARS.ffxGlow.value == "1", CVARS.ffxGlow.value)
 check("gamma 拉回 1", CVARS.gamma.value == "1", CVARS.gamma.value)
 check("法术密度两档都拉到「所有」", CVARS.graphicsSpellDensity.value == "2"
     and CVARS.raidGraphicsSpellDensity.value == "2",
@@ -333,7 +341,7 @@ check("新快照里的 particleDensity 90 不生效（fewParticles 关着也由�
 print("== 6) stuck 诊断不被对齐抹掉 ==")
 Reset()
 CVARS.volumefog.value = "0"   -- == noFog 的目标值，开关关、无账 → 该报「值没还原」
-DB = { tweaks = { noFog = false }, tweakOrigin = {},
+DB = { tweaks = { noFog = false }, tweakSeed = 4, tweakOrigin = {},
        tweakDefaults = { vision = {}, auto = false } }
 out = {}
 local M9 = Load()
@@ -400,7 +408,7 @@ M11Reload:Initialize()
 check("reload 后旧快照不再把天气写回 0", CVARS.weatherDensity.value == "3",
     CVARS.weatherDensity.value)
 local forcedWrites, forcedSkips = M11Reload:AlignVision(true, true)
-check("强制 apply 也跳过全部开关管辖项", forcedWrites == 0 and forcedSkips == 7
+check("强制 apply 也跳过全部开关管辖项", forcedWrites == 0 and forcedSkips == 8
     and CVARS.weatherDensity.value == "3",
     forcedWrites .. "/" .. forcedSkips .. "/" .. tostring(CVARS.weatherDensity.value))
 
@@ -498,3 +506,5 @@ check("开关初次采样不把机密值写进原值账", DB.tweakOrigin.weather
 
 print(fail == 0 and "\n全部通过" or ("\n失败 " .. fail .. " 项"))
 os.exit(fail == 0 and 0 or 1)
+
+

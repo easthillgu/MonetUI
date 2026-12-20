@@ -56,7 +56,14 @@ env.GetMaxRenderScale = function() return 1.0 end
 local printed = {}
 local ns = {}
 ns.Secrets = { IsSecret = function() return false end }
+-- Tweaks.lua 的读值已收口到 ns.Compat:ReadCVar（Utils/Compat.lua:316）；不补桩会 index nil。
+ns.Compat = { ReadCVar = function(_, name)
+    local r = CVARS[name]
+    if not r then return nil, false end
+    return r.value, true
+end }
 ns.Print = function(_, msg) printed[#printed + 1] = tostring(msg) end
+ns.DevPrint = function(_, msg) printed[#printed + 1] = tostring(msg) end   -- CVarFlag / stuck 走 DevPrint
 -- 与用户存档一致：八条全开（2026-11-07 实机 MonetUI.lua 的 db.tweaks；lootRange 已移除）
 local DB = {
     tweaks = {
