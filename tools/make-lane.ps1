@@ -12,8 +12,8 @@ make-lane.ps1 —— 多 harness 车道创建器（工作流详见 docs/MULTI-HA
   3. junction 只读共享件：docs\api、tools\node_modules、Assets\Textures.bak
   4. 打印该车道的人工配置提醒
 
-硬规则：车道不配 wuxian MCP、不跑 deploy-retail.ps1、不 push。
-实机验证（deploy / reload / logs / snap / taint.log / SavedVariables 账本）只归集成道
+硬规则：车道不跑 deploy-retail.ps1、不 push。
+实机验证（deploy / /reload / taint.log / SavedVariables 账本）只归集成道
 （主目录 + opencode），见 docs/MULTI-HARNESS.md 的独占资源表。
 #>
 param(
@@ -65,7 +65,7 @@ foreach ($k in $junctions) {
 Write-Host ""
 Write-Host "车道就绪：$lane（分支 $branch）"
 Write-Host "接下来人工完成（详见 docs/MULTI-HARNESS.md）："
-Write-Host "  Qoder CN  ：用 Qoder 打开 $lane；MCP 不配 wuxian；权限/Hooks 里禁跑 deploy-retail.ps1"
-Write-Host "  WorkBuddy ：settings.json 沙箱写白名单只加 $lane；mcp.json 不配 wuxian"
+Write-Host "  Qoder CN  ：用 Qoder 打开 $lane；权限/Hooks 里禁跑 deploy-retail.ps1"
+Write-Host "  WorkBuddy ：settings.json 沙箱写白名单只加 $lane"
 Write-Host "  闸门      ：node tools/api-audit.js（HARD 清零）；动材质另跑 node tools/audit-pixels.js"
 Write-Host "  完成      ：本地 commit 到 lane 分支，不 push；合并与实机验证走集成道（opencode）"
