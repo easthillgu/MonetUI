@@ -25,7 +25,8 @@ ns.Shifter = M
 local PANELS = {
     { "CharacterFrame",        "角色" },
     { "SpellBookFrame",        "法术书" },
-    { "PlayerSpellBookFrame",  "法术书" },
+    { "PlayerSpellsFrame",     "法术书（新命名）" },
+    { "PlayerSpellBookFrame",  "法术书（旧命名）" },
     { "ProfessionsFrame",      "专业" },
     { "TradeSkillFrame",       "专业（旧）" },
     { "MerchantFrame",         "商人" },
@@ -46,6 +47,10 @@ local PANELS = {
     { "CollectionsJournal",    "收藏" },
     { "DressUpFrame",          "试衣间" },
     { "ItemTextFrame",         "可阅读的书信" },
+    { "MacroFrame",            "宏" },
+    { "AddonList",             "插件列表" },
+    { "CommunitiesFrame",      "社交" },
+    { "PVEFrame",              "地下城与团队" },
 }
 
 local GRAB_HEIGHT  = 22    -- 抓取条高度（UI 单位）
@@ -57,7 +62,8 @@ local shiftDown          -- 当前是否按着 Shift
 local pollId             -- 轮询 id
 local dragId             -- 拖动期间的每帧 id
 local entries = {}       -- { name, label, frame, grab }，按框体对象去重
-local built              -- 是否完成过扫描
+local resolved = {}      -- 全局名 → true（已解析过；没解析到的每拍补查）
+local grabSeq = 0        -- 抓取条命名序号（换区域重建时不能撞名）
 
 local moving             -- 正在拖的 entry
 local moveOffX, moveOffY -- 按下时光标相对面板中心的偏移
@@ -112,13 +118,27 @@ local function Save(name, x, y)
 end
 
 --- 把面板摆到存档位置（没有存档就不碰它）。
+-- "先摆好再出现"是允许的（隐藏的框也能 SetPoint），所以不要求它此刻可见；
+-- 只要求此刻能写（脱战 + 非受限 + 非受保护）。写不进去就下一拍重试，最多 12 次（3 秒）。
 local function Place(entry)
+    if entry.placed then return true end
     local pos = M:Setting(entry.name)
-    if not pos or not pos.x then return false end
+    if not pos or not pos.x then
+        entry.placed = true          -- 没有存档：本来就不该动它
+        return false
+    end
     local frame = entry.frame
-    if not CanMove(frame) then return false end
+    if not CanMove(frame) then
+        entry.placeTries = (entry.placeTries or 0) + 1
+        if entry.placeTries > 12 then
+            entry.placed = true
+            entry.placeSkipped = true
+        end
+        return false
+    end
     frame:ClearAllPoints()
     frame:SetPoint("CENTER", _G.UIParent, "CENTER", pos.x, pos.y)
+    entry.placed = true
     return true
 end
 
@@ -139,10 +159,15 @@ local function Restore(entry, snap)
 end
 
 --- 抓取条跟随面板：只在 Shift 按着时显示并吃鼠标。
+-- 坐标要换算成 UIParent 的本地单位：GetLeft/GetTop 给的是屏幕坐标，UIParent 自己的左下角
+-- 不一定是 (0,0)（partysizer / letterbox / 分辨率切换都会挪），所以显式减掉它的 GetLeft/GetBottom。
 local function SyncGrabs()
     local shift = shiftDown
     -- Shift 在拖动中途松开：抓取条会藏起来，OnMouseUp 就送不到了 —— 自己收尾，别把拖动卡住。
     if moving and not shift then M:DragStop(true) end
+    local ui = _G.UIParent
+    local uiLeft = ui and ui:GetLeft() or 0
+    local uiBottom = ui and ui:GetBottom() or 0
     for i = 1, #entries do
         local entry = entries[i]
         local grab  = entry.grab
@@ -158,7 +183,7 @@ local function SyncGrabs()
                 if grab.mouse then grab:EnableMouse(false); grab.mouse = false end
             else
                 grab:ClearAllPoints()
-                grab:SetPoint("TOPLEFT", _G.UIParent, "BOTTOMLEFT", left, top)
+                grab:SetPoint("BOTTOMLEFT", ui, "BOTTOMLEFT", left - uiLeft, top - uiBottom)
                 grab:SetWidth(math.max(40, w - GRAB_RIGHT))
                 grab:SetHeight(GRAB_HEIGHT)
                 if not grab:IsShown() then grab:Show() end
@@ -194,10 +219,24 @@ local function DragTick()
     frame:SetPoint("CENTER", ui, "CENTER", x, y)
 end
 
+local lastRefuseAt = 0
+
 function M:DragStart(entry)
     if moving then return end
     local frame = entry.frame
-    if not CanMove(frame) then return end
+    if not CanMove(frame) then
+        -- 拖不动必须说原因（不然玩家看到的就是"这条没用"）。同一块面板 3 秒内只喊一次。
+        local now = (_G.GetTime and _G.GetTime()) or 0
+        if now - lastRefuseAt > 3 then
+            lastRefuseAt = now
+            local why
+            if ns:InCombat() then why = "战斗中"
+            elseif ns:IsRestricted() then why = "受限窗口（地图 / 聊天 / 战场等）"
+            else why = "暴雪把这块面板锁成受保护，只能放手" end
+            ns:Print(string.format("%s 拖不动：%s。", entry.label, why))
+        end
+        return
+    end
     local left, top, w, h = RectOf(frame)
     if not left then return end
     local cx, cy = CursorUI()
@@ -244,67 +283,84 @@ local function FlushRestore(entry)
     if Restore(entry, snap) then entry.pendingRestore = nil end
 end
 
+local BuildGrab    -- 前向声明：Resolve 发现新面板时就地建抓取条
+
+--- 白名单里还没出现过的名字：每拍补查一次。
+-- 这是本模块**唯一**能跟上"面板按需创建"的办法（法术书 / 专业 / 拍卖行 / 兽栏这些框
+-- 在登录时常常根本不存在，只在第一次打开时才建出来；AGENTS 的 LoD 条已踩过同一个坑）。
+-- 每拍最多 20 几个 _G 查表，开关关掉时连轮询都不存在（A7 口径）。
+local function Resolve()
+    for i = 1, #PANELS do
+        local name, label = PANELS[i][1], PANELS[i][2]
+        if not resolved[name] then
+            local frame = _G[name]
+            if type(frame) == "table" and type(frame.SetPoint) == "function" then
+                resolved[name] = true
+                -- 同一块面板可能有两个全局名：按框体对象去重，别名只记一笔 resolved。
+                local duplicate
+                for j = 1, #entries do
+                    if entries[j].frame == frame then duplicate = entries[j] break end
+                end
+                if not duplicate then
+                    local entry = { name = name, label = label, frame = frame }
+                    entries[#entries + 1] = entry
+                    BuildGrab(entry, #entries)
+                    Place(entry)
+                else
+                    duplicate.alias = duplicate.alias or name
+                end
+            end
+        end
+    end
+end
+
+--- 每拍：补解析 → 补摆存档位置 → 收回 Ctrl 临时移动 → 抓取条跟随。
 local function Poll()
-    for i = 1, #entries do FlushRestore(entries[i]) end
+    Resolve()
+    for i = 1, #entries do
+        local entry = entries[i]
+        Place(entry)
+        FlushRestore(entry)
+    end
     SyncGrabs()
 end
 
---- 扫描白名单：只收真实存在、能 SetPoint 的框；同一块面板的两种命名只建一条。
-local function Scan()
-    local seen = {}
-    for i = 1, #PANELS do
-        local name, label = PANELS[i][1], PANELS[i][2]
-        local frame = _G[name]
-        if type(frame) == "table" and type(frame.SetPoint) == "function" and not seen[frame] then
-            seen[frame] = true
-            entries[#entries + 1] = { name = name, label = label, frame = frame }
-            Place(entries[#entries])
-        end
-    end
-end
+-- 旧实现：只在登录 / 进世界时扫一次，面板晚建出来就永远没有抓取条（报障："只有角色面板能拖"）。
+-- 已由 Resolve 的增量解析取代，这里不留空壳。
 
-local function BuildGrabs()
-    if #entries == 0 then return end
+BuildGrab = function(entry, _)
+    if entry.grab then return entry.grab end
     local ui = _G.UIParent
-    for i = 1, #entries do
-        local entry = entries[i]
-        if not entry.grab then
-            local grab = CreateFrame("Frame", "MonetUIShifter" .. i, ui)
-            grab:SetFrameStrata("TOOLTIP")
-            grab:EnableMouse(false)
-            grab.panel = entry.frame
-            grab.mouse = false
+    grabSeq = grabSeq + 1
+    local grab = CreateFrame("Frame", "MonetUIShifter" .. grabSeq, ui)
+    grab:SetFrameStrata("TOOLTIP")
+    grab:EnableMouse(false)
+    grab.mouse = false
 
-            -- 一条很淡的高光：按 Shift 时告诉玩家"这条能抓"。
-            local shade = grab:CreateTexture(nil, "ARTWORK")
-            shade:SetAllPoints(grab)
-            local r, g, b = ns.Color:GetBorder()
-            shade:SetColorTexture(r, g, b, 0.22)
+    -- 一条很淡的高光：按 Shift 时告诉玩家"这条能抓"。
+    local shade = grab:CreateTexture(nil, "ARTWORK")
+    shade:SetAllPoints(grab)
+    local r, g, b = ns.Color:GetBorder()
+    shade:SetColorTexture(r, g, b, 0.22)
 
-            grab:SetScript("OnMouseDown", function(self, button)
-                if button ~= "LeftButton" then return end
-                if not _G.IsShiftKeyDown() then return end
-                M:DragStart(entry)
-            end)
-            grab:SetScript("OnMouseUp", function(self, button)
-                if button ~= "LeftButton" then return end
-                M:DragStop(true)
-            end)
-            grab:Hide()
-            entry.grab = grab
-        end
-    end
+    grab:SetScript("OnMouseDown", function(_, button)
+        if button ~= "LeftButton" then return end
+        if not _G.IsShiftKeyDown() then return end
+        M:DragStart(entry)
+    end)
+    grab:SetScript("OnMouseUp", function(_, button)
+        if button ~= "LeftButton" then return end
+        M:DragStop(true)
+    end)
+    grab:Hide()
+    entry.grab = grab
+    return grab
 end
 
 function M:Apply()
     if not enabled then return end
-    if not built then
-        Scan()
-        BuildGrabs()
-        built = true
-    end
-    if not pollId then pollId = Scheduler:Every(POLL_MS, Poll, "面板:抓取条") end
     Poll()
+    if not pollId then pollId = Scheduler:Every(POLL_MS, Poll, "面板:抓取条") end
 end
 
 function M:Initialize()
@@ -316,11 +372,21 @@ function M:Initialize()
         if not enabled then return end
         if shiftDown then M:Apply() else SyncGrabs() end
     end)
-    -- 面板可能在登录后才建出来（LoD / 按需创建），每次进世界补扫一次。
+    -- 换区域 / 重载后暴雪可能把面板换成新对象（或整包晚载）：解析标记、条目、抓取条全部重来。
+    -- 不清会拿着旧对象指针去 SetPoint（旧框已经不存在，等于这块面板以后再也拖不动）。
     EventBus:Register("PLAYER_ENTERING_WORLD", function()
         if not enabled then return end
-        built = false
-        M:Apply()
+        M:DragStop(false)
+        for i = 1, #entries do
+            local grab = entries[i].grab
+            if grab then
+                grab:Hide()
+                grab:EnableMouse(false)
+                grab.mouse = false
+            end
+        end
+        entries, resolved = {}, {}
+        self:Apply()
     end)
     self:Apply()
 end
@@ -354,6 +420,34 @@ function M:HandleCommand(rest)
         return true
     end
 
+    if cmd == "diag" or cmd == "debug" then
+        Resolve()
+        ns:Print(string.format("shifter 诊断：解析到 %d 块 / 白名单 %d 条 · 战斗=%s 受限=%s",
+            #entries, #PANELS, tostring(ns:InCombat() and true or false),
+            tostring(ns:IsRestricted() and true or false)))
+        for i = 1, #PANELS do
+            local name, label = PANELS[i][1], PANELS[i][2]
+            local frame = _G[name]
+            if type(frame) ~= "table" then
+                ns:Print(string.format("  · %s（%s）本客户端没有这个全局名", label, name))
+            else
+                local protected = (frame.IsProtected and frame:IsProtected()) and true or false
+                local okVisible, visible = pcall(frame.IsVisible, frame)
+                local visibleText = okVisible and tostring(Secrets.Bool(visible, false)) or "读不出来"
+                local rect = RectOf(frame)
+                local entryName = "未收录"
+                for j = 1, #entries do
+                    if entries[j].frame == frame then entryName = entries[j].name break end
+                end
+                ns:Print(string.format("  %s %s（%s）protected=%s visible=%s 矩形=%s 条目=%s",
+                    rect and "✓" or "·", label, name, tostring(protected), visibleText,
+                    rect and "有" or "无（隐藏或 0 尺寸）", entryName))
+            end
+        end
+        ns:Print("  ✓/· = 此刻是否有可见矩形（隐藏的面板本来就没有，不是故障）；条目=未收录说明这条没进抓取名单。")
+        return true
+    end
+
     if cmd == "list" then
         ns:Print("Shift 拖动白名单（本客户端实际存在 " .. #entries .. " 块）：")
         for i = 1, #entries do
@@ -372,7 +466,7 @@ function M:HandleCommand(rest)
     end
 
     ns:Print("Shift + 拖动面板标题条 = 移动并记住；Ctrl + 拖动 = 只挪这一次，面板关上还原。")
-    ns:Print("/mui shifter list 看白名单与已存位置；/mui shifter reset 清空存档。")
+    ns:Print("/mui shifter list 看白名单与已存位置；/mui shifter diag 逐条报它为什么拖不动；/mui shifter reset 清空存档。")
     return true
 end
 
