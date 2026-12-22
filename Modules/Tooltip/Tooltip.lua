@@ -380,6 +380,62 @@ local function IsUnitTooltip(tip)
     return ok and unit ~= nil and not Secrets.IsSecret(unit) and unit ~= ""
 end
 
+--- 贴 owner（单位框 / 队伍按钮）摆：单位提示按"看人"读，跟着光标会出现
+--- "鼠标压在队伍框上、提示就浮在小地图那一带"的观感（本 UI 的团队框就贴在
+--- 小地图面板左侧，2026-12-22 报障的真身）。**不把提示锚到 owner 上**（会建立锚定家族、
+--- 有污染风险）：读它的矩形，换算成 UIParent 坐标再摆，锚点仍旧只连 UIParent。
+--- 右侧放不下（owner 在屏幕右半边）就翻到左边。读不出几何 / 机密一律返回 false，交回光标那一路。
+local function PlaceNearOwner(tip)
+    if not tip or type(tip.GetOwner) ~= "function" then return false end
+    local okO, owner = pcall(tip.GetOwner, tip)
+    if not okO or not owner then return false end
+    local okR, rawR = pcall(owner.GetRight, owner)
+    local okT, rawT = pcall(owner.GetTop, owner)
+    local okL, rawL = pcall(owner.GetLeft, owner)
+    local r = okR and Secrets.Number(rawR) or nil
+    local t = okT and Secrets.Number(rawT) or nil
+    local l = okL and Secrets.Number(rawL) or nil
+    if not r or not t or not l then return false end
+    local ui = _G.UIParent
+    if not ui then return false end
+    local okW, rawW = pcall(tip.GetWidth, tip)
+    local okH, rawH = pcall(tip.GetHeight, tip)
+    local w = (okW and Secrets.Number(rawW)) or 0
+    local h = (okH and Secrets.Number(rawH)) or 0
+    if Secrets.IsSecret(w) then w = 0 end
+    if Secrets.IsSecret(h) then h = 0 end
+    local okUW, rawUW = pcall(ui.GetWidth, ui)
+    local okUH, rawUH = pcall(ui.GetHeight, ui)
+    local uiW = (okUW and Secrets.Number(rawUW)) or 0
+    local uiH = (okUH and Secrets.Number(rawUH)) or 0
+    local off = OFFSET * (Media:Mult() or 1)
+
+    -- owner 在右半边（团队框/小地图那一带）就往左放，否则往右放。
+    local toLeft = uiW > 0 and (r > uiW * 0.5)
+    local x0 = toLeft and (l - off - w) or (r + off)
+    local y0 = t - h
+    if uiW > 0 then
+        if x0 + w > uiW then x0 = uiW - w end
+        if x0 < 0 then x0 = 0 end
+    end
+    if uiH > 0 then
+        if y0 + h > uiH then y0 = uiH - h end
+        if y0 < 0 then y0 = 0 end
+    end
+
+    local kx, ky = math.floor(x0 * 10), math.floor(y0 * 10)
+    local kw, kh = math.floor(w * 10), math.floor(h * 10)
+    local ck = cursorKey
+    if type(ck) == "table" and ck[1] == kx and ck[2] == ky and ck[3] == kw
+        and ck[4] == kh and ck[5] == -1 then      -- 第 5 位 = -1 标记"这一份贴的是 owner，不是光标"
+        return true
+    end
+    if type(ck) ~= "table" then ck = {} cursorKey = ck end
+    ck[1], ck[2], ck[3], ck[4], ck[5] = kx, ky, kw, kh, -1
+    SetAnchor(tip, "BOTTOMLEFT", ui, "BOTTOMLEFT", x0, y0)
+    return true
+end
+
 local function ApplyPlacement(tip)
     if mode == "off" then
         -- 让暴雪自己摆：记账全清，免得下次切回来时拿旧锚点当"还是我们的"去覆盖它。
@@ -396,6 +452,8 @@ local function ApplyPlacement(tip)
         if lastAnchor then anchorReclaims = anchorReclaims + 1 end
         cursorKey, mmKey = nil, nil
     end
+    -- 单位提示一律先试"贴 owner"：读不到几何（受保护 / 机密）再退回光标。
+    if IsUnitTooltip(tip) and PlaceNearOwner(tip) then return end
     if mode == "cursor" then
         PlaceCursor(tip)
     elseif mode == "minimap" then
