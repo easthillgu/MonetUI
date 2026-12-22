@@ -1256,8 +1256,43 @@ local function SuppressHealthBar(on)
     end
 end
 
+--- 即时通道：钩暴雪的"默认锚点"漏斗 `GameTooltip_SetDefaultAnchor`（EllesmereUI 的做法，
+--- `EUI_BlizzardSkin_TooltipAnchor.lua:175`）。单位框 / 世界对象 / 动作按钮这些"默认锚定"的提示
+--- 全都从这个全局函数过，所以在它后面补一次摆位，等于**在暴雪写完锚点的同一拍**接管 ——
+--- 不用等我们的每帧那拍，也就不会出现"暴雪摆在小地图那一带、我们要下一帧才纠正"的一帧空窗。
+--- 三条纪律（AGENTS 的受控 post-hook）：①只写锚点，不碰数据 / 不比较机密值；
+--- ②模块关掉（mode=off）立刻 no-op；③owner 是 forbidden 就完全放行给暴雪 ——
+--- 拿 forbidden 框去 SetOwner 会直接抛 "forbidden object from code tainted by an AddOn"。
+local anchorHooked = false
+
+local function OnDefaultAnchor(tooltip, parent)
+    if mode ~= "cursor" and mode ~= "minimap" then return end
+    local tip = tooltip or _G.GameTooltip
+    if not tip or tip ~= _G.GameTooltip then return end   -- 替身 tooltip（LIKE_GLOBAL_GAMETOOLTIP）不接管
+    if parent then
+        local okF, fn = pcall(function() return parent.IsForbidden end)
+        if okF and type(fn) == "function" then
+            local okR, forbidden = pcall(fn, parent)
+            if okR and forbidden then
+                Skipped("owner forbidden（放行给暴雪）")
+                return
+            end
+        end
+    end
+    ApplyPlacement(tip)
+end
+
+local function InstallAnchorHook()
+    if anchorHooked then return end
+    if type(_G.GameTooltip_SetDefaultAnchor) ~= "function" then return end
+    if type(_G.hooksecurefunc) ~= "function" then return end
+    anchorHooked = true
+    _G.hooksecurefunc("GameTooltip_SetDefaultAnchor", OnDefaultAnchor)
+end
+
 local function Install()
     SuppressHealthBar(true)
+    InstallAnchorHook()
     if not kindByType then kindByType = BuildKindMap() end
     RegisterProcessor()
     SyncJobs()

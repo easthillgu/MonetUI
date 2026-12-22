@@ -895,19 +895,67 @@ local function Restricted()
     return InCombat()
 end
 
---- Park 的第二段（关鼠标 + 移出屏幕）：受限窗口里会被无声拒绝，而 parked 一旦置位就再没有人来补。
+--- Park 的第二段（关鼠标 + 藏起来）：受限窗口里会被无声拒绝，而 parked 一旦置位就再没有人来补。
 --- 所以战斗里只做 alpha（不受保护），几何记进弱键账，脱战后由 `ns:AfterCombat` 与静音 ticker 各补一次（两边都幂等）。
 local geometryPending = setmetatable({}, { __mode = "k" })
 
+--- 隐藏沉箱：**换父**（EllesmereUI 口径，`EllesmereUIRaidFrames.lua:933-984`）。
+--- 为什么不用"alpha 0 + 锚点搬到屏幕外"：那个方案的正确性完全押在"锚点不被别人改写"上，
+--- 而 EditMode 的 `ApplySystemAnchor` 每次进副本 / 换区都会重贴锚点 —— 顶回来之后 alpha 0 还在，
+--- 框就变成"看不见但吃鼠标"的一块，鼠标扫过右下角（本 UI 的小地图就在那儿）会跳出队友提示。
+--- 换父之后这条因果链断掉：祖先隐藏 ⇒ 子树既不可见、也收不到鼠标，EditMode 怎么改锚点都无所谓。
+local parkSink
+local originalParent = setmetatable({}, { __mode = "k" })
+
+local function GroupSink()
+    if parkSink then return parkSink end
+    if type(CreateFrame) ~= "function" then return nil end
+    local ok, frame = pcall(CreateFrame, "Frame", "MonetUIGroupParkSink", _G.UIParent)
+    if not ok or not frame then return nil end
+    pcall(frame.SetAllPoints, frame, _G.UIParent)
+    pcall(frame.EnableMouse, frame, false)
+    pcall(frame.Hide, frame)
+    parkSink = frame
+    return parkSink
+end
+
+--- 把根框挪到沉箱底下。**受保护框的 SetParent 在战斗中会被拒**，所以调用方必须先过 `Restricted()`。
+--- @return boolean 是否已经处于"沉箱底下"
+local function DetachToSink(frame)
+    local sink = GroupSink()
+    if not sink then return false end
+    local okP, parent = pcall(frame.GetParent, frame)
+    if not okP then return false end
+    if parent == sink then return true end
+    if not originalParent[frame] then originalParent[frame] = parent or false end
+    if type(frame.SetParent) ~= "function" then return false end
+    local okS = pcall(frame.SetParent, frame, sink)
+    return okS == true
+end
+
+--- 把根框还回原来的父帧（模块关掉 / 恢复暴雪框时用）。
+local function Reattach(frame)
+    local prior = originalParent[frame]
+    if not prior then return true end
+    if Restricted() then return false end
+    pcall(frame.SetParent, frame, prior)
+    originalParent[frame] = nil
+    return true
+end
+
 local function ParkGeometry(frame)
     if not frame then return end
+    -- 1. 换父到隐藏沉箱（真正的"看不见 + 不吃鼠标"）。
+    local detached = DetachToSink(frame)
+    -- 2. 兜底：沉箱建不出来 / 换父被拒时，仍旧关鼠标（alpha 由 Park/静音 ticker 负责）。
+    if type(frame.EnableMouse) == "function" then pcall(frame.EnableMouse, frame, false) end
+    if frame.EnableMouseMotion then pcall(frame.EnableMouseMotion, frame, false) end
+    -- 3. 锚点也顺手压平：给"沉箱建不出来"的那条退路留一个不占屏幕的位置（幂等、代价为零）。
     if type(frame.ClearAllPoints) == "function" then pcall(frame.ClearAllPoints, frame) end
     if type(frame.SetPoint) == "function" then
         pcall(frame.SetPoint, frame, "TOPLEFT", "UIParent", "BOTTOMRIGHT", 1, -1)
     end
-    if type(frame.EnableMouse) == "function" then pcall(frame.EnableMouse, frame, false) end
-    if frame.EnableMouseMotion then pcall(frame.EnableMouseMotion, frame, false) end
-    geometryPending[frame] = nil
+    if detached then geometryPending[frame] = nil end
 end
 
 --- 补做所有"只做了 alpha"的 Park。返回 false = 还在受限窗口里，留队重试。
@@ -973,6 +1021,7 @@ local function FlushShowPending()
     if Restricted() then return false end
     for frame in pairs(showPending) do
         showPending[frame] = nil
+        Reattach(frame)              -- 换父被拒的那一瞬记过账：这里还回原父帧
         pcall(frame.Show, frame)
         -- 归还时要把子框鼠标也开回来（刚才受限窗口里 MuteTree 整段跳过了）。
         MuteChildren(frame, true)
@@ -983,7 +1032,7 @@ end
 local function Unpark(frame)
     if not frame or not parked[frame] then return end
     parked[frame] = nil
-    geometryPending[frame] = nil   -- 还回去了就别再把它搬出屏幕
+    geometryPending[frame] = nil   -- 还回去了就别再把它搬进沉箱
     pcall(frame.SetAlpha, frame, 1)
     if Restricted() then
         showPending[frame] = true
@@ -992,6 +1041,7 @@ local function Unpark(frame)
         end
         return
     end
+    Reattach(frame)
     pcall(frame.Show, frame)
 end
 
@@ -1271,8 +1321,22 @@ local function ParkRows()
                 local v = okL and Secrets.Number(rawL) or nil
                 if v then left = ("%.0f"):format(v) end
             end
-            rows[#rows + 1] = ("  %-26s parked=%s｜alpha=%s｜锚点=%s（%s 个）｜left=%s｜判定丢了 %d 次"):format(
-                name, tostring(parked[f] == true), alpha and ("%.2f"):format(alpha) or "读不出",
+            local parentName = "读不出"
+            if type(f.GetParent) == "function" then
+                local okP, p = pcall(f.GetParent, f)
+                if okP then
+                    if p == parkSink then
+                        parentName = "沉箱(MonetUIGroupParkSink)"
+                    elseif p and type(p.GetName) == "function" then
+                        local okN2, pn = pcall(p.GetName, p)
+                        parentName = (okN2 and pn) or "（无名）"
+                    else
+                        parentName = p and "（无名）" or "nil"
+                    end
+                end
+            end
+            rows[#rows + 1] = ("  %-26s 父帧=%s｜parked=%s｜alpha=%s｜锚点=%s（%s 个）｜left=%s｜判定丢了 %d 次"):format(
+                name, parentName, tostring(parked[f] == true), alpha and ("%.2f"):format(alpha) or "读不出",
                 pt, n, left, repress[name] or 0)
         end
     end
