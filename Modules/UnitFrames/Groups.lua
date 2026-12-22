@@ -1244,6 +1244,60 @@ local function ReassertParkedGeometry()
     end
 end
 
+--- 每个根框的现状（一行一条）。诊断命令与自动落盘共用这一份，免得两处各写一遍而语义漂移。
+local function ParkRows()
+    local rows = {}
+    for _, name in ipairs(MUTE_ROOTS) do
+        local f = _G[name]
+        if not f then
+            rows[#rows + 1] = ("  %-26s 不存在（LoD 还没加载）"):format(name)
+        else
+            local okA, rawA = pcall(f.GetAlpha, f)
+            local alpha = okA and Secrets.Number(rawA) or nil
+            local n, pt = "?", "读不出"
+            if type(f.GetNumPoints) == "function" then
+                local okN, rawN = pcall(f.GetNumPoints, f)
+                if okN then n = tostring(Secrets.Number(rawN) or "?") end
+            end
+            if type(f.GetPoint) == "function" then
+                local okP, p, r, rp = pcall(f.GetPoint, f, 1)
+                if okP and p and not Secrets.IsSecret(p) and not Secrets.IsSecret(rp) then
+                    pt = tostring(p) .. "→" .. tostring(rp)
+                end
+            end
+            local left = "读不出"
+            if type(f.GetLeft) == "function" then
+                local okL, rawL = pcall(f.GetLeft, f)
+                local v = okL and Secrets.Number(rawL) or nil
+                if v then left = ("%.0f"):format(v) end
+            end
+            rows[#rows + 1] = ("  %-26s parked=%s｜alpha=%s｜锚点=%s（%s 个）｜left=%s｜判定丢了 %d 次"):format(
+                name, tostring(parked[f] == true), alpha and ("%.2f"):format(alpha) or "读不出",
+                pt, n, left, repress[name] or 0)
+        end
+    end
+    return rows
+end
+
+--- 停靠现状落盘（每 15 秒、只在变化时写）：进副本被 EditMode 顶回去这件事，
+--- 报障方不需要在场取证 —— 玩一趟 + /reload，读 WTF 的 `groupParkAuto` 就知道。
+local parkSig, parkTick = nil, 0
+local function PersistPark()
+    local ok, db = pcall(function() return ns:DB() end)
+    if not ok or type(db) ~= "table" then return end
+    local rows = ParkRows()
+    local sig = table.concat(rows, "\n")
+    if sig == parkSig then return end
+    parkSig = sig
+    db.groupParkAuto = {
+        when  = (_G.date and _G.date("%Y-%m-%d %H:%M:%S")) or nil,
+        inRaid = (_G.IsInRaid and _G.IsInRaid()) and true or false,
+        inGroup = (_G.IsInGroup and _G.IsInGroup()) and true or false,
+        inst = (_G.IsInInstance and _G.IsInInstance()) and true or false,
+        rows  = rows,
+    }
+end
+
 local function StartMuteTicker()
     StopMuteTicker()
     if type(ns.Scheduler) ~= "table" or type(ns.Scheduler.Every) ~= "function" then return end
@@ -1253,6 +1307,9 @@ local function StartMuteTicker()
         -- 停靠复核**每拍都做**（脏标记那套管的是"子件鼠标"，管不了"锚点被暴雪顶回去"）。
         -- 受限窗口里不写受保护几何，留着解禁后由这里补。
         if not Restricted() then ReassertParkedGeometry() end
+        -- 停靠现状落盘：15 拍一次（≈15 秒），写盘自带"内容没变就不写"的门。
+        parkTick = parkTick + 1
+        if parkTick >= 15 then parkTick = 0; PersistPark() end
         if not muteDirty and slow < MUTE_SLOW then return end
         -- 受限窗口里 SetAlpha / EnableMouse 都会被拒（受保护框），扫了白扫 + 刷日志；脏标记留着，脱战后那一拍补做。
         if Restricted() then return end
@@ -1763,35 +1820,8 @@ M.FrameHeight = FrameHeight
 --- 屏幕右下角、小地图那一带，悬停那片空白就跳出队友提示）。
 local function ParkReport()
     ns:Print("[mui groupframes] 被藏起来的暴雪组队框：")
-    for _, name in ipairs(MUTE_ROOTS) do
-        local f = _G[name]
-        if not f then
-            ns:Print(("  %-26s 不存在（LoD 还没加载）"):format(name))
-        else
-            local okA, rawA = pcall(f.GetAlpha, f)
-            local alpha = okA and Secrets.Number(rawA) or nil
-            local n, pt = "?", "读不出"
-            if type(f.GetNumPoints) == "function" then
-                local okN, rawN = pcall(f.GetNumPoints, f)
-                if okN then n = tostring(Secrets.Number(rawN) or "?") end
-            end
-            if type(f.GetPoint) == "function" then
-                local okP, p, r, rp = pcall(f.GetPoint, f, 1)
-                if okP and p and not Secrets.IsSecret(p) and not Secrets.IsSecret(rp) then
-                    pt = tostring(p) .. "→" .. tostring(rp)
-                end
-            end
-            local left = "读不出"
-            if type(f.GetLeft) == "function" then
-                local okL, rawL = pcall(f.GetLeft, f)
-                local v = okL and Secrets.Number(rawL) or nil
-                if v then left = ("%.0f"):format(v) end
-            end
-            ns:Print(("  %-26s parked=%s｜alpha=%s｜锚点=%s（%s 个）｜left=%s｜判定丢了 %d 次"):format(
-                name, tostring(parked[f] == true), alpha and ("%.2f"):format(alpha) or "读不出",
-                pt, n, left, repress[name] or 0))
-        end
-    end
+    local rows = ParkRows()
+    for i = 1, #rows do ns:Print(rows[i]) end
     ns:Print("  判读：锚点变成非 TOPLEFT→BOTTOMRIGHT(UIParent) 或 left 落回屏幕内 = 被 EditMode 顶回去了（透明但可能吃鼠标）。")
 end
 

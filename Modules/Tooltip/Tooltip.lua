@@ -79,6 +79,40 @@ local function Skipped(reason)
     lastSkip = reason
 end
 
+--- 自检账本的落盘节拍（ms）。值不大不小：太密是白写盘，太疏会漏掉"刚发生就 /reload"。
+local DIAG_INTERVAL_MS = 15000
+local diagJob, diagSig
+
+--- 把"为什么没摆位 / 摆到哪"写进 `MonetUIDB.tooltipAuto`（SavedVariables 随 /reload 落盘）。
+--- 只在内容变化时写：正常游戏不会每 15 秒改一次账本。
+local function PersistDiag()
+    local ok, db = pcall(function() return ns:DB() end)
+    if not ok or type(db) ~= "table" then return end
+    local skips, sig = {}, {}
+    for reason, count in pairs(skipLedger) do
+        skips[#skips + 1] = reason .. " ×" .. count
+        sig[#sig + 1] = reason .. count
+    end
+    table.sort(skips)
+    table.sort(sig)
+    local signature = table.concat(sig, "|") .. "|" .. tostring(mode) .. "|"
+        .. tostring(lastSkip) .. "|" .. tostring(anchorReclaims) .. "|" .. tostring(panelFallbacks)
+        .. "|" .. tostring(placeJob ~= nil) .. "|" .. tostring(lastAnchor and lastAnchor.point)
+    if signature == diagSig then return end
+    diagSig = signature
+    db.tooltipAuto = {
+        when          = (_G.date and _G.date("%Y-%m-%d %H:%M:%S")) or nil,
+        mode          = mode,
+        lastSkip      = lastSkip,
+        skips         = skips,
+        anchorReclaims = anchorReclaims,
+        panelFallbacks = panelFallbacks,
+        placeJob      = placeJob ~= nil,
+        lastAnchor    = lastAnchor and (tostring(lastAnchor.point) .. "→" .. tostring(lastAnchor.relPoint)
+            .. (" %.0f,%.0f"):format(lastAnchor.x, lastAnchor.y)) or nil,
+    }
+end
+
 -- ============================================================================
 -- 设置（键：anchor / enrich / idsByAlt / neutralText，面板与 /mui 都走这里）
 -- ============================================================================
@@ -975,6 +1009,19 @@ local function InUse(tip)
     return ok and owner ~= nil
 end
 
+--- owner 的 alpha（读不出返回 nil）。用途：识别**"看不见却在吃鼠标"的幽灵框**。
+--- 本 UI 把暴雪的队伍/团队框压成 alpha 0 并搬到屏幕外；一旦 EditMode 把锚点顶回去（进副本 / 换区），
+--- 那块地方就变成"空白但能悬停"，鼠标扫过去会跳出队友提示 —— 玩家看到的就是
+--- "提示出现在小地图那一带"。alpha 0 的 owner 上开出来的提示一律不当真（见 PlaceTick）。
+local function OwnerAlpha(tip)
+    if not tip or type(tip.GetOwner) ~= "function" then return nil end
+    local ok, owner = pcall(tip.GetOwner, tip)
+    if not ok or not owner or type(owner.GetAlpha) ~= "function" then return nil end
+    local okA, raw = pcall(owner.GetAlpha, owner)
+    if not okA then return nil end
+    return Secrets.Number(raw)
+end
+
 --- **唯一的"现在就画"入口**：暴雪回调、Alt 起落、开关变化、兜底扫描都走它。
 --- 顺序要紧：暴雪是 `SetOwner → 摆锚点 + Show → 填数据`，所以 post-call 到达时提示框**已经可见**，
 --- 而每帧那路还没来得及置上升沿 —— 若这里只看 `wasShown`，即时那一路在"第一次悬停"上
@@ -1024,6 +1071,16 @@ local function PlaceTick()
             wasShown = false
             Reset(tip)
         end
+        return
+    end
+
+    -- 幽灵框守卫：owner 全透明 ⇒ 这块地方看不见却在吃鼠标（暴雪队伍/团队框被 EditMode 顶回去后的样子）。
+    -- 这种提示一秒钟都不该出现：玩家只是在扫鼠标，不该跳出队友信息。
+    -- 只认"读得出且 = 0"这一档，读不出（nil）不动手，免得把正常提示误杀。
+    if OwnerAlpha(tip) == 0 then
+        pcall(tip.Hide, tip)
+        if wasShown then wasShown = false; Reset(tip) end
+        Skipped("owner 全透明（幽灵框）")
         return
     end
 
@@ -1172,6 +1229,16 @@ local function SyncJobs()
     elseif contentJob then
         ns.Scheduler:Unregister(contentJob)
         contentJob = nil
+    end
+
+    -- 自检账本落盘（15 秒一次、只在有变化时写）：报障不需要人在场，
+    -- 玩一趟 + /reload 之后直接读 WTF 里的 `tooltipAuto` 就能知道"为什么没摆位"。
+    -- 模块关掉时整条摘掉（零成本哲学：off = 不注册）。
+    if needFrame or needContent then
+        if not diagJob then diagJob = ns.Scheduler:Every(DIAG_INTERVAL_MS, PersistDiag, "提示框:自检落盘") end
+    elseif diagJob then
+        ns.Scheduler:Unregister(diagJob)
+        diagJob = nil
     end
 
     SetModifierWatch(needContent)
