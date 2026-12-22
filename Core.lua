@@ -644,10 +644,32 @@ function ns:DevPrint(message)
 end
 
 --- The saved variable table, always a table.
+--- 已退役的设置键：模块删了，老存档里还躺着 —— 登录后第一次取 db 时就清掉，别让死数据常驻。
+-- 只列**确定没有任何代码再读**的顶层键。`mover` / `share` 这类"不在 DEFAULTS 里的活键"绝不能写进来。
+-- 想加一条：先确认全仓 grep 不到读取点，再写进这张表，并在提交信息里写理由。
+local RETIRED_KEYS = { shifter = true }
+
+local purgedRetired = false
+local function PurgeRetired(db)
+    if purgedRetired or type(db) ~= "table" then return end
+    purgedRetired = true
+    local removed
+    for key in pairs(RETIRED_KEYS) do
+        if db[key] ~= nil then
+            db[key] = nil
+            removed = removed and (removed .. " " .. key) or key
+        end
+    end
+    if removed and type(ns.DevPrint) == "function" then
+        ns:DevPrint("已从存档清掉退役的设置：" .. removed .. "。")
+    end
+end
+
 function ns:DB()
     if type(_G.MonetUIDB) ~= "table" then
         _G.MonetUIDB = {}
     end
+    PurgeRetired(_G.MonetUIDB)
     return _G.MonetUIDB
 end
 
