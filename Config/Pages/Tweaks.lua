@@ -35,6 +35,14 @@ SimpleConfig:AddPage({ key = "tweaks", title = "控制台优化", build = functi
         end
 
         Hint(content, row, "打开写入预设值；关闭时恢复插件记录的原值，你中途改过的值不会被覆盖。新存档默认开启；不存在或拒写的项见 /mui tweaks status。")
+
+        -- 清雾不是一条静态 CVar（静态写 volumeFogLevel 清不掉已经长出来的雾，得靠抖动），
+        -- 所以不在上面那张 TWEAKS 表里；这里给一个开关，档位用命令调。
+        Group(content, row, "雾效")
+        MakeCheckbox(content, "清地形雾（雾区不再长出来，远处更通透）", row(T.rowH),
+            function() return tweaks:FogPulse() > 0 end,
+            function(value) tweaks:SetFogPulse(value and 2 or 0) end)
+        Hint(content, row, "机制：每隔几帧翻转一次 volumeFogLevel，让客户端不断丢弃已积累的雾；读图后 3 秒才起表。档位：/mui tweaks fog 1|2|4（1 最彻底、4 最省），关：/mui tweaks fog 0")
         EndPage()
     end
     end })

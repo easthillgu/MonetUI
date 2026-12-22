@@ -43,7 +43,10 @@ local TWEAKS = {
     -- 实测：RenderScale = 1（1:1 像素映射）时这条**完全无效** —— ResampleAlwaysSharpen 只在发生重采样
     -- （渲染比例 < 100%）时才起作用；留着是因为它仍对「渲染比例拉低」的配置有用，标签必须说实话。
     { key = "sharpen",     cvar = "ResampleAlwaysSharpen",                 value = "1", label = "画面锐化（仅渲染比例 <100% 时有效）" },
-    { key = "noWeather",   cvar = "weatherDensity",                        value = "0", label = "关闭雨雪天气（画面干净、帧数更稳）" },
+    { key = "noWeather",   cvar = "weatherDensity",                        value = "0", label = "关闭雨雪天气（画面干净、帧数更稳）",
+      -- 团队/副本那条是分开的 CVar（机制抄自 Fogger 的 WEATHER 表，只取名字不取代码）：
+      -- 只写 weatherDensity 时，副本里照样下雪 —— 两条一起管才叫"关天气"。
+      extra = { "RAIDweatherDensity" } },
     -- 实机判例（2026-12-20 · 1.60.1 / 71542）：`particleDensity=0` 不是"粒子少一点"而是**全灭** ——
     -- 火雨 / 毒圈 / 暴风雪这类地面范围法术特效整片消失，玩家只看到"放了技能地上什么都没有"，
     -- 而 projectedTextures=1、法术密度=2 都还是正常值，按旧的排查顺序永远怀疑不到它。
@@ -512,12 +515,171 @@ function M:RestoreToDefault()
     return n
 end
 
+-- =====================================================================
+-- 清雾：`volumeFogLevel` 脉冲（机制借自 Fogger，只取机制、不取代码）
+-- =====================================================================
+-- 两件事要分清（这是本项目里最容易搞混的一处）：
+--   `volumefog`      = 体积雾**总开关**，静态写 0 就够 —— TWEAKS 里的 `noFog` 管它；
+--   `volumeFogLevel` = 雾的**密度档位**。静态写 0 之后，屏幕上已经长出来的雾**不会消失**
+--                      （客户端只在雾区重算时才更新）；而只要这个值**发生变化**，客户端就会把
+--                      已累积的雾丢掉重建 —— 所以真正的"关雾气"是**每 N 帧在 0/1 之间抖一下**，
+--                      雾就一直长不起来（Fogger 的核心做法，N = 1 最彻底、4 最省）。
+-- 我们只做这一条（Fogger 另外那些图形开关已在 TWEAKS / PERF_PRESET 里各有归口）。
+-- 写入用裸 `C_CVar.SetCVar`：这是**每 1–4 帧一次**的高频写入，走 WriteCVar 的写后复验/账本
+-- 既没意义又会把账本刷满；只在这一处、只写这一个 CVar，且值只有 "0"/"1"。
+local FOG_CVAR = "volumeFogLevel"
+local FOG_STEPS = { [0] = true, [1] = true, [2] = true, [4] = true }   -- 0 = 关；其余 = 每隔几帧抖一次
+-- 延迟起表：**读图期间就开始擦会把世界擦成一片黑**（Fogger 有这条判例，所以它要等读图条消失后
+-- 再重启四趟）。我们在进世界后等 3 秒再开始，够它把地形与雾区先铺好。
+local FOG_DELAY = 3
+-- 帧率太低就歇一会儿，把帧还给玩家（Fogger 的 10FPS / 3 秒 / 歇 10 秒，同一套数）。
+local FOG_SLOW_DT, FOG_SLOW_FOR, FOG_REST_FOR = 0.1, 3, 10
+
+local fogId, fogStep, fogHigh, fogFrame, fogToken = nil, nil, nil, 0, 0
+local fogSlow, fogRest = 0, 0
+
+local function FogStore()
+    local db = ns:DB()
+    if type(db) ~= "table" then return {} end
+    if type(db.tweakFog) ~= "table" then db.tweakFog = {} end
+    return db.tweakFog
+end
+
+--- 裸写（不做复验）：脉冲每拍都写一次，复验会把一次开关变成几百次读取。
+local function FogWrite(v)
+    if not (_G.C_CVar and type(_G.C_CVar.SetCVar) == "function") then return false end
+    local ok = pcall(_G.C_CVar.SetCVar, FOG_CVAR, v)
+    return ok
+end
+
+local function FogAvailable()
+    local cur = ReadCVar(FOG_CVAR)
+    if cur == nil then return false, "本客户端没有 volumeFogLevel（换 noFog 那条开关）" end
+    if Secrets.IsSecret(cur) then return false, "volumeFogLevel 读出来是机密值，不能接管" end
+    return true, tostring(cur)
+end
+
+--- 只收一个参数：Scheduler 的每帧回调给的是 elapsed（不是 SetScript 的 self, elapsed）。
+local function FogTick(elapsed)
+    if not fogStep or fogStep <= 0 then return end
+    if fogRest > 0 then fogRest = fogRest - (elapsed or 0); return end
+    if (elapsed or 0) > FOG_SLOW_DT then
+        fogSlow = fogSlow + math.min(elapsed, 0.25)   -- 一次卡顿（贴图加载）不算"这个区域重"
+        if fogSlow >= FOG_SLOW_FOR then
+            fogSlow, fogRest = 0, FOG_REST_FOR
+            local store = FogStore()
+            if store.origin ~= nil then FogWrite(store.origin) end   -- 歇的这段把雾还给玩家
+            return
+        end
+    else
+        fogSlow = 0
+    end
+    fogFrame = fogFrame + 1
+    if fogFrame % fogStep ~= 0 then return end
+    fogHigh = not fogHigh
+    FogWrite(fogHigh and "1" or "0")
+end
+
+local function FogStopTimer()
+    if fogId and ns.Scheduler and type(ns.Scheduler.Unregister) == "function" then
+        ns.Scheduler:Unregister(fogId)
+    end
+    fogId, fogStep, fogHigh, fogFrame, fogSlow, fogRest = nil, nil, nil, 0, 0, 0
+end
+
+--- 开 / 改档：step ∈ {1,2,4}；原值第一次开之前落库（跨 reload 活着）。
+--- @param delay number|nil 秒；默认等 FOG_DELAY（读图期间不擦）。
+local function FogStart(step, delay)
+    if not FOG_STEPS[step] or step == 0 then return false, "档位只能是 0 / 1 / 2 / 4" end
+    local ok, curOrWhy = FogAvailable()
+    if not ok then return false, curOrWhy end
+    local store = FogStore()
+    if store.origin == nil then store.origin = curOrWhy end
+    store.pulse = step
+
+    -- 令牌：延迟窗口里玩家又点了关 / 换档时，旧那颗定时器不能再把表挂起来。
+    fogToken = fogToken + 1
+    local token = fogToken
+    local function begin()
+        if token ~= fogToken then return end
+        fogStep, fogHigh, fogFrame, fogSlow, fogRest = step, false, 0, 0, 0
+        if not fogId and ns.Scheduler and type(ns.Scheduler.EveryFrame) == "function" then
+            fogId = ns.Scheduler:EveryFrame(FogTick, "控制台优化:清雾")
+        end
+    end
+    local wait = delay or FOG_DELAY
+    if wait > 0 and _G.C_Timer and type(_G.C_Timer.After) == "function" then
+        _G.C_Timer.After(wait, begin)
+    else
+        begin()
+    end
+    return true, ("每 %d 帧抖一次%s"):format(step, wait > 0 and ("，" .. wait .. " 秒后开始") or "")
+end
+
+--- 关：停表 + 把原值写回（Fogger 也是"停一会儿再恢复"，这里直接恢复，避免把雾冻在 0 档）。
+local function FogStop()
+    fogToken = fogToken + 1   -- 作废还没到点的延迟起表
+    FogStopTimer()
+    local store = FogStore()
+    store.pulse = 0
+    local back = store.origin
+    store.origin = nil
+    if back ~= nil then FogWrite(back) end
+    return back
+end
+
+local function FogResume(delay)
+    local store = FogStore()
+    local step = tonumber(store.pulse) or 0
+    if step == 0 then return false end
+    if not FOG_STEPS[step] then store.pulse = 0; return false end
+    return (FogStart(step, delay))
+end
+
+--- 一条读数（status / 命令共用）：当前值、档位、原值。
+function M:FogStatus()
+    local store = FogStore()
+    local step = tonumber(store.pulse) or 0
+    local cur = ReadCVar(FOG_CVAR)
+    ns:Print(("  %s 清雾(fog)      %s｜当前 %s｜%s"):format(
+        step > 0 and "|cff00ff00开|r" or "|cff808080关|r",
+        FOG_CVAR, Text(cur),
+        step > 0 and ("每 %d 帧抖一次｜原值 %s"):format(step, tostring(store.origin))
+                 or "档位 0（不动这个 CVar）"))
+    return step
+end
+
+--- 面板用：当前清雾档位（0 = 关）。
+function M:FogPulse()
+    return tonumber(FogStore().pulse) or 0
+end
+
+--- 面板用：置清雾档位（0 = 关并还原原值）。
+function M:SetFogPulse(step)
+    step = tonumber(step) or 0
+    if step == 0 then
+        FogStop()
+        return true
+    end
+    return (FogStart(step))   -- 走默认延迟：面板是游戏里点的，仍等 3 秒再擦，避免一开就花屏
+end
+
 --- 暴雪会在 reload / 进世界后重置部分 CVar，登录期那次写入不算数，所以再断言一遍；顺序 Apply（开关）→ AlignVision（快照）。
 function M:RegisterEvents()
     if type(ns.EventBus) ~= "table" or type(ns.EventBus.Register) ~= "function" then return end
     ns.EventBus:Register("PLAYER_ENTERING_WORLD", function()
         self:Apply()
         self:AlignVision()
+        -- 换区域 / 过读图会重建雾区：清雾表要按"读图完 3 秒后"重新起，否则进新地图又是满眼雾。
+        FogResume(FOG_DELAY)
+    end)
+    -- 退出时把雾档位写回原值：脉冲把 volumeFogLevel 抖到 0/1 的哪一半是不确定的，
+    -- 若原样落盘，玩家下次进游戏（或干脆停用插件）看到的就是一次"我们自己写的值"。
+    ns.EventBus:Register("PLAYER_LOGOUT", function()
+        local store = FogStore()
+        if (tonumber(store.pulse) or 0) > 0 and store.origin ~= nil then
+            FogWrite(store.origin)
+        end
     end)
 end
 
@@ -558,12 +720,17 @@ function M:Initialize()
     -- ② 必须在 stuck 检查之后 —— 否则快照把值一写，这条诊断就被自己抹掉（"开关关但值没还原"是查灰屏的关键信号）。
     -- AlignVision 定义在文件后半，这里走 self: 表查找，不会踩「引用了还没声明的 local」。
     self:AlignVision()
+
+    -- 清雾脉冲：存档说开着就把表重新挂起来（reload 会丢 OnUpdate，CVar 值也停在抖到的那一半）。
+    FogResume()
 end
 
 function M:SetEnabled(value)
     if value then
         self:Apply()
+        FogResume()
     else
+        FogStop()
         self:RestoreAll()
     end
 end
@@ -827,7 +994,32 @@ function M:HandleCommand(rest)
         return true
     end
 
+    if arg == "fog" then
+        local flag = string.match(value or "", "^(%S+)$")
+        if flag == nil then
+            self:FogStatus()
+            ns:Print("用法：/mui tweaks fog 1|2|4（1 最彻底 / 4 最省）｜fog 0 关掉并还原")
+            return true
+        end
+        local step = tonumber(flag)
+        if step == nil or not FOG_STEPS[step] then
+            ns:Print("用法：/mui tweaks fog 0|1|2|4")
+            return true
+        end
+        if step == 0 then
+            local back = FogStop()
+            ns:Print("清雾：已关。" .. (back ~= nil and ("volumeFogLevel 已还原成 " .. tostring(back))
+                or "（没记过原值，不动它）"))
+            return true
+        end
+        local ok, why = FogStart(step)
+        ns:Print(ok and ("清雾：已开，" .. tostring(why) .. "。地形雾会一直长不出来（远处会显得更通透）。")
+                     or ("清雾：没开成 —— " .. tostring(why)))
+        return true
+    end
+
     if arg == "restore" then
+        FogStop()   -- 脉冲也得停：否则「全部还原」之后每几帧又被我们写一次
         local n = self:RestoreToDefault()
         ns:Print(("已把控制台优化全部推回原值（%d 条写成功）。"):format(n))
         ns:Print("  记过原值的还原成你原来的值；没记账的（旧版写过的）还原成客户端默认值。")
@@ -846,7 +1038,12 @@ function M:HandleCommand(rest)
         for i = 1, #TWEAKS do
             self:Settings()[TWEAKS[i].key] = on
         end
-        if on then self:Apply() else self:RestoreAll() end
+        if on then
+            self:Apply()
+        else
+            FogStop()
+            self:RestoreAll()
+        end
         ns:Print(on and ("控制台优化：" .. tostring(#TWEAKS) .. " 条全部打开。")
                       or ("控制台优化：" .. tostring(#TWEAKS) .. " 条全部关闭并还原。"))
         return true
@@ -964,7 +1161,9 @@ function M:HandleCommand(rest)
                     on, t.key, t.cvar, Text(ReadCVar(t.cvar)), rec.note or "-"))
             end
         end
+        self:FogStatus()
         ns:Print("开关：/mui tweaks set <key> 1|0（如 /mui tweaks set noFog 1）")
+        ns:Print("地形雾清不掉（noFog 只管体积雾）：/mui tweaks fog 1（1/2/4 = 每几帧擦一次，0 = 关）")
         ns:Print("画面发灰/发白：/mui tweaks vision（当前值 vs 默认值，只读）")
         ns:Print("默认画面：/mui tweaks defaults　｜　把当前画面记为默认：/mui tweaks snapshot")
         return true
