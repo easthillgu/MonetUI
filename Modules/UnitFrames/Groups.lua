@@ -2232,4 +2232,24 @@ function M:HandleCommand(rest)
     return true
 end
 
+--- 这个框（或它的某个祖先）是不是"被我们停靠掉的暴雪队伍/团队框"？
+--- **给 Tooltip 模块用**（`Modules/Tooltip/Tooltip.lua` 的幽灵框守卫）：从停靠框上开出来的提示
+--- 一律是幽灵（那块地方看不见却在吃鼠标）。为什么要这条：原来的守卫只认"owner 的 alpha 读得出且 = 0"，
+--- 而实例里 `GetAlpha()` 常常是**机密值**（`Secrets.Number` 拿不到 → 判不出来 → 提示照出）。
+--- 2026-12-22 报障「小地图下方仍然露出队友提示」就是从这个缺口漏出去的。
+function M:IsParkedOwner(frame)
+    if not frame then return false end
+    local sink = parkSink
+    local node = frame
+    for _ = 1, 8 do
+        if not node then return false end
+        if sink and node == sink then return true end
+        if parked[node] then return true end
+        local okP, parent = pcall(node.GetParent, node)
+        if not okP then return false end
+        node = parent
+    end
+    return false
+end
+
 ns:Register("GroupFrames", M)

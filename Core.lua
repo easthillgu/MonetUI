@@ -1399,7 +1399,7 @@ local DEV_SUBCOMMANDS = {
     infobar     = { diagnose=true, diag=true, probe=true },
     minimap     = { diagnose=true, diag=true, probe=true, menu=true, near=true, buttons=true, collect=true },
     nameplates  = { diagnose=true, diag=true, probe=true, siblings=true, cvars=true },
-    tooltip     = { diagnose=true, diag=true, probe=true },
+    tooltip     = { diagnose=true, diag=true, probe=true, owners=true, owner=true },
     buffframe   = { probe=true, diag=true, diagnose=true },
     groupframes = { status=true, auras=true, aura=true, ready=true },
 }

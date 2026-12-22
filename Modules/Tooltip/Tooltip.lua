@@ -74,6 +74,12 @@ local typeLedgerN = 0
 --- 「这一拍为什么没写」，它只在这条路径里知道。记在 diag 落盘里，玩一趟回来就能读。
 local skipLedger, lastSkip = {}, nil
 
+--- 最近开过 / 被毙掉的提示 owner（环形 8 条）：报障"提示出现在 XX 位置"时，
+--- 要回答的是"这个提示是谁开的"。自动记账，不必人正好在悬停的那一刻 —— 复现一次就够。
+--- **必须声明在这里**（`PersistDiag` 之前）：Lua 5.1 里后置的 local 会让前面的函数体
+--- 把名字解析成全局 nil（AGENTS 记过的坑）。
+local ownerLog = {}
+
 local function Skipped(reason)
     skipLedger[reason] = (skipLedger[reason] or 0) + 1
     lastSkip = reason
@@ -95,9 +101,12 @@ local function PersistDiag()
     end
     table.sort(skips)
     table.sort(sig)
+    local owners = {}
+    for i = 1, #ownerLog do owners[i] = ownerLog[i] end
     local signature = table.concat(sig, "|") .. "|" .. tostring(mode) .. "|"
         .. tostring(lastSkip) .. "|" .. tostring(anchorReclaims) .. "|" .. tostring(panelFallbacks)
         .. "|" .. tostring(placeJob ~= nil) .. "|" .. tostring(lastAnchor and lastAnchor.point)
+        .. "|" .. table.concat(owners, "‖")
     if signature == diagSig then return end
     diagSig = signature
     db.tooltipAuto = {
@@ -110,6 +119,7 @@ local function PersistDiag()
         placeJob      = placeJob ~= nil,
         lastAnchor    = lastAnchor and (tostring(lastAnchor.point) .. "→" .. tostring(lastAnchor.relPoint)
             .. (" %.0f,%.0f"):format(lastAnchor.x, lastAnchor.y)) or nil,
+        owners        = owners,
     }
 end
 
@@ -1046,6 +1056,68 @@ local function Reset(tip)
     lastPayload[tip] = nil
 end
 
+--- owner 是暴雪队伍 / 团队框的名字族（模块一关、换父失败时也拦得住，不依赖 Groups 的旁表）。
+local PARKED_NAME = {
+    "CompactPartyFrame", "CompactRaidFrame", "PartyFrame", "PartyMemberFrame",
+}
+
+--- owner 的"幽灵"判定缓存：每帧都会问一次，owner 没换就不重算（父链最多 8 跳 × pcall）。
+local parkedVerdict, parkedOwner
+
+--- 这个 owner 是不是"我们停靠掉的暴雪队伍框"（= 看不见却在吃鼠标的那一类）。
+--- 两条判据取并集：① Groups 的沉箱旁表（最准，`M:IsParkedOwner`）；② 名字族（模块关掉也能兜住）。
+local function OwnerParked(tip)
+    if not tip or type(tip.GetOwner) ~= "function" then return false end
+    local okO, owner = pcall(tip.GetOwner, tip)
+    if not okO then return false end
+    if owner == parkedOwner then return parkedVerdict end
+
+    parkedOwner = owner
+    parkedVerdict = false
+    if not owner then return false end
+
+    local groups = ns.GetModule and ns:GetModule("GroupFrames")
+    if groups and type(groups.IsParkedOwner) == "function" then
+        local okP, verdict = pcall(groups.IsParkedOwner, groups, owner)
+        if okP and verdict then
+            parkedVerdict = true
+            return true
+        end
+    end
+
+    local okN, name = pcall(owner.GetName, owner)
+    if okN and type(name) == "string" and Secrets.CanRead(name) then
+        for i = 1, #PARKED_NAME do
+            if string.find(name, PARKED_NAME[i], 1, true) then
+                parkedVerdict = true
+                return true
+            end
+        end
+    end
+    return false
+end
+
+--- 最近开过 / 被毙掉的提示 owner（环形 8 条）：报障"提示出现在 XX 位置"时，
+--- 要回答的是"这个提示是谁开的"。自动记账，不必人正好在悬停的那一刻 —— 复现一次就够。
+local function NoteOwnerTip(tip, why)
+    local name = "(无)"
+    if tip and type(tip.GetOwner) == "function" then
+        local okO, owner = pcall(tip.GetOwner, tip)
+        if okO and owner then
+            local okN, n = pcall(owner.GetName, owner)
+            if okN and type(n) == "string" and Secrets.CanRead(n) and n ~= "" then
+                name = n
+            else
+                name = "(无名) " .. tostring(owner)   -- tostring 对框体是稳定的普通串
+            end
+        end
+    end
+    local entry = why .. "｜" .. name
+    if ownerLog[1] == entry then return end       -- 同一条连击只记一次
+    table.insert(ownerLog, 1, entry)
+    if #ownerLog > 8 then table.remove(ownerLog) end
+end
+
 --- 提示框此刻可见吗。**不直接 `tip:IsVisible()`**：读不出来（forbidden / 答案是机密）时
 --- 返回 `nil` 表示"不知道"，调用点自己决定保守到什么程度（见 `InUse`）。
 local function TooltipVisible()
@@ -1100,6 +1172,18 @@ local function PlaceTick()
     local tip, visible = TooltipVisible()
     if not tip then return end
 
+    -- 幽灵框守卫（第一道，按"owner 是谁"判）：owner 落在我方停靠沉箱里 / 是暴雪队伍框名族
+    -- ⇒ 这块地方看不见却在吃鼠标，提示一秒都不该出。**排在可见性判断之前**：
+    -- 实例里 `IsVisible` 与 `GetAlpha` 都可能是机密（读不出），以前那道 alpha 守卫因此判不出来，
+    -- 提示就留在屏幕上（2026-12-22 报障「小地图下方露出队友提示」）。
+    if OwnerParked(tip) then
+        NoteOwnerTip(tip, "毙掉：停靠框幽灵")
+        pcall(tip.Hide, tip)
+        if wasShown then wasShown = false; Reset(tip) end
+        Skipped("owner 是被停靠的暴雪队伍框（幽灵）")
+        return
+    end
+
     -- 战斗中禁用全部提示（美术提升配套开关，默认开）：不写 GameTooltip 的方法槽 / 脚本槽，
     -- 只在已有的每帧轮询里 Hide；战斗一结束，下一次悬停走正常流程自然出提示。
     -- 用 ns:InCombat() 单源（登录当拍 InCombatLockdown 会给假 false）。
@@ -1117,6 +1201,7 @@ local function PlaceTick()
     -- （队友提示贴在那颗按钮右边 = 右侧/小地图那一带，实机报障就是它）。
     if visible == nil then
         if InUse(tip) then
+            NoteOwnerTip(tip, "显示（可见性读不出）")
             ApplyPlacement(tip)    -- 只摆位：内容那一路不靠可见性（OnTooltipData 是暴雪的即时回调）
         else
             Skipped("可见性读不出且提示框没有 owner")
@@ -1144,6 +1229,7 @@ local function PlaceTick()
 
     if not wasShown then
         wasShown = true
+        NoteOwnerTip(tip, "显示")
         RedrawNow()          -- 上升沿：摆位 + 补内容（载荷用暴雪回调给的那份）
         return
     end
@@ -1425,6 +1511,17 @@ function M:Diagnose(verbose)
             Say("跳过摆位：" .. table.concat(parts, "｜") .. "（最近一次：" .. tostring(lastSkip) .. "）")
         end
     end
+    -- owner 账本：报障「小地图下方露出队友提示」真正要回答的是"这个提示是谁开的"。
+    -- `毙掉` 开头的那几条 = 我们从停靠框上把幽灵提示收掉了（正常现象，只有一次就够）；
+    -- `显示` 开头的是当时真出在屏幕上的提示。复现一次之后再读，不必人蹲在悬停那一刻。
+    do
+        if #ownerLog == 0 then
+            Say("提示 owner 账本：空（本次会话还没出过提示）")
+        else
+            Say(("提示 owner 账本（最近 %d 条）："):format(#ownerLog))
+            for i = 1, #ownerLog do Say("  " .. ownerLog[i]) end
+        end
+    end
     -- 位置账本：外部改写次数 > 0 是正常的（暴雪每次 SetOwner 都重贴锚点），
     -- 要看的是"当前锚点"是不是我们写的那一份。
     local curPoint, curRel, curOffset = "读不出", "-", "-"
@@ -1661,6 +1758,21 @@ function M:HandleCommand(rest)
     end
     if sub == "probe" or sub == "probe colors" or sub == "colors" then
         self:ProbeLineColors()
+        return true
+    end
+    if sub == "owners" or sub == "owner" then
+        if #ownerLog == 0 then
+            ns:Print("提示 owner 账本：空（本次会话还没出过提示；先复现一次那个幽灵提示）")
+        else
+            ns:Print(("提示 owner 账本（最近 %d 条，新的在上）："):format(#ownerLog))
+            for i = 1, #ownerLog do ns:Print("  " .. i .. ". " .. ownerLog[i]) end
+        end
+        local groups = ns.GetModule and ns:GetModule("GroupFrames")
+        if groups and type(groups.IsParkedOwner) == "function" then
+            ns:Print("（`毙掉：停靠框幽灵` = 从我们停靠掉的暴雪队伍框上开出来的提示，已当场收掉）")
+        else
+            ns:Print("（队伍框模块没在：只按名字族拦）")
+        end
         return true
     end
     return false
