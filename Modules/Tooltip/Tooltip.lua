@@ -292,6 +292,18 @@ end
 
 --- 按当前模式摆位。off 什么都不做。
 --- **不设 SetClampedToScreen**：引擎夹取会和每帧写的锚点是两套写手，贴边时互相拉扯。
+---
+--- 单位提示（`tip:GetUnit()` 有值）在 `minimap` 模式下**仍然跟随光标**：
+--- 小地图右上角那块是"读一眼就走"的短提示（物品 / 法术）的好位置，但单位提示内容高、
+--- 常要对着队伍框看，钉在右上角会离开你正在看的人（实机报障："副本里队友的提示跑到小地图那儿了"）。
+--- 判据用值本身（GetUnit 读得出 unit 令牌），不靠调用方标记。
+--- 这里自己读 GetUnit（不引用文件后面才声明的 `TooltipUnit`：Lua 5.1 下前向引用会变成全局 nil）。
+local function IsUnitTooltip(tip)
+    if not tip or type(tip.GetUnit) ~= "function" then return false end
+    local ok, unit = pcall(tip.GetUnit, tip)
+    return ok and unit ~= nil and not Secrets.IsSecret(unit) and unit ~= ""
+end
+
 local function ApplyPlacement(tip)
     if mode == "off" then
         -- 让暴雪自己摆：记账全清，免得下次切回来时拿旧锚点当"还是我们的"去覆盖它。
@@ -306,7 +318,11 @@ local function ApplyPlacement(tip)
     if mode == "cursor" then
         PlaceCursor(tip)
     elseif mode == "minimap" then
-        PlaceMinimap(tip)
+        if IsUnitTooltip(tip) then
+            PlaceCursor(tip)
+        else
+            PlaceMinimap(tip)
+        end
     end
 end
 
@@ -1145,7 +1161,8 @@ function M:Diagnose(verbose)
 
     local tip = _G.GameTooltip
     Say(("设置：位置=%s｜补全描述=%s｜Alt 显示 ID=%s｜正文归一=%s"):format(
-        tostring(mode), enrich and "开" or "关", idsByAlt and "开" or "关",
+        tostring(mode) .. (mode == "minimap" and "（单位提示仍跟随光标）" or ""),
+        enrich and "开" or "关", idsByAlt and "开" or "关",
         neutralText and "开" or "关"))
     -- 正文染色的账：`取行路径` 是 NumLines + GameTooltipTextLeft<i> 那套能不能走通
     -- （走不通就是"染色安静地不生效"，和枚举键名写错同一类毛病）；
