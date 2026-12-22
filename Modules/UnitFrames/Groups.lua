@@ -26,8 +26,12 @@ local BORDER         = Widget.BORDER   -- 1px Monet 发丝边（单一来源见 
 local RANGE_ALPHA    = 0.45
 local RANGE_INTERVAL = 0.25
 
-local party        -- { anchor, header, buttons = { ... } }
-local raid         -- { anchor, headers = { [1..8] }, buttons = { ... } }
+-- 两种形态（小队 / 团队）共用一条路径，运行时状态按 kind 收在这一张表里：
+--   live.party = { anchor, headers = { [1] }, buttons = { ... } }
+--   live.raid  = { anchor, headers = { [1..8] }, buttons = { ... } }
+-- 以前的 `local party` / `local raid` 是两份几乎逐字相同的 Build / Restyle / Enable / Disable，
+-- 改一处忘另一处；现在差异全部收进下面的 KINDS 描述表。
+local live = {}
 local byUnit = {}
 local ticker
 
@@ -90,6 +94,73 @@ end
 
 local function RaidWidth(cfg)
     return RAID_GROUPS * cfg.width + (RAID_GROUPS - 1) * (cfg.groupGap or 8)
+end
+
+-- ===== 形态描述表 =====
+-- 小队 / 团队只差"布局描述"：一张表 + 一条构建 / 重贴 / 启停路径。思路与 EllesmereUI 的团队框模块一致
+-- （`ns.RF_*` 那一族按设置分流复用同一套 frame 代码，不写两份几乎一样的实现各自漂移）。
+-- **表里只放差异**：列数、每列几个人、驱动 snippet、锚点摆法、旧存档指纹；其余全走同一份代码。
+-- 帧名（anchor / header 前缀）是 `/mui skins diagnose` 与 check-frame-list 的判据，不随重构改。
+local KINDS = {
+    party = {
+        anchorName   = "MonetPartyAnchor",
+        headerPrefix = "MonetPartyHeader",
+        headers      = 1,
+        perHeader    = PARTY_UNITS,
+        -- `[group:party]` 在团队里也成立，单靠它会让小队框压在团队框上：先判 raid 显式 hide，再判 party show。
+        driverOn     = "[group:raid] hide; [group:party] show; hide",
+        moverKey     = "groupParty",
+        moverLabel   = "小队框架",
+        showPlayer   = function(cfg) return cfg.showPlayer ~= false end,
+        inUse        = function() return (not IsInRaid()) and IsInGroup() and true or false end,
+        placeHeader  = function(header, _, anchor)
+            header:ClearAllPoints()
+            header:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
+        end,
+        -- 旧存档里烘着"小队也贴小地图面板左侧"那组精确坐标（stored 优先于 DEFAULTS，光改默认值救不回来）
+        legacy       = { point = "RIGHT", relativeTo = "MonetUIMinimapPanel", relativePoint = "LEFT", x = -14, y = 0 },
+    },
+    raid = {
+        anchorName   = "MonetRaidAnchor",
+        headerPrefix = "MonetRaidGroup",
+        headers      = RAID_GROUPS,
+        perHeader    = RAID_PER_GROUP,
+        driverOn     = "[group:raid] show; hide",
+        moverKey     = "groupRaid",
+        moverLabel   = "团队框架",
+        sortMethod   = "NAME",
+        showPlayer   = function() return true end,
+        inUse        = function() return IsInRaid() and true or false end,
+        -- 组自右向左铺（照 Andromeda RaidDirections 的 DOWN_LEFT）：第 1 组贴满块右缘，之后每组把 TOPRIGHT
+        -- 往左让一个「宽 + 组间距」；每人向下的方向由 StyleHeader 的 point=TOP / yOffset=-spacing 决定。
+        placeHeader  = function(header, group, anchor, cfg)
+            header:ClearAllPoints()
+            header:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", -(group - 1) * (cfg.width + (cfg.groupGap or 8)), 0)
+        end,
+        -- 旧存档里烘着"团队贴小地图右侧"的 11-23 默认
+        legacy       = { point = "LEFT", relativeTo = "MonetUIMinimapPanel", relativePoint = "RIGHT",
+                         x = 14, y = 0, width = 48, groupGap = 6 },
+    },
+}
+local KIND_ORDER = { "party", "raid" }
+
+--- 一块框的整体尺寸：宽高都从这一处算（两种形态只有列数 / 行数不同）。
+local function GroupWidth(kind, cfg)
+    if kind == "raid" then return RaidWidth(cfg) end
+    return cfg.width
+end
+
+local function GroupHeight(kind, cfg)
+    if kind == "raid" then return RaidHeight(cfg) end
+    return PartyHeight(cfg)
+end
+
+--- 某一块"现在是不是我们接管着"（SetBlizzardHidden 的判据）。放在这里而不是 Apply 旁边：
+--- ReparkBlizzardGroups 等更早的调用点也要用，local function 写在后面会被解析成全局 nil。
+local function KindReady(kind)
+    local cfg = Config()
+    if not (cfg and cfg[kind]) then return false end
+    return live[kind] ~= nil and cfg[kind].enabled ~= false
 end
 
 -- ===== 按钮外观 =====
@@ -213,7 +284,7 @@ local function StyleHealthBars(button, inner, healthHeight)
     Widget:BarWeave(button.health, { height = healthHeight, alpha = 0.20 })
 
     -- B1 血条刻度线（25/50/75%）：几何 = inner / healthHeight（配置数字），开关读配置总闸。
-    -- 本函数被 RestyleParty / RestyleRaid / 首领框 StyleButton 反复调用，所以配置开关改了
+    -- 本函数被 RestyleKind（小队 / 团队）与首领框 StyleButton 反复调用，所以配置开关改了
     -- 走 RefreshGroups / BossFrames:Apply 就能跟着显隐；条高 <10px 时 helper 自己不建。
     Widget:BarTicks(button.health, { width = inner, height = healthHeight })
 
@@ -555,9 +626,12 @@ local function StyleButton(button, cfg, small)
     StyleTexts(button, cfg, small, inner)
     StyleRoleIcon(button, small)
     StyleLeaderIcon(button, small)
-    StyleDebuffs(button, cfg, small)
-    StyleReadyCheck(button, cfg, small)
-    StyleRaidMark(button, cfg, small)
+    -- 只有本模块建的队伍按钮长这些（CreateHeader 里打了 groupButton 标；BossFrames 复用 StyleButton 但不该有）
+    if ns:Marked(button, "groupButton") then
+        StyleDebuffs(button, cfg, small)
+        StyleReadyCheck(button, cfg, small)
+        StyleRaidMark(button, cfg, small)
+    end
     -- 选中边框：四条边常驻、平时 alpha 0，成为当前目标才点亮（SyncSelection）。
     -- **必须显式初始化 alpha**：BuildEdges 建出来的贴图默认白色 alpha 1，不主动压掉每格都像"被选中"。
     EnsureSelectBorder(button)
@@ -928,8 +1002,10 @@ local function MapButtons()
         end
     end
 
-    if party then add(party.buttons) end
-    if raid then add(raid.buttons) end
+    for _, kind in ipairs(KIND_ORDER) do
+        local state = live[kind]
+        if state then add(state.buttons) end
+    end
 end
 
 --- 谁是当前目标：按钮的 unit 和目标同一个单位就点亮它的边框；只在选中按钮变化时才写顶点色（切目标很频繁）。
@@ -1025,6 +1101,10 @@ local function CreateHeader(name, parent, cfg, count)
         local button = _G[buttonName]
         if not button then return end
 
+        -- 队伍的装饰件（debuff 一排 / 就绪确认 / 团队标记）只给**本模块建的按钮**：
+        -- 首领框（BossFrames）也复用 M.StyleButton，但它是 180 宽的大格子、没有队伍语义，
+        -- 不该跟着长这些。旁表打标，不往安全按钮写字段。
+        ns:Mark(button, "groupButton", true)
         StyleButton(button, cfg, (cfg.width or 72) < 100)
         button.nameCap = NameCap(cfg)
 
@@ -1418,14 +1498,11 @@ local function ReparkBlizzardGroups()
     end
     local cfg = Config()
     if not cfg then return end
-    local partyCfg, raidCfg = cfg.party, cfg.raid
-    if not partyCfg or not raidCfg then return end
+    if not cfg.party or not cfg.raid then return end
     if type(ns.IsModuleEnabled) == "function" and ns:IsModuleEnabled("GroupFrames") == false then
         return
     end
-    SetBlizzardHidden(cfg,
-        party ~= nil and partyCfg.enabled ~= false,
-        raid ~= nil and raidCfg.enabled ~= false)
+    SetBlizzardHidden(cfg, KindReady("party"), KindReady("raid"))
     MarkMuteDirty()   -- 刚重扫过一遍整树；LoD/换区后再让 ticker 补一次 LoD 后建的子件
 end
 
@@ -1450,10 +1527,13 @@ local function ResyncAfterRestriction()
     C_Timer.After(0, function()
         if Restricted() then return end      -- 仍在别的受限窗口（Map/Chat…）：留脏，等下一次解禁
         rosterDirty = false
-        ReconfigureHeader(party and party.header, PARTY_UNITS)
-        if raid then
-            for group = 1, RAID_GROUPS do
-                ReconfigureHeader(raid.headers and raid.headers[group], RAID_PER_GROUP)
+        for _, kind in ipairs(KIND_ORDER) do
+            local state = live[kind]
+            if state then
+                local perHeader = KINDS[kind].perHeader
+                for group = 1, #state.headers do
+                    ReconfigureHeader(state.headers[group], perHeader)
+                end
             end
         end
         M:RefreshAll()
@@ -1602,109 +1682,68 @@ local function StartMuteTicker()
     end, "团队框:暴雪压制轮询")
 end
 
-local function StylePartyHeader(header, cfg)
-    header:SetAttribute("showParty", true)
-    header:SetAttribute("showRaid", false)
-    header:SetAttribute("showPlayer", cfg.showPlayer ~= false)
-    header:SetAttribute("yOffset", -(cfg.spacing or 2))
-    -- 头自己的宽高由安全头按按钮尺寸算（SecureGroupHeaders.lua:251），这里不要抢着设。
-end
-
-local function StyleRaidHeader(header, cfg)
-    header:SetAttribute("showRaid", true)
-    header:SetAttribute("showParty", false)
-    header:SetAttribute("showPlayer", true)
+--- 头的属性：两种形态共用一份（party 比 raid 少 sortMethod，由 KINDS 表的可选字段决定）。
+--- 头自己的宽高由安全头按按钮尺寸算（SecureGroupHeaders.lua:251），这里绝不抢着设。
+local function StyleHeader(kind, header, cfg)
+    local spec = KINDS[kind]
+    header:SetAttribute("showParty", kind == "party")
+    header:SetAttribute("showRaid", kind == "raid")
+    header:SetAttribute("showPlayer", spec.showPlayer(cfg))
     header:SetAttribute("point", "TOP")
     header:SetAttribute("xOffset", 0)
     header:SetAttribute("yOffset", -(cfg.spacing or 2))
-    header:SetAttribute("unitsPerColumn", RAID_PER_GROUP)
+    header:SetAttribute("unitsPerColumn", spec.perHeader)
     header:SetAttribute("maxColumns", 1)
-    header:SetAttribute("sortMethod", "NAME")
-    -- 宽高由安全头自己按按钮尺寸算（SecureGroupHeaders.lua:251），这里不设。
+    if spec.sortMethod then header:SetAttribute("sortMethod", spec.sortMethod) end
 end
 
-local function BuildParty(cfg)
-    local anchor = CreateFrame("Frame", "MonetPartyAnchor", UIParent)
-    anchor:SetSize(cfg.width, PartyHeight(cfg))
+--- 建一块（小队 = 1 个头，团队 = 8 个头）。帧名与属性写法沿用重构前的逐字口径。
+local function BuildKind(kind, cfg)
+    local spec = KINDS[kind]
+    local anchor = CreateFrame("Frame", spec.anchorName, UIParent)
+    anchor:SetSize(GroupWidth(kind, cfg), GroupHeight(kind, cfg))
 
-    local header, buttons = CreateHeader("MonetPartyHeader", anchor, cfg, PARTY_UNITS)
-    if not header then
-        anchor:Hide()
-        return nil
-    end
+    local state = { anchor = anchor, headers = {}, buttons = {} }
 
-    StylePartyHeader(header, cfg)
-    header:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
-    Precreate(header, PARTY_UNITS)
-
-    party = { anchor = anchor, header = header, buttons = buttons }
-    SyncHeaderShown(header, "party")
-    return party
-end
-
-local function BuildRaid(cfg)
-    local anchor = CreateFrame("Frame", "MonetRaidAnchor", UIParent)
-    anchor:SetSize(RaidWidth(cfg), RaidHeight(cfg))
-
-    local result = { anchor = anchor, headers = {}, buttons = {} }
-
-    for group = 1, RAID_GROUPS do
-        local header, buttons = CreateHeader("MonetRaidGroup" .. group, anchor, cfg, RAID_PER_GROUP)
+    for group = 1, spec.headers do
+        local name = (spec.headers > 1) and (spec.headerPrefix .. group) or spec.headerPrefix
+        local header, buttons = CreateHeader(name, anchor, cfg, spec.perHeader)
         if not header then
             anchor:Hide()
             return nil
         end
 
-        StyleRaidHeader(header, cfg)
-        header:SetAttribute("groupFilter", tostring(group))
-        header:ClearAllPoints()
-        -- 组自右向左铺（方向照 Andromeda RaidDirections 的 DOWN_LEFT）：第 1 组贴满块的右缘，之后每组把 TOPRIGHT
-        -- 往左让一个「宽 + 组间距」；每人向下的方向由 StyleRaidHeader 的 point=TOP / yOffset=-spacing 决定。
-        header:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", -(group - 1) * (cfg.width + (cfg.groupGap or 8)), 0)
+        StyleHeader(kind, header, cfg)
+        if spec.headers > 1 then header:SetAttribute("groupFilter", tostring(group)) end
+        spec.placeHeader(header, group, anchor, cfg)
+        Precreate(header, spec.perHeader)
+        SyncHeaderShown(header, kind)
 
-        Precreate(header, RAID_PER_GROUP)
-
-        result.headers[group] = header
-        for i = 1, #buttons do result.buttons[#result.buttons + 1] = buttons[i] end
+        state.headers[group] = header
+        for i = 1, #buttons do state.buttons[#state.buttons + 1] = buttons[i] end
     end
 
-    raid = result
-    for group = 1, RAID_GROUPS do SyncHeaderShown(result.headers[group], "raid") end
-    return raid
+    live[kind] = state
+    return state
 end
 
 --- 尺寸 / 间距变了：脱战重贴所有按钮和头的属性（按钮是受保护的，改属性只能脱战）。
-local function RestyleParty(cfg)
-    if not party then return end
-    party.anchor:SetSize(cfg.width, PartyHeight(cfg))
+local function RestyleKind(kind, cfg)
+    local state = live[kind]
+    if not state then return end
+    local spec = KINDS[kind]
 
-    local header = party.header
-    StylePartyHeader(header, cfg)
-
-    for i = 1, #party.buttons do
-        local button = party.buttons[i]
-        StyleButton(button, cfg, cfg.width < 100)
-        button.nameCap = NameCap(cfg)
-    end
-end
-
-local function RestyleRaid(cfg)
-    if not raid then return end
-    raid.anchor:SetSize(RaidWidth(cfg), RaidHeight(cfg))
-
-    for group = 1, RAID_GROUPS do
-        local header = raid.headers[group]
+    state.anchor:SetSize(GroupWidth(kind, cfg), GroupHeight(kind, cfg))
+    for group = 1, spec.headers do
+        local header = state.headers[group]
         if header then
-            StyleRaidHeader(header, cfg)
-            header:ClearAllPoints()
-            -- 与 BuildRaid 同一口径：组自右向左铺（TOPRIGHT 锚点族，x 取负）。
-            header:SetPoint("TOPRIGHT", raid.anchor, "TOPRIGHT",
-                -(group - 1) * (cfg.width + (cfg.groupGap or 8)), 0)
+            StyleHeader(kind, header, cfg)
+            spec.placeHeader(header, group, state.anchor, cfg)
         end
     end
 
-    for i = 1, #raid.buttons do
-        local button = raid.buttons[i]
+    for i = 1, #state.buttons do
+        local button = state.buttons[i]
         StyleButton(button, cfg, cfg.width < 100)
         button.nameCap = NameCap(cfg)
     end
@@ -1786,62 +1825,99 @@ local function Report()
     end
 
     local panel = _G.MonetUIMinimapPanel
+    local rows = {}
+    for _, kind in ipairs(KIND_ORDER) do
+        local state = live[kind]
+        local anchor  = state and state.anchor
+        local header  = state and state.headers and state.headers[1]
+        rows[#rows + 1] = {
+            key         = kind,
+            rect        = rectOf(anchor),
+            shown       = shownOf(anchor),
+            point       = pointOf(anchor),
+            headerShown = shownOf(header),
+            buttons     = buttonCensus(header),
+        }
+    end
     local out = {
         when    = date("%Y-%m-%d %H:%M:%S"),
         inGroup = IsInGroup() and true or false,
         inRaid  = IsInRaid() and true or false,
         panel   = { rect = rectOf(panel), shown = shownOf(panel) },
-        rows    = {
-            { key = "party", rect = rectOf(party and party.anchor),
-              shown = shownOf(party and party.anchor),
-              point = pointOf(party and party.anchor),
-              headerShown = shownOf(party and party.header),
-              buttons = buttonCensus(party and party.header) },
-            { key = "raid", rect = rectOf(raid and raid.anchor),
-              shown = shownOf(raid and raid.anchor),
-              point = pointOf(raid and raid.anchor),
-              headerShown = shownOf(raid and raid.headers and raid.headers[1]),
-              buttons = buttonCensus(raid and raid.headers and raid.headers[1]) },
-        },
+        rows    = rows,
     }
     db.groupReport = out
     return out
 end
 
---- 迁移：只有团队框贴小地图（小队回屏幕原位）。旧存档里可能烘着那组精确坐标（stored 优先于 DEFAULTS，光改默认值救不回来），
---- 只在"位置精确等于旧默认"时改回，玩家自己拖出来的任何位置都不碰。
-local function MigratePartyAnchor(cfg)
-    local p = cfg and cfg.party
-    local def = ns.DEFAULTS and ns.DEFAULTS.groupFrames and ns.DEFAULTS.groupFrames.party
-    if not p or not def then return false end
-    if p.point ~= "RIGHT" or p.relativeTo ~= "MonetUIMinimapPanel"
-        or p.relativePoint ~= "LEFT" or p.x ~= -14 or p.y ~= 0 then return false end
-    p.point, p.relativeTo, p.relativePoint = def.point, def.relativeTo, def.relativePoint
-    p.x, p.y = def.x, def.y
-    p.fallback = nil
-    return true
-end
+--- 迁移（两种形态共用）：只有"位置**精确等于**旧默认"时才改回，玩家自己拖出来的任何位置都不碰（项目惯例）。
+--- 旧指纹在 KINDS[kind].legacy：小队 = 12-22 之前那套"贴小地图面板左侧"；团队 = 11-23 那套"贴小地图右侧"。
+local function MigrateAnchor(cfg, kind)
+    local spec = KINDS[kind]
+    local current = cfg and cfg[kind]
+    local def = ns.DEFAULTS and ns.DEFAULTS.groupFrames and ns.DEFAULTS.groupFrames[kind]
+    local legacy = spec.legacy
+    if not current or not def or not legacy then return false end
 
---- 迁移：团队框挪回小地图左侧、组自右向左铺（照 Andromeda 的方向）。只在存档**精确等于旧默认**时才迁移，
---- 玩家自己拖出来或改过宽度的位置一律不碰（项目惯例）。
-local function MigrateRaidAnchor(cfg)
-    local r = cfg and cfg.raid
-    local def = ns.DEFAULTS and ns.DEFAULTS.groupFrames and ns.DEFAULTS.groupFrames.raid
-    if not r or not def then return false end
-    if r.point ~= "LEFT" or r.relativeTo ~= "MonetUIMinimapPanel"
-        or r.relativePoint ~= "RIGHT" or r.x ~= 14 or r.y ~= 0
-        or r.width ~= 48 or r.groupGap ~= 6 then return false end
-    r.point, r.relativeTo, r.relativePoint = def.point, def.relativeTo, def.relativePoint
-    r.x, r.y = def.x, def.y
-    r.width, r.groupGap = def.width, def.groupGap
+    for key, value in pairs(legacy) do
+        if current[key] ~= value then return false end
+    end
+
+    current.point, current.relativeTo, current.relativePoint = def.point, def.relativeTo, def.relativePoint
+    current.x, current.y = def.x, def.y
+    if legacy.width then current.width, current.groupGap = def.width, def.groupGap end
     if type(def.fallback) == "table" then
         local fb = {}
         for k, v in pairs(def.fallback) do fb[k] = v end
-        r.fallback = fb
+        current.fallback = fb
     else
-        r.fallback = nil
+        current.fallback = nil
     end
     return true
+end
+
+--- 停一块：摘驱动 → 藏头 → 藏锚框（两种形态同一条）。
+--- **先声明后赋值**：EnableKind 里要调它，写成 `local function` 会把对它的引用变成全局 nil
+--- （静态闸门抓不到，只在运行到那一刻抛 attempt to index global）。
+local DisableKind
+
+--- 起一块（小队 / 团队同一条路）：建 → 重贴 → 装驱动 → 注册 Mover。
+local function EnableKind(kind, cfg)
+    local spec = KINDS[kind]
+    if cfg.enabled == false then return DisableKind(kind) end
+
+    if not live[kind] then live[kind] = BuildKind(kind, cfg) end
+    local state = live[kind]
+    if not state then return end
+
+    RestyleKind(kind, cfg)
+    for group = 1, spec.headers do
+        local header = state.headers[group]
+        SetDriver(header, spec.driverOn, true)
+        SyncHeaderShown(header, kind)
+    end
+    state.anchor:Show()
+
+    -- store 闭包拿的是**同一个 cfg 表**（Config() 返回的是 db.groupFrames 本体），
+    -- 所以这里的 enabled 判据永远读到最新值，不会烘住某一次 Apply 的快照。
+    Mover:Register(state.anchor, spec.moverKey, {
+        group     = "groups",
+        label     = spec.moverLabel,
+        default   = cfg,
+        store     = function() return cfg end,
+        isVisible = function() return cfg.enabled ~= false and spec.inUse() end,
+    })
+end
+
+DisableKind = function(kind)
+    local state = live[kind]
+    if not state then return end
+    for group = 1, #state.headers do
+        local header = state.headers[group]
+        SetDriver(header, nil, false)
+        pcall(header.Hide, header)
+    end
+    state.anchor:Hide()
 end
 
 function M:Apply()
@@ -1855,65 +1931,14 @@ function M:Apply()
         return
     end
 
-    MigratePartyAnchor(cfg)   -- 旧存档里若烘着"小队也贴小地图"，先纠正回原位置
-    MigrateRaidAnchor(cfg)    -- 旧存档里若烘着"团队贴小地图右侧"的 11-23 默认，纠正到左侧
-    local partyCfg, raidCfg = cfg.party, cfg.raid
-    if not partyCfg or not raidCfg then return end
+    if not cfg.party or not cfg.raid then return end
 
-    if partyCfg.enabled ~= false then
-        if not party then BuildParty(partyCfg) end
-        if party then
-            RestyleParty(partyCfg)
-            -- `[group:party]` 在团队里也成立，单靠它会让小队框压在团队框上：先判 raid 显式 hide，再判 party show。
-            SetDriver(party.header, "[group:raid] hide; [group:party] show; hide", true)
-            SyncHeaderShown(party.header, "party")
-            party.anchor:Show()
-            Mover:Register(party.anchor, "groupParty", {
-                group   = "groups",
-                label   = "小队框架",
-                default = partyCfg,
-                store   = function() return partyCfg end,
-                isVisible = function()
-                    return partyCfg.enabled ~= false and (not IsInRaid()) and IsInGroup() and true or false
-                end,
-            })
-        end
-    elseif party then
-        SetDriver(party.header, nil, false)
-        pcall(party.header.Hide, party.header)
-        party.anchor:Hide()
+    for _, kind in ipairs(KIND_ORDER) do
+        MigrateAnchor(cfg, kind)      -- 旧存档里烘着旧默认时才纠正，拖过的位置不碰
+        EnableKind(kind, cfg[kind])
     end
 
-    if raidCfg.enabled ~= false then
-        if not raid then BuildRaid(raidCfg) end
-        if raid then
-            RestyleRaid(raidCfg)
-            for group = 1, RAID_GROUPS do
-                SetDriver(raid.headers[group], "[group:raid] show; hide", true)
-                SyncHeaderShown(raid.headers[group], "raid")
-            end
-            raid.anchor:Show()
-            Mover:Register(raid.anchor, "groupRaid", {
-                group   = "groups",
-                label   = "团队框架",
-                default = raidCfg,
-                store   = function() return raidCfg end,
-                isVisible = function()
-                    return raidCfg.enabled ~= false and IsInRaid() and true or false
-                end,
-            })
-        end
-    elseif raid then
-        for group = 1, RAID_GROUPS do
-            SetDriver(raid.headers[group], nil, false)
-            pcall(raid.headers[group].Hide, raid.headers[group])
-        end
-        raid.anchor:Hide()
-    end
-
-    SetBlizzardHidden(cfg,
-        party ~= nil and partyCfg.enabled ~= false,
-        raid ~= nil and raidCfg.enabled ~= false)
+    SetBlizzardHidden(cfg, KindReady("party"), KindReady("raid"))
 
     self:RefreshAll()
     StartTicker()
@@ -2081,18 +2106,7 @@ function M:SetEnabled(enabled)
 
     StopMuteTicker()        -- 模块停用：不再关子框鼠标
     StopTicker()
-    if party then
-        SetDriver(party.header, nil, false)
-        pcall(party.header.Hide, party.header)
-        party.anchor:Hide()
-    end
-    if raid then
-        for group = 1, RAID_GROUPS do
-            SetDriver(raid.headers[group], nil, false)
-            pcall(raid.headers[group].Hide, raid.headers[group])
-        end
-        raid.anchor:Hide()
-    end
+    for _, kind in ipairs(KIND_ORDER) do DisableKind(kind) end
     SetBlizzardHidden(Config() or {}, false, false)
 end
 
