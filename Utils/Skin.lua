@@ -607,12 +607,15 @@ end
 
 --- 受控剥「按名字认不出来的大块背景」：只收 `ArtIdentity` 返回 nil 的贴图（数字 fileID 且没有 atlas）。
 --- 四道门：BACKGROUND / BORDER 层才收；宽或高 > minSize；不带 `art` 标记、跳过 `skinPlate`；只写 α0 且每趟都写。
---- opts = { depth=1, minSize=120, hosts={frame,...} }；hosts 给了就只扫这些具名装饰容器。
+--- opts = { depth=1, minSize=120, hosts={frame,...}, collect={...} }；hosts 给了就只扫这些具名装饰容器。
+--- `collect`（2026-12-22 补，口径同 `FadeAtlasBackdrop` 的第 6 参）：把命中件记进这张表，
+--- 调用方之后用 `Skin:ReassertCollected` 只重写这几张，不必每秒重扫整棵树。
 function Skin:FadePlainBackdrops(frame, opts)
     if not frame or type(frame.GetRegions) ~= "function" then return end
     opts = opts or {}
     local maxDepth = opts.depth or 1
     local minSize  = opts.minSize or 120
+    local collect = opts.collect
 
     local function sweep(f, depth)
         if not f or depth > maxDepth then return end
@@ -630,7 +633,9 @@ function Skin:FadePlainBackdrops(frame, opts)
                         if (okW and w and w > minSize) or (okH and h and h > minSize) then
                             -- 有 atlas 或有 file= 路径的交给名单处理，这里只收「认不出名字」的。
                             if not ArtIdentity(reg) then
-                                pcall(reg.SetAlpha, reg, 0)
+                                if pcall(reg.SetAlpha, reg, 0) and collect then
+                                    collect[#collect + 1] = { reg = reg, kind = "fade0" }
+                                end
                             end
                         end
                     end
@@ -673,6 +678,38 @@ function Skin:ReassertHidden(frame, depth)
     local okC, kids = ns.Widget:ChildrenOf(frame)
     if okC then
         for _, k in ipairs(kids) do writes = writes + self:ReassertHidden(k, depth + 1) end
+    end
+    return writes
+end
+
+--- 按"发现期"收集到的清单重写 alpha（2026-12-22）：每次只碰命中的那几张，**不再递归扫树**。
+--- 收集口径两种：`kind="fade0"`（压成 0）与 `kind="fadeN"`（压到 `alpha`）。清单由
+--- `FadeAtlasBackdrop(..., collect)` / `FadePlainBackdrops{ collect = }` / `StyleAtlasBackdrop(..., collect)` 产出。
+--- 幂等：alpha 已经对就不写（暴雪抬回 alpha 的那一拍才真正落一次写）。
+--- @param list table { { reg = region, kind = "fade0"|"fadeN", alpha = 0.1 }, ... }
+--- @return number 这次真正写了几张
+function Skin:ReassertCollected(list)
+    if type(list) ~= "table" then return 0 end
+    local writes = 0
+    for i = 1, #list do
+        local it = list[i]
+        local reg = it and it.reg
+        if reg then
+            local want
+            if it.kind == "fade0" then want = 0
+            elseif it.kind == "fadeN" then want = it.alpha end
+            if type(want) == "number" then
+                -- alpha 可能是机密值：读、比、判真值一律裹在一个 pcall 里（任一环被拦就按"要写"处理，
+                -- 写一次本身是幂等的）。AGENTS「机密值只有 ==nil / 真值 / tostring 稳定」的同一口径。
+                local okSame, same = pcall(function()
+                    if reg:GetAlpha() == want then return true end
+                    return false
+                end)
+                if not (okSame and same) then
+                    if pcall(reg.SetAlpha, reg, want) then writes = writes + 1 end
+                end
+            end
+        end
     end
     return writes
 end

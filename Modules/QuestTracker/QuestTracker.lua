@@ -6,6 +6,15 @@
 -- 只改"视图"的排法，从不编辑观看列表（Ellesmere Forever tracker 同款哲学）。
 -- 区域解析链：C_TaskQuest.GetQuestZoneID → C_QuestLog.GetNextWaypoint → C_Map.GetMapInfo，
 -- 都读不出归"其他"。分组顺序 = 日志序首次出现（保留日志排名），区内仍按日志序。
+--
+-- 2026-12-22（对照 EllesmereUIQuestTracker 最新版重做渲染层）：
+--   * 一次刷新拆成两个 pass：数据 pass 读日志 + 写字，settle pass **只重排不改文本**。
+--     旧版 settle 也整段重读日志、重写字，等于每次事件付两遍全价（EUI 只渲染一次、行池复用）。
+--   * 文本 → 行数缓存（rowCache）：settle 量过的行数存下来，文本没变的 pass 直接命中，
+--     布局一次到位，**不再排 settle**。目标进度变化只新增一条文本，代价是一次布局。
+--   * 事件风暴合并窗口（RENDER_MIN_MS）：战利品/目标连刷时不再每帧重排一遍。
+--   * 区域折叠（点击区域标题）：收起一支时连目标都不读，只保留计数 —— 大任务量时的主收益。
+--   * 已完成任务沉底（db.questTracker.doneLast，默认开；`/mui questtracker done on|off`）。
 
 local ADDON_NAME, ns = ...
 local Scheduler = ns.Scheduler
@@ -47,9 +56,18 @@ local minimized = false
 
 local titlePool, objPool, foldPool, headerPool = {}, {}, {}, {}
 local entries = {}         -- per-quest records for the current render pass
-local headers = {}         -- 区域分组标题（当前渲染 pass）
+local headers = {}         -- 区域分组标题按钮（当前渲染 pass）
+local display = {}         -- 本 pass 的显示顺序：{kind="h",btn=..} / {kind="q",entry=..}
 local zoneCache = {}       -- questID -> 区域名（每次 Render 清空）
-local renderPending = false
+local rowCache, rowCacheSize = {}, 0   -- 文本 -> 换行行数（只收 settle pass 的实测值）
+local renderPending, settlePending = false, false
+local renderCount, settleCount = 0, 0
+local lastRenderMs, lastSettleMs = 0, 0
+local lastRenderAt = 0
+local NEED_SETTLE = false  -- 本 pass 有没量过的文本 → 排一次延迟布局
+
+local RENDER_MIN_MS = 80   -- 事件风暴合并窗口：距上一次数据 pass 不足这个值就推迟到窗口末尾
+local ROWS_CACHE_MAX = 1200
 
 local Render, QueueRender
 local SuppressBlizzard          -- 前置声明：Render 每次刷新都要补一刀（定义在下面）
@@ -191,11 +209,39 @@ local function TitleColor(questID, complete, failed)
     return GREY
 end
 
+local function ClearRowCache()
+    rowCache, rowCacheSize = {}, 0
+end
+
 --- How many wrapped lines a font string currently occupies.
-local function RowsOf(fs)
+--- `measure = true` 只由 settle pass 传：SetText 当拍 `GetHeight()` 还是旧值，只有布局跑完之后
+--- 读到的行数可信。实测值按文本存进 rowCache，之后文本没变的 pass 直接命中、一次布局到位。
+--- 命中不了就记 NEED_SETTLE，让数据 pass 末尾再排一次纯布局。
+local function RowsOf(fs, text, measure)
+    if text then
+        local cached = rowCache[text]
+        if cached then return cached end
+    end
+    -- 量之前先放开裁剪：被 SetMaxLines(budget) 夹过的串高度只有 budget 行。
+    if measure and type(fs.SetMaxLines) == "function" then fs:SetMaxLines(BIG) end
     local h = fs:GetHeight()
-    if not h or h <= 0 then return 1 end
-    return math.max(1, math.ceil(h / LINE_H - 0.2))
+    local rows
+    if not h or h <= 0 then
+        rows = 1
+    else
+        rows = math.max(1, math.ceil(h / LINE_H - 0.2))
+    end
+    if measure and text then
+        -- 高度读不出来（父框还藏着 / 还没布局）时不要缓存：缓存一个 1 行会把错值固化下来。
+        if h and h > 0 then
+            if rowCacheSize >= ROWS_CACHE_MAX then ClearRowCache() end
+            rowCache[text] = rows
+            rowCacheSize = rowCacheSize + 1
+        end
+    else
+        NEED_SETTLE = true
+    end
+    return rows
 end
 
 local function AcquireFont(pool)
@@ -245,17 +291,47 @@ local function QuestZone(questID)
     return name
 end
 
-local function AcquireHeader()
-    local fs = table.remove(headerPool)
-    if not fs then
-        fs = Widget:Font(content or tracker, 12, "pixel", "edge", "LEFT", nil, Media.outlineFlags)
-        fs:SetWordWrap(false)
-        fs:SetMaxLines(1)
+--- 区域标题也是按钮：点一下收起/展开这一支（db.questTracker.zoneFolded[区域名]）。
+--- 收起的一支不读目标、不建字体，只留计数 —— 任务多的时候这是最省的一刀。
+local function ToggleZone(name)
+    if not name then return end
+    local db = ns:DB()
+    db.questTracker = db.questTracker or {}
+    local zf = db.questTracker.zoneFolded
+    if not zf then
+        zf = {}
+        db.questTracker.zoneFolded = zf
     end
-    fs:SetParent(content or tracker)
-    fs:SetWidth(TEXT_W)
-    fs:Show()
-    return fs
+    zf[name] = not zf[name] or nil
+    Render(false)
+end
+
+--- 区域标题的行文字：`-` 展开 / `+` 收起 + 区域名 + 该区域的任务数。
+local function HeaderLabel(name, count, folded)
+    return (folded and "+ " or "- ") .. tostring(name) .. " (" .. tostring(count) .. ")"
+end
+
+local function AcquireHeader(name, count, folded)
+    local btn = table.remove(headerPool)
+    if not btn then
+        btn = CreateFrame("Button", nil, content or tracker)
+        btn:SetHeight(LINE_H + 2)
+        btn.text = Widget:Font(btn, 12, "pixel", "edge", "LEFT", nil, Media.outlineFlags)
+        btn.text:SetWordWrap(false)
+        btn.text:SetMaxLines(1)
+        btn.text:SetPoint("LEFT", btn, "LEFT", 0, 0)
+        btn.text:SetAlpha(0.8)
+        Widget:Highlight(btn, 0.9)
+        Widget:HoverWatch(btn, function(self) self.text:SetAlpha(1) end,
+                               function(self) self.text:SetAlpha(0.8) end)
+    end
+    btn:SetParent(content or tracker)
+    btn:SetScript("OnClick", function() ToggleZone(name) end)
+    btn.text:SetText(HeaderLabel(name, count, folded))
+    local r, g, b = Color:GetEdge()
+    btn.text:SetTextColor(r, g, b, 1)
+    btn:Show()
+    return btn
 end
 
 --- Z 钮的字色 = 分组状态：亮（主题 edge）= 按区域，暗灰 = 日志序。
@@ -302,178 +378,104 @@ end
 QueueRender = function()
     if renderPending then return end
     renderPending = true
+    -- 事件风暴合并：距上一次数据 pass 不足 RENDER_MIN_MS 时，推到窗口末尾再跑。
+    local wait = 0
+    if lastRenderAt > 0 then
+        local since = (GetTime() - lastRenderAt) * 1000
+        if since >= 0 and since < RENDER_MIN_MS then wait = RENDER_MIN_MS / 1000 end
+    end
+    C_Timer.After(wait, function()
+        if not renderPending then return end
+        pcall(Render, false)
+    end)
+end
+
+--- settle 只排一次，且是纯布局（不读日志、不改文本），代价只是数据 pass 的一小部分。
+local function QueueSettle()
+    if settlePending then return end
+    settlePending = true
     C_Timer.After(0, function()
-        renderPending = false
+        settlePending = false
         pcall(Render, true)
     end)
 end
 
-Render = function(settle)
-    if not tracker then return end
-
-    -- 每次刷新都顺手核对一眼暴雪的追踪框（它可能刚被换成新对象 / 又被显示）。
-    if SuppressBlizzard then SuppressBlizzard() end
-
-    for _, e in ipairs(entries) do
-        ReleaseFont(titlePool, e.title)
-        for _, fs in ipairs(e.objs) do ReleaseFont(objPool, fs) end
-        if e.fold then e.fold:Hide() foldPool[#foldPool + 1] = e.fold end
-    end
-    entries = {}
-    for i = 1, #headers do ReleaseFont(headerPool, headers[i]) end
-    headers = {}
-    wipe(zoneCache)
-
-    -- watched quests, in log order (headers never carry a watch)
-    local list = {}
-    local okNum, num = pcall(C_QuestLog.GetNumQuestLogEntries)
-    if okNum and num then
-        for i = 1, num do
-            local ok, info = pcall(C_QuestLog.GetInfo, i)
-            if ok and info and not info.isHeader and info.questID
-                and C_QuestLog.GetQuestWatchType(info.questID) ~= nil then
-                list[#list + 1] = info
-            end
-        end
-    end
-
-    local qt = ns:DB().questTracker
-    local expDB = (qt and qt.expanded) or {}
+--- 把 display 里的标题与任务行按顺序落点，返回收尾的 y（负值向下累计）。
+--- measure = false（数据 pass）用 rowCache 里上次实测的行数；没命中就算近似，由 settle 补。
+--- measure = true（settle）只读可信高度、把新文本的行数记进缓存，**不重读日志、不重写字**。
+local function LayoutDisplay(measure)
     local y = -HEADER_H
-
-    -- 区域分组：只重排视图，不动观看列表。桶序 = 日志序首次出现，"其他"垫底。
-    local renderList = list
-    if qt and qt.groupByZone then
-        local buckets, order = {}, {}
-        for i = 1, #list do
-            local info = list[i]
-            local z = QuestZone(info.questID) or "其他"
-            if not buckets[z] then buckets[z] = {}; order[#order + 1] = z end
-            buckets[z][#buckets[z] + 1] = info
-        end
-        -- "其他"挪到最后（解析不出区域的任务不该插在有名区域中间）。
-        local otherAt
-        for zi = 1, #order do
-            if order[zi] == "其他" then otherAt = zi; break end
-        end
-        if otherAt and otherAt < #order then
-            table.remove(order, otherAt)
-            order[#order + 1] = "其他"
-        end
-        renderList = {}
-        for zi = 1, #order do
-            local z = order[zi]
-            renderList[#renderList + 1] = { zoneHeader = z }
-            for qi = 1, #buckets[z] do renderList[#renderList + 1] = buckets[z][qi] end
-        end
-    end
-
-    for i = 1, #renderList do
-        local info = renderList[i]
-        if info.zoneHeader then
-            local fs = AcquireHeader()
-            fs:SetText(info.zoneHeader)
-            fs:ClearAllPoints()
-            fs:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, y - 4)
-            headers[#headers + 1] = fs
+    for i = 1, #display do
+        local it = display[i]
+        if it.kind == "h" then
+            local btn = it.btn
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, y - 4)
+            btn:SetWidth(TEXT_W)
             y = y - 4 - LINE_H - 2
         else
-        local questID = info.questID
+            local e = it.entry
+            local fullRows = RowsOf(e.title, e.titleText, measure)
+            for j = 1, #e.objs do
+                fullRows = fullRows + RowsOf(e.objs[j].fs, e.objs[j].text, measure)
+            end
 
-        local okC, complete = pcall(C_QuestLog.IsComplete, questID)
-        complete = okC and complete or false
-        local okF, failed = pcall(C_QuestLog.IsFailed, questID)
-        failed = okF and failed or false
+            local expanded = not not e.expanded
+            local showFold = fullRows > MAX_LINES
+            local clamped = (not expanded) and showFold
+            -- the fold takes the corner
+            e.title:SetWidth(showFold and (TEXT_W - FOLD_W) or TEXT_W)
 
-        -- The manual types GetQuestObjectives' return only as a table; field names read defensively.
-        local texts = {}
-        local okOb, objectives = pcall(C_QuestLog.GetQuestObjectives, questID)
-        if okOb and objectives then
-            for j = 1, #objectives do
-                local o = objectives[j] or {}
-                local text = o.text or ""
-                if text ~= "" then
-                    local have = o.numFulfilled or o.have or 0
-                    local need = o.numRequired or o.needed or 0
-                    local done = o.isFinished or (need > 0 and have >= need) or false
-                    if need > 1 and not done then
-                        text = text .. " (" .. tostring(have) .. "/" .. tostring(need) .. ")"
-                    end
-                    texts[#texts + 1] = { text = text, done = done }
+            local titleTop = y
+            local budget = clamped and MAX_LINES or BIG
+            local function place(fs, text)
+                local r = RowsOf(fs, text, measure)
+                if budget <= 0 then
+                    fs:Hide()                    -- beyond the fold: hide, don't cut
+                    return 0
                 end
+                if r > budget then               -- cuts mid-string at the budget
+                    fs:SetMaxLines(budget)
+                    r = budget
+                    budget = 0
+                else
+                    fs:SetMaxLines(BIG)
+                    budget = budget - r
+                end
+                fs:ClearAllPoints()
+                fs:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, y)
+                fs:Show()
+                return r
             end
-        end
 
-        local entry = { questID = questID, objs = {} }
-        entries[#entries + 1] = entry
-
-        entry.title = AcquireFont(titlePool)
-        entry.title:SetText(info.title or ("#" .. tostring(questID)))
-        local tc = TitleColor(questID, complete, failed)
-        entry.title:SetTextColor(tc.r, tc.g, tc.b, 1)
-
-        for j = 1, #texts do
-            local fs = AcquireFont(objPool)
-            fs:SetText(texts[j].text)
-            if texts[j].done or complete then
-                fs:SetTextColor(GREEN.r, GREEN.g, GREEN.b, 1)
-            else
-                -- 对比度增强：中灰在中深色背景上看不清，改用亮灰（不受主题 neutral 约束）
-                fs:SetTextColor(0.82, 0.80, 0.76, 1)
+            y = y - place(e.title, e.titleText) * LINE_H
+            for j = 1, #e.objs do
+                local o = e.objs[j]
+                y = y - place(o.fs, o.text) * LINE_H - LINE_GAP
             end
-            entry.objs[#entry.objs + 1] = fs
-        end
 
-        local fullRows = RowsOf(entry.title)
-        for j = 1, #entry.objs do
-            fullRows = fullRows + RowsOf(entry.objs[j])
-        end
-
-        local expanded = not not expDB[questID]
-        local showFold = fullRows > MAX_LINES
-        local clamped = (not expanded) and showFold
-        if showFold then
-            entry.title:SetWidth(TEXT_W - FOLD_W)  -- the fold takes the corner
-        end
-
-        local titleTop = y
-        local budget = clamped and MAX_LINES or BIG
-        local function place(fs)
-            local r = RowsOf(fs)
-            if budget <= 0 then
-                fs:Hide()                    -- beyond the fold: hide, don't cut
-                return 0
+            -- settle pass 会再走一遍这里：先把这个任务上一 pass 的折叠件收回池子，
+            -- 否则每补一次布局就多一颗叠在同一点上的按钮（看不见，但点谁都不对）。
+            if e.fold then
+                e.fold:Hide()
+                foldPool[#foldPool + 1] = e.fold
+                e.fold = nil
             end
-            if r > budget then               -- cuts mid-string at the budget
-                fs:SetMaxLines(budget)
-                r = budget
-                budget = 0
-            else
-                fs:SetMaxLines(BIG)
-                budget = budget - r
+            if showFold then
+                local btn = AcquireFold(e.questID, expanded)
+                btn:ClearAllPoints()
+                btn:SetPoint("TOPRIGHT", content, "TOPRIGHT", -PAD, titleTop)
+                e.fold = btn
             end
-            fs:ClearAllPoints()
-            fs:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, y)
-            fs:Show()
-            return r
-        end
 
-        y = y - place(entry.title) * LINE_H
-        for j = 1, #entry.objs do
-            y = y - place(entry.objs[j]) * LINE_H - LINE_GAP
-        end
-
-        if showFold then
-            local btn = AcquireFold(questID, expanded)
-            btn:ClearAllPoints()
-            btn:SetPoint("TOPRIGHT", content, "TOPRIGHT", -PAD, titleTop)
-            entry.fold = btn
-        end
-
-        y = y - ENTRY_GAP
+            y = y - ENTRY_GAP
         end
     end
+    return y
+end
 
+--- 外壳几何：content 高度、tracker 高度、滚动条。参数是 LayoutDisplay 的收尾 y。
+local function ApplyGeometry(y)
     -- content 是 ScrollChild，高度 = 全部追踪内容 + 标题栏占位
     local contentH = math.max(HEADER_H + PAD, -y + PAD)
     content:SetHeight(contentH)
@@ -491,7 +493,9 @@ Render = function(settle)
         -- （旧版在"内容装得下、不需要滚动"时 Hide 了 scrollFrame —— 等于把整块正文藏掉，
         --   标题和按钮是 tracker 的直接子件所以还在，正文却整片看不见。）
         scrollFrame:Show()
-        if contentH > trackH then
+        -- 滚动条不是每个客户端都会给（UIPanelScrollFrameTemplate 的实现不同）；
+        -- 没有 ScrollBar 时只是不能拖，正文照常显示，绝不因此抛错。
+        if contentH > trackH and scrollBar then
             local range = math.max(0, contentH - trackH)
             scrollBar:SetMinMaxValues(0, range)
             scrollBar:SetValueStep(LINE_H)
@@ -504,15 +508,197 @@ Render = function(settle)
     end
     tracker:SetHeight(trackH)
 
-    if #entries == 0 then
+    -- 判据用 display 而不是 entries：区域全部收起时没有任务行，但标题还在屏幕上。
+    if #display == 0 then
         tracker:Hide()
     elseif enabled then
         tracker:Show()
     end
+end
 
-    -- Wrapped height is only trustworthy once the layout catches up, so one deferred
-    -- re-render follows a measuring pass; the settle pass never queues another.
-    if not settle then QueueRender() end
+--- 一条任务的目标读数（只读公共 API，字段名防御式取）。
+local function ReadObjectives(questID)
+    local texts = {}
+    local okOb, objectives = pcall(C_QuestLog.GetQuestObjectives, questID)
+    if okOb and objectives then
+        for j = 1, #objectives do
+            local o = objectives[j] or {}
+            local text = o.text or ""
+            if text ~= "" then
+                local have = o.numFulfilled or o.have or 0
+                local need = o.numRequired or o.needed or 0
+                local done = o.isFinished or (need > 0 and have >= need) or false
+                if need > 1 and not done then
+                    text = text .. " (" .. tostring(have) .. "/" .. tostring(need) .. ")"
+                end
+                texts[#texts + 1] = { text = text, done = done }
+            end
+        end
+    end
+    return texts
+end
+
+--- 一条任务的记录 → 字体串。字体串只在数据 pass 建，settle pass 原样复用。
+local function MakeEntry(rec)
+    local entry = { questID = rec.questID, titleText = rec.title, expanded = rec.expanded, objs = {} }
+    entries[#entries + 1] = entry
+
+    entry.title = AcquireFont(titlePool)
+    entry.title:SetText(rec.title)
+    local tc = TitleColor(rec.questID, rec.complete, rec.failed)
+    entry.title:SetTextColor(tc.r, tc.g, tc.b, 1)
+
+    for j = 1, #rec.objs do
+        local o = rec.objs[j]
+        local fs = AcquireFont(objPool)
+        fs:SetText(o.text)
+        if o.done or rec.complete then
+            fs:SetTextColor(GREEN.r, GREEN.g, GREEN.b, 1)
+        else
+            -- 对比度增强：中灰在中深色背景上看不清，改用亮灰（不受主题 neutral 约束）
+            fs:SetTextColor(0.82, 0.80, 0.76, 1)
+        end
+        entry.objs[#entry.objs + 1] = { fs = fs, text = o.text }
+    end
+    return entry
+end
+
+Render = function(settle)
+    if not tracker then return end
+
+    -- 每次刷新都顺手核对一眼暴雪的追踪框（它可能刚被换成新对象 / 又被显示）。
+    if SuppressBlizzard then SuppressBlizzard() end
+
+    if settle then
+        -- 纯布局 pass：文本、字体串、折叠件都在数据 pass 建好了，这里只按可信高度重排。
+        local t0 = GetTime()
+        settleCount = settleCount + 1
+        NEED_SETTLE = false
+        ApplyGeometry(LayoutDisplay(true))
+        lastSettleMs = (GetTime() - t0) * 1000
+        return
+    end
+
+    local t0 = GetTime()
+    renderPending = false
+    renderCount = renderCount + 1
+    NEED_SETTLE = false
+    lastRenderAt = t0
+
+    for _, e in ipairs(entries) do
+        ReleaseFont(titlePool, e.title)
+        for _, o in ipairs(e.objs) do ReleaseFont(objPool, o.fs) end
+        if e.fold then e.fold:Hide() foldPool[#foldPool + 1] = e.fold end
+    end
+    entries = {}
+    for i = 1, #headers do
+        local b = headers[i]
+        b:Hide()
+        headerPool[#headerPool + 1] = b
+    end
+    headers = {}
+    display = {}
+    wipe(zoneCache)
+
+    -- watched quests, in log order (headers never carry a watch)
+    local list = {}
+    local okNum, num = pcall(C_QuestLog.GetNumQuestLogEntries)
+    if okNum and num then
+        for i = 1, num do
+            local ok, info = pcall(C_QuestLog.GetInfo, i)
+            if ok and info and not info.isHeader and info.questID
+                and C_QuestLog.GetQuestWatchType(info.questID) ~= nil then
+                list[#list + 1] = info
+            end
+        end
+    end
+
+    local qt = ns:DB().questTracker
+    local expDB = (qt and qt.expanded) or {}
+    local zoneFolded = (qt and qt.zoneFolded) or {}
+    local doneLast = not (qt and qt.doneLast == false)
+    local groupByZone = not not (qt and qt.groupByZone)
+
+    local function Rec(info, complete, failed, objs)
+        return { questID = info.questID, title = info.title or ("#" .. tostring(info.questID)),
+                 complete = complete, failed = failed, objs = objs,
+                 expanded = expDB[info.questID] }
+    end
+
+    local function ReadQuest(info)
+        local questID = info.questID
+        local okC, complete = pcall(C_QuestLog.IsComplete, questID)
+        local okF, failed = pcall(C_QuestLog.IsFailed, questID)
+        return Rec(info, okC and complete or false, okF and failed or false, ReadObjectives(questID))
+    end
+
+    -- 模型 + 视图顺序一趟走完：区域收起的那一支**只计数**，不读目标也不建字体
+    -- （大任务量时这是最省的一刀，EUI 的折叠区域也是这么省的）。
+    -- doneLast 打开时桶内稳定分成"未完成 / 已完成"两段，日志序各自保留。
+    if groupByZone then
+        local buckets, order = {}, {}
+        for i = 1, #list do
+            local info = list[i]
+            local z = QuestZone(info.questID) or "其他"
+            local b = buckets[z]
+            if not b then
+                b = { zone = z, count = 0, inc = {}, done = {} }
+                buckets[z] = b
+                order[#order + 1] = b
+            end
+            b.count = b.count + 1
+            if not zoneFolded[z] then
+                local rec = ReadQuest(info)
+                if doneLast and rec.complete then
+                    b.done[#b.done + 1] = rec
+                else
+                    b.inc[#b.inc + 1] = rec
+                end
+            end
+        end
+        -- "其他"挪到最后（解析不出区域的任务不该插在有名区域中间）。
+        for bi = 1, #order do
+            if order[bi].zone == "其他" and bi < #order then
+                local other = table.remove(order, bi)
+                order[#order + 1] = other
+                break
+            end
+        end
+        for bi = 1, #order do
+            local b = order[bi]
+            local folded = zoneFolded[b.zone] and true or false
+            local btn = AcquireHeader(b.zone, b.count, folded)
+            headers[#headers + 1] = btn
+            display[#display + 1] = { kind = "h", btn = btn }
+            if not folded then
+                for qi = 1, #b.inc do
+                    display[#display + 1] = { kind = "q", entry = MakeEntry(b.inc[qi]) }
+                end
+                for qi = 1, #b.done do
+                    display[#display + 1] = { kind = "q", entry = MakeEntry(b.done[qi]) }
+                end
+            end
+        end
+    else
+        local inc, done = {}, {}
+        for i = 1, #list do
+            local rec = ReadQuest(list[i])
+            if doneLast and rec.complete then
+                done[#done + 1] = rec
+            else
+                inc[#inc + 1] = rec
+            end
+        end
+        for i = 1, #inc do display[#display + 1] = { kind = "q", entry = MakeEntry(inc[i]) } end
+        for i = 1, #done do display[#display + 1] = { kind = "q", entry = MakeEntry(done[i]) } end
+    end
+
+    ApplyGeometry(LayoutDisplay(false))
+
+    -- 只有"有没量过的文本"才补一次纯布局：文本全命中 rowCache 时，这一次刷新就是最终结果。
+    -- （旧版无条件 QueueRender 一次，等于每次事件都整段重读日志 + 重写文本。）
+    if NEED_SETTLE then QueueSettle() end
+    lastRenderMs = (GetTime() - t0) * 1000
 end
 
 --- 把暴雪的追踪框"静音"：走全仓唯一的一份 Widget:Mute（alpha 0 + 整棵子树关鼠标，绝不 Hide）。
@@ -638,6 +824,12 @@ function M:Skin()
     end)
     EventBus:Register("MONETUI_THEME_CHANGED", PaintZoneState)
     PaintZoneState()
+
+    -- 换主题会换字体族：行数缓存是按旧字体的实测宽度量的，必须清空并整段重排。
+    EventBus:Register("MONETUI_THEME_CHANGED", function()
+        ClearRowCache()
+        if tracker then Render(false) end
+    end)
 
     -- Lock glyph: clicking toggles movable / locked.  Locked = SetMovable(false), handle 不响应拖动。
     -- 和 zoneBtn 同高度左对齐。
@@ -781,6 +973,16 @@ function M:HandleCommand(rest)
         QueueRender()
         ns:Print("任务追踪：区域分组 = " .. (v and "开" or "关") .. "。")
         return true
+    elseif sub == "done" then
+        local db = ns:DB(); db.questTracker = db.questTracker or {}
+        local v
+        if arg == "on" or arg == "1" then v = true
+        elseif arg == "off" or arg == "0" then v = false
+        else v = db.questTracker.doneLast == false end
+        db.questTracker.doneLast = v and nil or false   -- 默认开，关掉才落一个 false
+        QueueRender()
+        ns:Print("任务追踪：已完成任务沉底 = " .. (v and "开" or "关") .. "。")
+        return true
     elseif sub ~= "" and sub ~= "probe" and sub ~= "diag" then
         return false
     end
@@ -798,12 +1000,18 @@ function M:HandleCommand(rest)
         end
     end
     ns:Print("任务追踪：观看=" .. watched .. " | 区域分组=" .. (qt.groupByZone and "开" or "关")
+        .. " | 已完成沉底=" .. (qt.doneLast == false and "关" or "开")
         .. " | 最小化=" .. (minimized and "是" or "否"))
+    local foldedCount = 0
+    for _ in pairs(qt.zoneFolded or {}) do foldedCount = foldedCount + 1 end
+    ns:Print(string.format("渲染：数据 pass %d 次（最近 %.1f ms）· settle %d 次（最近 %.1f ms）· 行数缓存 %d 条 · 收起区域 %d",
+        renderCount, lastRenderMs, settleCount, lastSettleMs, rowCacheSize, foldedCount))
     ns:Print("区域 API：C_TaskQuest.GetQuestZoneID="
         .. ((_G.C_TaskQuest and _G.C_TaskQuest.GetQuestZoneID) and "存在" or "不存在")
         .. " | C_QuestLog.GetNextWaypoint=" .. (C_QuestLog.GetNextWaypoint and "存在" or "不存在")
         .. " | C_Map.GetMapInfo=" .. ((_G.C_Map and _G.C_Map.GetMapInfo) and "存在" or "不存在"))
-    ns:Print("  ⇒ 头部 Z 钮或 /mui questtracker zone 切换分组；区域读不出的任务归\"其他\"。")
+    ns:Print("  ⇒ 头部 Z 钮或 /mui questtracker zone 切换分组；点区域标题收起/展开该区；")
+    ns:Print("     /mui questtracker done on|off 切换已完成任务沉底。区域读不出的任务归\"其他\"。")
     return true
 end
 

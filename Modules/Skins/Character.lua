@@ -76,7 +76,8 @@ local CHARACTER_MODE_TABS = {
 }
 
 -- 纸娃娃顶部 tex:374155（ARTWORK）单独点名压 α0；FadePlainBackdrops 只收 BACKGROUND/BORDER。
-local function PressCharacterTitleBand(host, d)
+-- hits（可选）：命中件记进发现期清单，之后每拍只重写这几张（见 StyleCharacterArt 的缓存段）。
+local function PressCharacterTitleBand(host, d, hits)
     if not host or d > 3 then return end
     local okR, regs = pcall(function() return { host:GetRegions() } end)
     if okR and regs then
@@ -88,48 +89,106 @@ local function PressCharacterTitleBand(host, d)
                 if not (okT and tx == 374155) then return end
                 local w, h = 0, 0
                 pcall(function() w, h = reg:GetWidth() or 0, reg:GetHeight() or 0 end)
-                if w > 300 and h > 20 and h < 60 then Skin:FadeHold(reg) end
+                if w > 300 and h > 20 and h < 60 then
+                    Skin:FadeHold(reg)
+                    if hits then hits[#hits + 1] = { reg = reg, kind = "fade0" } end
+                end
             end)
         end
     end
     local okC, kids = ns.Widget:ChildrenOf(host)
     if okC and kids then
-        for i = 1, #kids do PressCharacterTitleBand(kids[i], d + 1) end
+        for i = 1, #kids do PressCharacterTitleBand(kids[i], d + 1, hits) end
     end
 end
 
--- 模块级稳定引用：PollWatch 按引用去重。
-local function StyleCharacterArt()
+-- 美术趟的「发现一次、之后只重写命中件」缓存（2026-12-22）。
+-- 旧写法每 1 秒重跑三趟递归（FadeAtlasBackdrop ×2 + FadePlainBackdrops，深 8 层）+ 一轮标题带递归，
+-- 而它要解决的事只是"暴雪把 alpha 抬回去"。现在：发现期把命中贴图收进 artCache，
+-- 之后每拍只对这几张 SetAlpha（几十次写，不遍历整棵树）。
+-- 重新发现：Apply、窗口 Show、主题变更、20 秒兜底（LoD 换件 / 运行期后建的子件）。
+local ART_RESCAN = 20
+local artCache, artNextScan, artDirty = nil, 0, true
+
+local function DiscoverCharacterArt()
     local f = Skin:Need("CharacterFrame")
     if not f then return end
-    -- fadePatterns 传空表：纯淡出交给下面那趟「每趟都写」的 FadeAtlasBackdrop，两趟职责不重叠。
-    Skin:StyleAtlasBackdrop(f, {}, SWAP_CHARACTER_ATLAS, TINT_CHARACTER_ATLAS)
-    Skin:FadeAtlasBackdrop(f, FADE_CHARACTER_ATLAS, nil, 0)
+    local hits = {}
+    -- fadePatterns 传空表：纯淡出交给下面那趟 fade 名单，两趟职责不重叠。
+    Skin:StyleAtlasBackdrop(f, {}, SWAP_CHARACTER_ATLAS, TINT_CHARACTER_ATLAS, nil, hits)
+    Skin:FadeAtlasBackdrop(f, FADE_CHARACTER_ATLAS, nil, 0, hits)
     -- 只收「认不出名字」的数字 fileID 大贴图（Aurora HidePaneArt 的两层粒度）。
-    Skin:FadePlainBackdrops(f, { depth = 1, minSize = 120 })
+    Skin:FadePlainBackdrops(f, { depth = 1, minSize = 120, collect = hits })
     -- 纸娃娃模型场景的 4 张拼图背景（131105/106/107/108）在 CharacterModelScene（d2），
     -- 上面 depth=1 扫不到 ⇒ 点名 scene 单跑一趟 depth=0，不碰模型本身与我们的 skinPlate。
     local pd = Skin:Need("PaperDollFrame")
     if pd then
         local scene = pd.CharacterModelScene
-        if scene then Skin:FadePlainBackdrops(scene, { depth = 0, minSize = 120 }) end
+        if scene then
+            Skin:FadePlainBackdrops(scene, { depth = 0, minSize = 120, collect = hits })
+        end
         -- 标题横带 tex:374155 压掉（ARTWORK，FadePlainBackdrops 收不到）。
-        PressCharacterTitleBand(pd, 0)
+        PressCharacterTitleBand(pd, 0, hits)
     end
     -- 标题下补发丝线（HeaderRule 自带 key 早退；11-17 作者拍板）。
     local title = Skin:AdoptTopTitle(f)
     if title and Widget and Widget.HeaderRule then
         Widget:HeaderRule(f, title, { pad = 8, gap = 3 })
     end
+    -- 装备槽 BorderFrame 与侧页签都属于"暴雪会抬 alpha"的一类，但对象数量固定（20 / 6）：
+    -- 发现期各存一份稳定引用，之后每拍直接写它们，不再按名字查一遍。
+    local slots = {}
     for i = 1, #EQUIPMENT_SLOTS do
         local slot = Skin:Need(EQUIPMENT_SLOTS[i])
         local bf = slot and slot.BorderFrame
-        if bf and type(bf.SetAlpha) == "function" then pcall(bf.SetAlpha, bf, 0) end
+        if bf and type(bf.SetAlpha) == "function" then
+            pcall(bf.SetAlpha, bf, 0)
+            slots[#slots + 1] = bf
+        end
     end
-    -- 六颗侧页签：幂等，1s 复涂里重复进来只是 Skin:Tab 的标记早退。
+    local tabs = {}
     for i = 1, #CHARACTER_MODE_TABS do
         local tab = Skin:Need(CHARACTER_MODE_TABS[i])
-        if tab then pcall(Skin.SideTabArt, Skin, tab, 1) end
+        if tab then
+            pcall(Skin.SideTabArt, Skin, tab, 1)
+            tabs[#tabs + 1] = tab
+        end
+    end
+    artCache = { regions = hits, slots = slots, tabs = tabs }
+end
+
+local function StyleCharacterArt()
+    local f = Skin:Need("CharacterFrame")
+    if not f then return end
+    local now = GetTime() or 0
+    if artDirty or not artCache or now >= artNextScan then
+        artDirty = false
+        artNextScan = now + ART_RESCAN
+        DiscoverCharacterArt()
+        return
+    end
+    Skin:ReassertCollected(artCache.regions)
+    local slots = artCache.slots
+    for i = 1, #slots do pcall(slots[i].SetAlpha, slots[i], 0) end
+    -- 六颗侧页签：幂等，重复进来只是 Skin:Tab 的标记早退。
+    local tabs = artCache.tabs
+    for i = 1, #tabs do pcall(Skin.SideTabArt, Skin, tabs[i], 1) end
+end
+
+-- Show / 主题变更 → 下一拍整趟重新发现（稳定引用：M:HookShow 按函数身份去重）。
+local function CharacterArtDirty()
+    artDirty = true
+    StyleCharacterArt()
+end
+
+-- EventBus:Register **不按身份去重**（Utils/EventBus.lua:106 直接 append）⇒ 自己守一个一次性标记。
+local artThemeHooked = false
+local function HookArtTheme()
+    if artThemeHooked then return end
+    artThemeHooked = true
+    local bus = ns.EventBus
+    if bus and type(bus.Register) == "function" then
+        bus:Register("MONETUI_THEME_CHANGED", CharacterArtDirty)
     end
 end
 
@@ -230,7 +289,19 @@ local CHOICE_PANELS = {
     "PaperDollFrame", "ReputationFrame", "SkillsFrame", "TokenFrame",
 }
 
+-- 选择钮（CheckButton / RadioButton）：**只按对象类型认脸**，所以「整树走一遍 depth 6 × 4 个面板」
+-- 是唯一发现手段 —— 2026-12-22 改成发现一次缓存、之后不再走树：
+--   发现期把命中的钮存成稳定引用（Skin:* 自带旁表标记，重涂只是标记早退）；
+--   重新发现的条件是面板显示（切 tab 才新生内容）/ 10 秒兜底。2 秒轮询因此变成两三次标记查询。
+local CHOICE_RESCAN = 10
+local choiceCache, choiceDirty, choiceNextScan = nil, true, 0
+
 local function StyleChoiceButtons()
+    local now = GetTime() or 0
+    if not choiceDirty and choiceCache and now < choiceNextScan then return end
+    choiceDirty = false
+    choiceNextScan = now + CHOICE_RESCAN
+    local hits = {}
     for i = 1, #CHOICE_PANELS do
         local panel = Skin:Need(CHOICE_PANELS[i])
         if panel then
@@ -239,14 +310,24 @@ local function StyleChoiceButtons()
                 if not ok then return end
                 if kind == "CheckButton" then
                     pcall(Skin.CheckButton, Skin, frame, { bgAlpha = 0.55 })
+                    hits[#hits + 1] = frame
                     return "stop"
                 elseif kind == "RadioButton" then
                     pcall(Skin.RadioButton, Skin, frame, { bgAlpha = 0.55 })
+                    hits[#hits + 1] = frame
                     return "stop"
                 end
             end)
         end
     end
+    choiceCache = hits
+end
+
+-- 面板显示 = 内容可能刚建出来（切 tab / 首次展开）⇒ 置脏并当场发现一趟。
+-- 稳定引用：HookShow 按函数身份去重，StyleDisclosureRows 每 2 秒重跑也不会多挂。
+local function ChoiceShowRefresh()
+    choiceDirty = true
+    StyleChoiceButtons()
 end
 
 --- 1.60 有 `ScrollUtil.AddAcquiredFrameCallback`（Shared/Scroll/ScrollUtil.lua:35，官方注册点，
@@ -270,14 +351,24 @@ local function StyleDisclosureRow(row)
     end
 end
 
-local function InstallDisclosureAcquired(panel)
+--- 官方行获取通知（`ScrollUtil.AddAcquiredFrameCallback`，Shared/Scroll/ScrollUtil.lua:35，官方注册点，
+--- 不是 hooksecurefunc、不写暴雪方法槽）：行获取 / 回收换件当拍就通知我们。
+--- 2026-12-22：从"折叠行专用"抽成通用版，声望 / 技能页的行也走这一条 —— 三页原来各挂一条 1 秒
+--- `ForEachFrame` 全表重涂，现在新行当拍就穿皮，轮询只剩低频兜底。
+--- 回调里只排下一拍，重涂以我们自己的环境跑。
+local function afterRow(fn, row)
+    local after = _G.C_Timer and _G.C_Timer.After
+    if after then pcall(after, 0, function() fn(row) end)
+    else fn(row) end
+end
+
+local function InstallAcquired(panel, onRow, key)
     local box = panel and panel.ScrollBox
     if not box or type(box.ForEachFrame) ~= "function" then return end
-    if ns:Marked(box, "disclosureAcquired") then return end
+    if ns:Marked(box, key) then return end
     local su = _G.ScrollUtil
     if not (su and type(su.AddAcquiredFrameCallback) == "function") then return end
-    ns:Mark(box, "disclosureAcquired", true)
-    local after = _G.C_Timer and _G.C_Timer.After
+    ns:Mark(box, key, true)
     -- **两种签名必须都认**（1.60 ScrollUtil.lua:35-46）：`iterateExisting=true` 那批走
     -- `ForEachFrame(fn)` ⇒ fn(frame, elementData)；此后 acquire 走 fn(owner, frame, elementData, new)。
     -- 只按 acquire 写法收第二个参数，会把打开面板时**已在位的行全跳过**（首批 elementData 不是按钮）。
@@ -286,8 +377,7 @@ local function InstallDisclosureAcquired(panel)
         -- **不能按 GetObjectType 择参**：box 自己也是 script object，那样 acquire 全选中 box、行永远漏穿。
         local row = (a == box) and b or a
         if not row or type(row.GetObjectType) ~= "function" then return end
-        if after then pcall(after, 0, function() StyleDisclosureRow(row) end)
-        else StyleDisclosureRow(row) end
+        afterRow(onRow, row)
     end
     su.AddAcquiredFrameCallback(box, OnRow, box, true)
 end
@@ -334,7 +424,7 @@ end
 local function StyleDisclosureRows()
     for i = 1, #DISCLOSURE_PANELS do
         local panel = Skin:Need(DISCLOSURE_PANELS[i])
-        if panel then InstallDisclosureAcquired(panel) end
+        if panel then InstallAcquired(panel, StyleDisclosureRow, "disclosureAcquired") end
         -- 详情面板的常驻勾选（"显示所有阵营"之类）不在滚动行里，统一交给选择钮档。
     end
     local cf = Skin:Need("CharacterFrame")
@@ -359,25 +449,36 @@ local function SkinCharacter()
     -- 剥信息栏底图 + 美化侧页签（与专业窗共用 Skin:StyleAtlasBackdrop）。
     StyleCharacterArt()
     local cf = Skin:Need("CharacterFrame")
-    -- 1s（Aurora 同处是 0.5s OnUpdate）：三趟压法都幂等「每趟都写」，周期短一档才追得上 alpha 回潮。
-    if cf then Widget:PollWatch(cf, StyleCharacterArt, 1) end
-    -- 声望行懒建：挂在 ReputationFrame 自己的可见期轮询上（隐藏不跑）。开窗那一拍由
-    -- WindowShowPass 之后的第一拍补；滚动换内容后下一拍追上，不碰行对象本身。
+    -- 1s 只重写"发现期命中的那几十张"（ReassertCollected），不再遍历整棵树；
+    -- 整趟重新发现由 Show / 主题变更 / 20 秒兜底触发（Aurora 同处是 0.5s OnUpdate，因为它每拍都全扫）。
+    if cf then
+        Widget:PollWatch(cf, StyleCharacterArt, 1)
+        M:HookShow(cf, CharacterArtDirty)
+    end
+    HookArtTheme()
+    -- 声望 / 技能行：新行由 ScrollUtil acquired 回调当拍穿皮，轮询只做 3 秒兜底（原来 1 秒全表 ForEachFrame）。
     local rf = Skin:Need("ReputationFrame")
     if rf then
         StyleReputationRows()
-        Widget:PollWatch(rf, StyleReputationRows, 1)
+        InstallAcquired(rf, StyleReputationRow, "repRowAcquired")
+        Widget:PollWatch(rf, StyleReputationRows, 3)
     end
-    -- 技能页同型：懒建行 + 右栏详情条，1s 可见期重涂（SkillsFrame 只在技能 tab 上可见）。
+    -- 技能页同型：懒建行 + 右栏详情条（SkillsFrame 只在技能 tab 上可见）。
     local sf = Skin:Need("SkillsFrame")
     if sf then
         StyleSkillRows()
-        Widget:PollWatch(sf, StyleSkillRows, 1)
+        InstallAcquired(sf, StyleSkillRow, "skillRowAcquired")
+        Widget:PollWatch(sf, StyleSkillRows, 3)
     end
     -- 折叠 / 选择控件：行内穿皮已交给 ScrollUtil acquired 回调 + 贴图 post-hook；这条 2s 轮询
-    -- 只发现新生的 ScrollBox（LoD 面板）并补右栏开关 / 选择钮。两轮实机验收通过后摘。
+    -- 只发现新生的 ScrollBox（LoD 面板）并补右栏开关 / 选择钮（选择钮本身走缓存，见上方）。
     StyleDisclosureRows()
     if cf then Widget:PollWatch(cf, StyleDisclosureRows, 2) end
+    -- 切 tab = 新内容：页签按钮自己会 Show 对应面板，按面板显示置脏比等 2 秒拍更准也更快。
+    for i = 1, #CHOICE_PANELS do
+        local panel = Skin:Need(CHOICE_PANELS[i])
+        if panel then M:HookShow(panel, ChoiceShowRefresh) end
+    end
 end
 
 local function SkinInspect()

@@ -84,16 +84,35 @@ local TALENT_SHADOW_ATLAS = { "talents%-node.-shadow" }
 
 -- 模块级稳定引用：M:HookShow / Widget:PollWatch 都按引用去重，在 Apply 里现造闭包会每次多挂一条。
 --- 法术书 / 天赋页的"全暗化"一趟：剥背景 + 提亮为浅底配的深色字 + 压掉页内装饰纹样。
+-- 四处 alpha 扫描的「发现期缓存」（2026-12-22）：3 趟 `FadeAtlasBackdrop`（深 8 层）+ 1 趟
+-- `FadePlainBackdrops` 是这段最贵的部分，而它们要解决的只是"暴雪把 alpha 抬回去"。
+-- 命中贴图收进 sbFadeCache，兜底拍只重写这几张；30 秒或事件/Show 置脏时整趟重新发现（切页新生件）。
+local SB_FADE_RESCAN = 30
+local sbFadeCache, sbFadeDirty, sbFadeNextScan = nil, true, 0
+
+local function DarkenSpellbookBackdrops(f)
+    local now = GetTime() or 0
+    if sbFadeDirty or not sbFadeCache or now >= sbFadeNextScan then
+        sbFadeDirty = false
+        sbFadeNextScan = now + SB_FADE_RESCAN
+        local hits = {}
+        -- 三趟全走「每趟都写」通道（显式 alpha；`0` 在 Lua 是真值 ⇒ 走 SetAlpha 不走 Fade）。
+        Skin:FadeAtlasBackdrop(f, SPELLBOOK_BACKDROP_ATLAS, nil, 0, hits)
+        Skin:FadeAtlasBackdrop(f, SPELLBOOK_PAGE_ATLAS, nil, 0.1, hits)
+        Skin:FadeAtlasBackdrop(f, TALENT_SHADOW_ATLAS, nil, 0, hits)
+        -- Aurora `HidePagedSpellsBackgrounds` 的两层粒度，但只收认不出名字的数字 fileID 大底板（实机 35 张）。
+        -- 层门只约束那道纯 alpha 通道：`FadeAtlasBackdrop` 不分层、只认 atlas 字符串。
+        Skin:FadePlainBackdrops(f, { depth = 1, minSize = 120, collect = hits })
+        sbFadeCache = hits
+        return
+    end
+    Skin:ReassertCollected(sbFadeCache)
+end
+
 local function DarkenSpellbookPage()
     local f = Skin:Need("PlayerSpellsFrame")
     if not f then return end
-    -- 三趟全走「每趟都写」通道（显式 alpha；`0` 在 Lua 是真值 ⇒ 走 SetAlpha 不走 Fade）。
-    Skin:FadeAtlasBackdrop(f, SPELLBOOK_BACKDROP_ATLAS, nil, 0)
-    Skin:FadeAtlasBackdrop(f, SPELLBOOK_PAGE_ATLAS, nil, 0.1)
-    Skin:FadeAtlasBackdrop(f, TALENT_SHADOW_ATLAS, nil, 0)
-    -- Aurora `HidePagedSpellsBackgrounds` 的两层粒度，但只收认不出名字的数字 fileID 大底板（实机 35 张）。
-    -- 层门只约束本函数：`FadeAtlasBackdrop` 不分层、只认 atlas 字符串。
-    Skin:FadePlainBackdrops(f, { depth = 1, minSize = 120 })
+    DarkenSpellbookBackdrops(f)
     Skin:BrightenDarkText(f)
     -- EUI 口径的字段通道（比按 atlas 认更稳，名字与 `EllesmereUIBlizzardSkin_WindowPacks.lua` 同源）。
     local sb = f.SpellBookFrame
@@ -183,7 +202,10 @@ local function SpellArtSlow()
     StyleSpellFrameTabs()
 end
 
-local function InvalidateSpellArt() spellArtDirty = true end
+local function InvalidateSpellArt()
+    spellArtDirty = true
+    sbFadeDirty = true
+end
 M:OnEvent("SPELLS_CHANGED", InvalidateSpellArt)
 M:OnEvent("PLAYER_TALENT_UPDATE", InvalidateSpellArt)
 M:OnEvent("TRAIT_CONFIG_UPDATED", InvalidateSpellArt)
@@ -192,6 +214,7 @@ M:OnEvent("PLAYER_SPECIALIZATION_CHANGED", InvalidateSpellArt)
 -- HookShow 的回调必须是**稳定引用**（引擎按函数身份去重）：现造闭包会在每次 Show 多挂一条。
 local function SpellShowRepaint()
     spellArtDirty = true
+    sbFadeDirty = true
     SpellArtSlow()
 end
 local function DropdownShowRepaint()

@@ -266,9 +266,41 @@ M:Panel("questframe", {
 })
 
 -- The windows are load-on-demand and rebuilt as quests change; re-apply.
+-- 2026-12-22：两个门 —— ① 只在**真的开着**的时候重跑（`QUEST_LOG_UPDATE` 在任务推进时连发，
+-- 关着窗重跑等于每拍白扫一遍整窗 + 四块正文面板）；② 0.5 秒合并窗口（同一批 update 只跑最后一趟）。
+-- 隐藏窗口**不会因此变裸**：`M:Apply` 自己会在整档都藏着时挂 ShowWatch，第一次显示就补跑
+-- （Skins.lua:189），LoD 重建另有 ADDON_LOADED 逐包重跑。
+local QUEST_REFRESH_MIN = 0.5
+local questRefreshAt, questRefreshPending = 0, false
+
+local function QuestWindowOpen(frame)
+    if not frame then return false end
+    local ok, shown = pcall(frame.IsShown, frame)
+    return ok and ns.Secrets.Bool(shown, false)
+end
+
+local function RefreshQuestWindows()
+    questRefreshAt = GetTime() or 0
+    if QuestWindowOpen(Skin:Need("QuestLogPopupDetailFrame")) then
+        M:Apply(M.byKey.questlog)
+    end
+    if QuestWindowOpen(Skin:Need("QuestFrame")) or QuestWindowOpen(Skin:Need("GossipFrame")) then
+        M:Apply(M.byKey.questframe)
+    end
+end
+
 M:OnEvent("QUEST_LOG_UPDATE", function()
-    M:Apply(M.byKey.questlog)
-    M:Apply(M.byKey.questframe)
+    local now = GetTime() or 0
+    local since = now - questRefreshAt
+    if since >= QUEST_REFRESH_MIN then
+        RefreshQuestWindows()
+    elseif not questRefreshPending then
+        questRefreshPending = true
+        C_Timer.After(QUEST_REFRESH_MIN - since, function()
+            questRefreshPending = false
+            RefreshQuestWindows()
+        end)
+    end
 end)
 
 -- 书籍 / 信件正文阅读窗：UIPanels_Game 的 [Family] ItemTextFrame 无 game-type 门控，本客户端存在。
