@@ -1507,6 +1507,30 @@ RegisterCommand({ "unlock" }, "  |cffffd100/mui unlock / lock|r  临时解锁 / 
     function() SetLock(false) end)
 RegisterCommand({ "lock" }, nil, function() SetLock(true) end)
 
+-- 撤销上一次拖动（P1#3：起手快照 + 原位幽灵）。只退我们自己的框，不碰暴雪对象。
+RegisterCommand({ "undo" }, "  |cffffd100/mui undo [框名]|r  撤销上一次拖动（不带名字 = 退回所有还有快照的框）", function(rest)
+    if type(ns.Mover) ~= "table" or type(ns.Mover.Undo) ~= "function" then
+        ns:Print("位置服务没加载，撤不了。")
+        return
+    end
+    local want = (rest or ""):match("^%s*(%S+)")
+    if want == "list" then
+        local list = ns.Mover:Undoable()
+        if #list == 0 then
+            ns:Print("没有可撤销的拖动（快照只保留「上一次拖过」的那些框）。")
+        else
+            ns:Print("可撤销：" .. table.concat(list, "、"))
+        end
+        return
+    end
+    local count = ns.Mover:Undo(want)
+    if count == 0 then
+        ns:Print(want and string.format("「%s」没有可撤销的拖动。", want) or "没有可撤销的拖动。")
+    else
+        ns:Print(string.format("已撤回 %d 个框到拖动前的位置。", count))
+    end
+end)
+
 RegisterCommand({ "init" }, {
     "  |cffffd100/mui init status|r  启动前置设置：基线 / 聊天框与动作条底边 / 布局状态",
     "  |cffffd100/mui init run|r     强制重跑一次聊天框对齐（会另存编辑模式布局）",

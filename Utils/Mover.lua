@@ -445,6 +445,111 @@ function Mover:Reset(key)
     self:Apply(key)
 end
 
+-- ===========================================================================
+-- 原位幽灵 + 撤销（P1#3：事务感。数据模型本来就有，这里只补交互层）
+--
+-- 口径：
+--   · 幽灵只在**拖动期间**存在，画的是"拖之前那个位置"，让你看见挪了多少；松手即收。
+--   · 拖动仍是即时提交（松手就 Store），但起手前会把旧值快照进 `entry.undo`，
+--     `/mui undo` 就能把这一次退回原样 —— 不引入"未提交"这种需要额外状态的模式，
+--     也就不可能出现"拖着拖着状态丢了、位置卡在中间"。
+--   · 全部是我们自己的框（`MonetUIMoverGhost`，无敌、不吃鼠标、TOOLTIP 层），
+--     不碰任何暴雪对象。
+-- ===========================================================================
+
+local ghost
+
+local function Ghost()
+    if ghost then return ghost end
+    local frame = CreateFrame("Frame", "MonetUIMoverGhost", _G.UIParent)
+    frame:SetFrameStrata("TOOLTIP")
+    frame:EnableMouse(false)
+    local r, g, b = ns.Color:GetBorder()
+    frame.edges = {}
+    for i = 1, 4 do
+        local edge = frame:CreateTexture(nil, "ARTWORK")
+        edge:SetColorTexture(r, g, b, 0.5)
+        frame.edges[i] = edge
+    end
+    frame:Hide()
+    ghost = frame
+    return ghost
+end
+
+--- 在 `frame` 当前矩形处画一圈 1px 的框（宽度 / 高度都跟随，形状不是固定的）。
+local function ShowGhostAt(frame)
+    local left, bottom, width, height = Rect(frame)
+    if not left then return end
+    local ui = _G.UIParent
+    local ul, ub = ui:GetLeft(), ui:GetBottom()
+    if not ul or not ub then return end
+
+    local g = Ghost()
+    g:ClearAllPoints()
+    g:SetPoint("BOTTOMLEFT", ui, "BOTTOMLEFT", left - ul, bottom - ub)
+    g:SetSize(width, height)
+
+    local e = g.edges
+    e[1]:ClearAllPoints(); e[1]:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", 0, 0)
+    e[1]:SetPoint("BOTTOMRIGHT", g, "BOTTOMRIGHT", 0, 0); e[1]:SetHeight(1)
+    e[2]:ClearAllPoints(); e[2]:SetPoint("TOPLEFT", g, "TOPLEFT", 0, 0)
+    e[2]:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, 0); e[2]:SetHeight(1)
+    e[3]:ClearAllPoints(); e[3]:SetPoint("TOPLEFT", g, "TOPLEFT", 0, 0)
+    e[3]:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", 0, 0); e[3]:SetWidth(1)
+    e[4]:ClearAllPoints(); e[4]:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, 0)
+    e[4]:SetPoint("BOTTOMRIGHT", g, "BOTTOMRIGHT", 0, 0); e[4]:SetWidth(1)
+    g:Show()
+end
+
+local function HideGhost()
+    if ghost then ghost:Hide() end
+end
+
+--- 起手快照：只抄 Store 会写的那五个字段（点 / 相对框 / 相对点 / x / y）。
+local function SnapshotStored(entry)
+    local stored = Stored(entry)
+    if not stored then return {} end
+    return {
+        point = stored.point,
+        relativeTo = stored.relativeTo,
+        relativePoint = stored.relativePoint,
+        x = stored.x,
+        y = stored.y,
+    }
+end
+
+--- 撤销一次拖动（或全部）。返回撤回了多少个框。
+-- `/mui undo` = 撤所有有快照的；`/mui undo <key>` = 只撤那一块。
+function Mover:Undo(key)
+    local count = 0
+    for name, entry in pairs(entries) do
+        if (key == nil or key == name) and entry.undo then
+            local stored = Stored(entry)
+            if stored then
+                stored.point = entry.undo.point
+                stored.relativeTo = entry.undo.relativeTo
+                stored.relativePoint = entry.undo.relativePoint
+                stored.x = entry.undo.x
+                stored.y = entry.undo.y
+            end
+            entry.undo = nil
+            self:Apply(name)
+            count = count + 1
+        end
+    end
+    return count
+end
+
+--- 当前哪些框有可撤销的快照（诊断 / 帮助用）。
+function Mover:Undoable()
+    local list = {}
+    for name, entry in pairs(entries) do
+        if entry.undo then list[#list + 1] = name end
+    end
+    table.sort(list)
+    return list
+end
+
 --- 这个组锁了没有。单组的锁优先，否则看全局。
 function Mover:IsLocked(group)
     local cfg = MoverConfig()
@@ -491,6 +596,9 @@ local function InstallDrag(entry)
         if self.IsProtected and self:IsProtected() and InCombat() then
             return
         end
+        -- 事务感：起手先把旧位置抄一份，再画"原位幽灵"（松手即收，/mui undo 可退回）。
+        entry.undo = SnapshotStored(entry)
+        ShowGhostAt(self)
         self:StartMoving()
         entry.moving = true
         -- 和别人的编辑模式浮层互相让路（LibEditMode 的约定，装了才触发）
@@ -502,9 +610,13 @@ local function InstallDrag(entry)
     frame:SetScript("OnDragStop", function(self)
         local moved = entry.moving
         entry.moving = false
+        HideGhost()
         -- 不管有没有真的拖过都收尾，免得框留在 moving 状态；但下面两步只有真拖过才做。
         self:StopMovingOrSizing()
-        if not moved then return end
+        if not moved then
+            entry.undo = nil          -- 没真拖过：快照作废，别让 /mui undo 撤一个没发生的动作
+            return
+        end
         Mover:Store(entry.key)
         Mover:ApplyGroup(entry.group)
     end)
