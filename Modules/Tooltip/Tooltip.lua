@@ -1236,11 +1236,67 @@ function M:Diagnose(verbose)
     end
 end
 
+--- `/mui tooltip which`：把屏幕上**所有**可见的提示框点名（名字 / 锚点 / 相对对象 / 尺寸）。
+--- 为什么要有它：报障「副本里队友的提示跑到小地图那儿了」而我们的摆位只管 `_G.GameTooltip`
+--- 一个对象 —— 屏幕上那个如果其实是别的框（ItemRefTooltip、引擎的新提示系统），`diagnose`
+--- 会一直答「GameTooltip 不对」，看着像"我们没摆位"。先把对象本身钉住，再谈锚点。
+function M:Which()
+    local game = _G.GameTooltip
+    local listed, n = {}, 0
+    local function Describe(frame)
+        local okS, shown = pcall(frame.IsShown, frame)
+        if not okS or not Secrets.Bool(shown, false) then return end
+        local okN, name = pcall(frame.GetName, frame)
+        if not okN then name = nil end
+        local point, relName, offX, offY = "?", "-", "-", "-"
+        if type(frame.GetPoint) == "function" then
+            local ok, p, r, rp, x, y = pcall(frame.GetPoint, frame, 1)
+            if ok and p and not Secrets.IsSecret(p) and not Secrets.IsSecret(rp) then
+                point = tostring(p) .. "→" .. tostring(rp)
+                if r and type(r.GetName) == "function" then
+                    local okR, rn = pcall(r.GetName, r)
+                    relName = okR and (rn or "（无名）") or "?"
+                end
+                local nx, ny = Secrets.Number(x), Secrets.Number(y)
+                if nx and ny then offX, offY = ("%.0f"):format(nx), ("%.0f"):format(ny) end
+            end
+        end
+        local w, h = "-", "-"
+        local okW, ww = pcall(frame.GetWidth, frame)
+        local okH, hh = pcall(frame.GetHeight, frame)
+        if okW then w = tostring(Secrets.Number(ww) or "?") end
+        if okH then h = tostring(Secrets.Number(hh) or "?") end
+        n = n + 1
+        listed[n] = ("  %s%s｜%s 相对 %s｜%s,%s｜%s×%s"):format(
+            name or "（无名）", frame == game and "  ← GameTooltip" or "",
+            point, relName, offX, offY, w, h)
+    end
+    local enum = _G.EnumerateFrames
+    local scanned = 0
+    if enum then
+        local frame = enum()
+        while frame do
+            scanned = scanned + 1
+            local okN, name = pcall(frame.GetName, frame)
+            if okN and name and string.find(name, "Tooltip", 1, true) then
+                Describe(frame)
+            end
+            frame = enum(frame)
+        end
+    end
+    Say(("可见的提示框：%d 个（扫过 %d 个框）"):format(#listed, scanned))
+    for i = 1, #listed do Say(listed[i]) end
+    if #listed == 0 then
+        Say("  一个都没有 —— 先把那个错位的提示叫出来（悬停住不放），再跑这条。")
+    end
+    local _, visible = TooltipVisible()
+    Say(("我们此刻认为：位置=%s｜GameTooltip 可见=%s"):format(
+        tostring(mode), visible and "是" or "否/读不出"))
+end
+
 -- ============================================================================
 -- 生命周期
 -- ============================================================================
-
---- 四个设置一次读进缓存（每帧 / 每次回调都要读，别去翻 DB）。
 --- Apply / Initialize / SetEnabled 三个入口共用这一份 —— 加一个键漏一处，
 --- 症状是"面板上改了要重载才生效"，静态闸门抓不出来。
 local function ReadSettings(self)
@@ -1348,6 +1404,10 @@ function M:HandleCommand(rest)
     end
     if sub == "diagnose all" or sub == "diag all" or sub == "all" then
         self:Diagnose(true)
+        return true
+    end
+    if sub == "which" or sub == "which all" then
+        self:Which()
         return true
     end
     if sub == "probe" or sub == "probe colors" or sub == "colors" then
