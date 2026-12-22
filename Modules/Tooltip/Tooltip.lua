@@ -68,6 +68,17 @@ local lastPayload = setmetatable({}, { __mode = "k" })
 local typeLedger = {}
 local typeLedgerN = 0
 
+--- 摆位**没做成**的原因账本：`原因 → 次数` + 最后一次的现场描述。
+--- 为什么要有：实机报障「副本里队友的提示停在小地图那一带」时，`/mui tooltip which`
+--- 需要人正好在场，而 `diagnose` 只说"锚点是我们写的" —— 真正要回答的是
+--- 「这一拍为什么没写」，它只在这条路径里知道。记在 diag 落盘里，玩一趟回来就能读。
+local skipLedger, lastSkip = {}, nil
+
+local function Skipped(reason)
+    skipLedger[reason] = (skipLedger[reason] or 0) + 1
+    lastSkip = reason
+end
+
 -- ============================================================================
 -- 设置（键：anchor / enrich / idsByAlt / neutralText，面板与 /mui 都走这里）
 -- ============================================================================
@@ -172,13 +183,29 @@ end
 --- 位置仍然跟着光标走，不整段放弃。
 local function PlaceCursor(tip)
     local ui = _G.UIParent
-    if not ui then return end
+    if not ui then Skipped("没有 UIParent"); return end
     local rawX, rawY = _G.GetCursorPosition()
     local x, y = Secrets.Number(rawX), Secrets.Number(rawY)
-    if not x or not y then return end
+    if not x or not y then
+        -- 光标读不出（机密 / 返回非数）：退一步贴 owner 的右边，总比留在暴雪给的
+        -- 默认锚点（本 UI 里正好在小地图那一带）强。owner 是我们自己的框 / 暴雪按钮，
+        -- 几何比光标更容易读到；两边都读不出就真没得摆。
+        local okO, owner = pcall(tip.GetOwner, tip)
+        if okO and owner and type(owner.GetRight) == "function" and type(owner.GetTop) == "function" then
+            local okR, rr = pcall(owner.GetRight, owner)
+            local okT, tt = pcall(owner.GetTop, owner)
+            local r, t = okR and Secrets.Number(rr) or nil, okT and Secrets.Number(tt) or nil
+            if r and t then
+                SetAnchor(tip, "BOTTOMLEFT", ui, "BOTTOMLEFT", r + OFFSET * (Media:Mult() or 1), t - 1)
+                return
+            end
+        end
+        Skipped("光标读不出，owner 也给不了几何")
+        return
+    end
     local okScale, rawScale = pcall(ui.GetEffectiveScale, ui)
     local scale = okScale and Secrets.Number(rawScale) or nil
-    if not scale or scale <= 0 then return end
+    if not scale or scale <= 0 then Skipped("缩放读不出"); return end
 
     local okW, rawW = pcall(tip.GetWidth, tip)
     local okH, rawH = pcall(tip.GetHeight, tip)
@@ -323,6 +350,11 @@ local function ApplyPlacement(tip)
     if mode == "off" then
         -- 让暴雪自己摆：记账全清，免得下次切回来时拿旧锚点当"还是我们的"去覆盖它。
         cursorKey, mmKey, lastAnchor = nil, nil, nil
+        Skipped("模式=off（不摆位）")
+        return
+    end
+    if mode ~= "cursor" and mode ~= "minimap" then
+        Skipped("模式读不出（" .. tostring(mode) .. "）")
         return
     end
     -- 别人把锚点改回去了 → 去重键作废，这一拍强制重贴。
@@ -981,6 +1013,8 @@ local function PlaceTick()
     if visible == nil then
         if InUse(tip) then
             ApplyPlacement(tip)    -- 只摆位：内容那一路不靠可见性（OnTooltipData 是暴雪的即时回调）
+        else
+            Skipped("可见性读不出且提示框没有 owner")
         end
         return
     end
@@ -1215,6 +1249,22 @@ function M:Diagnose(verbose)
     Say(("订阅：每帧摆位=%s｜兜底扫描=%s（%dms）｜Alt 事件帧=%s"):format(
         placeJob and "在" or "无", contentJob and "在" or "无", CONTENT_INTERVAL_MS,
         modFrame and "在" or "无"))
+    -- 跳过摆位的账：报障「提示停在小地图那一带」真正要回答的是"这一拍为什么没写"。
+    -- 印成结论（原因 + 次数），别让人对着裸数字猜。
+    do
+        local list = {}
+        for reason, count in pairs(skipLedger) do list[#list + 1] = { reason, count } end
+        table.sort(list, function(a, b) return a[2] > b[2] end)
+        if #list == 0 then
+            Say("跳过摆位：一次都没有（每拍都真的写了锚点）")
+        else
+            local parts = {}
+            for i = 1, math.min(#list, 4) do
+                parts[#parts + 1] = ("%s ×%d"):format(list[i][1], list[i][2])
+            end
+            Say("跳过摆位：" .. table.concat(parts, "｜") .. "（最近一次：" .. tostring(lastSkip) .. "）")
+        end
+    end
     -- 位置账本：外部改写次数 > 0 是正常的（暴雪每次 SetOwner 都重贴锚点），
     -- 要看的是"当前锚点"是不是我们写的那一份。
     local curPoint, curRel, curOffset = "读不出", "-", "-"
