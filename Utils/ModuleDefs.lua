@@ -10,6 +10,7 @@ local defs = {
     { key = "Skins",        label = "界面美化",   default = true, group = "外观与交互" },
     { key = "Tooltip",      label = "鼠标提示",   default = true, group = "外观与交互" },
     { key = "Cursor",       label = "光标效果",   default = true, group = "外观与交互" },
+    { key = "Motion",       label = "动效",       default = true, group = "外观与交互" },
     -- 战斗与动作
     { key = "UnitFrames",   label = "单位框架",   default = true, group = "战斗与动作" },
     { key = "ActionBars",   label = "动作条",     default = true, group = "战斗与动作" },

@@ -19,6 +19,9 @@ SimpleConfig:SetKeywords("notify", {
     ["装备耐久过低时弹一条提示（修好 / 换装后才会再提醒）"] = "耐久 装备 修理 提示",
     ["提醒阈值"] = "耐久 阈值 提醒",
     ["便利工具"] = "shift 拖动 面板 移动 位置 升级 提示 团队 技能 图标 商人 已有 配方 坐骑 角标",
+    ["动效"] = "animation 呼吸 闪光 淡入 淡出 减弱 低配 ticker",
+    ["边框与血条的呼吸 / 战斗闪光"] = "呼吸 闪光 战斗 pulse 边框 血条",
+    ["通知横幅的淡入淡出"] = "横幅 淡入 淡出 fade toast",
 })
 
 SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = function()
@@ -91,6 +94,28 @@ SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = functi
 
         MakeCheckbox(content, "光标速度星芒（快速甩动时出现十字光）", row(T.rowH),
             Bind("cursor.glow", { apply = RefreshCursor }))
+    end
+
+    local motion = ns:GetModule("Motion")
+    if motion then
+        NotifyPage()
+        Group(content, row, "动效")
+
+        local function RefreshMotion() motion:Apply() end
+
+        MakeCheckbox(content, "边框与血条的呼吸 / 战斗闪光", row(T.rowH),
+            Bind("motion.pulse", {
+                get = function() return motion:GetSetting("pulse") end,
+                apply = RefreshMotion,
+            }))
+
+        MakeCheckbox(content, "通知横幅的淡入淡出", row(T.rowH),
+            Bind("motion.fade", {
+                get = function() return motion:GetSetting("fade") end,
+                apply = RefreshMotion,
+            }))
+
+        Hint(content, row, "关掉呼吸 / 闪光后，动画库的共享 ticker 会自己停（不是「还在跑但看不见」）；关掉淡入淡出后横幅直接出现、停留、消失。命令：/mui motion status。")
     end
 
     local toast = ns:GetModule("Toast")

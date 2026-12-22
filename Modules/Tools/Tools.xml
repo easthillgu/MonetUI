@@ -21,6 +21,7 @@
     15. LevelUp.lua - 升级提示（PLAYER_LEVEL_UP 载荷 → 通知横幅）
     16. RaidIcons.lua - 团队技能图标（复生 / 重生 / 圣疗…运行时探测，已学才显示）
     17. KnownItems.lua - 商人已有标记（已学配方 / 已收集坐骑打角标）
+    18. Motion.lua - 动效类别门（pulse = 边框呼吸 / 战斗闪光，fade = 横幅淡入淡出；关掉时零对象）
 -->
 <Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/
 ..\FrameXML\UI.xsd">
@@ -41,4 +42,7 @@
     <Script file="LevelUp.lua"/>
     <Script file="RaidIcons.lua"/>
     <Script file="KnownItems.lua"/>
+    <!-- A6：动效类别门（pulse / fade）。必须在 LibMonetColor-Anim 之后才可能读到 ns:GetAnim()，
+         但那只在 Initialize / 运行期访问，文件本身不碰任何库接口。 -->
+    <Script file="Motion.lua"/>
 </Ui>

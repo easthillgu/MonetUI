@@ -424,9 +424,15 @@ local DEFAULTS = {
         warn      = true,
         threshold = 30,
     },
+    -- 动效类别门 (Modules/Tools/Motion.lua)：关掉时零对象（A6）。
+    --   pulse = 边框 / 血条底的呼吸与战斗闪光（写 LibMonetColor-Anim 的 style，ticker 自己停）
+    --   fade  = 通知横幅的淡入淡出（关掉时调用点直接落到终态）
+    motion = {
+        pulse = true,
+        fade  = true,
+    },
     -- Shift 拖动暴雪面板 (Modules/Tools/Shifter.lua)：位置按面板名存进 shifter.<面板名> = {x,y}，这里只放开关语义。
-    shifter = {},
-    -- 团队技能图标 (Modules/Tools/RaidIcons.lua)：spells = nil 表示用内置候选表；改过后就存整张表。
+    shifter = {},    -- 团队技能图标 (Modules/Tools/RaidIcons.lua)：spells = nil 表示用内置候选表；改过后就存整张表。
     raidIcons = {
         spells = false,       -- 占位：nil/false 都用内置候选（StripDefaults 只清 nil 的键）
     },
@@ -1417,7 +1423,7 @@ local function HandleModule(command, rest)
 end
 
 -- 玩家向命令：一条记录一个入口；帮助行直接写在记录里，PrintHelp 按注册顺序生成。
-RegisterCommand({ "", "config", "options" }, "  |cffffd100/mui|r            打开配置面板", function(rest)
+RegisterCommand({ "", "config", "options" }, "  |cffffd100/mui|r            打开配置面板（/mui config share 直达导出·导入）", function(rest)
     if not (ns.Config and ns.Config.Toggle) then
         ns:Print("配置面板尚未加载。")
         return
@@ -1431,6 +1437,16 @@ RegisterCommand({ "", "config", "options" }, "  |cffffd100/mui|r            打�
             ns:Print(string.format("配置面板：页 %d · 已建正文 %d · 首开 %.1f ms",
                 s.pages, s.built, s.firstBuildMs))
         end
+        return
+    end
+    -- A8 轻量版：直达「分享」页（导出 / 导入）。面板没建过时 Show 会建它。
+    if type(rest) == "string" and rest:match("^%s*share%s*$") then
+        if not ns.ConfigShare then
+            ns:Print("分享模块尚未加载（Config/Share.lua 没进 TOC？）。")
+            return
+        end
+        ns.Config:Show()
+        ns.Config:SelectPageByKey("share")
         return
     end
     ns.Config:Toggle()

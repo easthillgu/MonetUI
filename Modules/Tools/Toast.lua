@@ -113,6 +113,14 @@ local function HoldFor(entry)
     return entry.hold or math.max(1, d)
 end
 
+--- A6 动效门：fade 关掉时横幅直接落到终态（alpha 1 / 立刻收列），不排任何过渡。
+--- 问 ns.Motion（模块可能关着 / 还没 Initialize），拿不到就按"允许"处理，行为与旧版一致。
+local function FadeOn()
+    local Motion = ns.Motion
+    if not Motion or type(Motion.Fade) ~= "function" then return true end
+    return Motion:Fade()
+end
+
 --- 填满一列并开始播：每列自己的阶段计时，互不影响。
 local function Fill(p, entry)
     Dress(p, entry)
@@ -126,7 +134,12 @@ local function Fill(p, entry)
     frame:Show()
 
     p.holdFor = HoldFor(entry)
-    p.phase, p.t = "in", 0
+    if FadeOn() then
+        p.phase, p.t = "in", 0
+    else
+        frame:SetAlpha(1)
+        p.phase, p.t = "hold", 0
+    end
     if not toastSubId then toastSubId = Scheduler:EveryFrame(M.Tick, "提示条:动画") end
 end
 
@@ -203,8 +216,12 @@ function M.Tick(elapsed)
             elseif p.phase == "hold" then
                 local progress = 1 - (p.t / p.holdFor)
                 if progress <= 0 then
-                    p.phase, p.t = "out", 0
-                    p.drain:SetWidth(0)
+                    if FadeOn() then
+                        p.phase, p.t = "out", 0
+                        p.drain:SetWidth(0)
+                    else
+                        Finish(p)   -- fade 关掉：不排淡出这一段
+                    end
                 else
                     -- 同样在 Tick 防止机密值 SetWidth 失败
                     local fw = p.frame:GetWidth() or WIDTH

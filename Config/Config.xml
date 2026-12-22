@@ -6,6 +6,8 @@
     <!-- 绑定工厂 → 面板外壳 / 共享 helper → 页面（顺序必须是注册顺序）。 -->
     <Script file="Widgets.lua"/>
     <Script file="SimpleConfig.lua"/>
+    <!-- A8 轻量版：配置导出 / 导入的序列化层（纯 Lua，不建帧）。页面在 Pages/Share.lua。 -->
+    <Script file="Share.lua"/>
     <Script file="Pages/Theme.lua"/>
     <Script file="Pages/Chat.lua"/>
     <Script file="Pages/Skins.lua"/>
@@ -18,6 +20,7 @@
     <Script file="Pages/InfoBar.lua"/>
     <Script file="Pages/Notify.lua"/>
     <Script file="Pages/Tweaks.lua"/>
+    <Script file="Pages/Share.lua"/>
     <Script file="Pages/Modules.lua"/>
     <Script file="Pages/CVar.lua"/>
     <!-- 跨页搜索（C2）：只在打开浮层时才读索引，放最后 —— 页面的 SetKeywords 已在上面注册好。 -->
