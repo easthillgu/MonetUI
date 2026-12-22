@@ -335,6 +335,204 @@ local function StyleLeaderIcon(button, small)
     end
 end
 
+-- ===== 光环（debuff）/ 就绪检查 / 团队标记 =====
+-- 玩家框 / 目标框的光环走引擎 AuraContainer（Auras.lua）；团队框是几十颗安全按钮，一帧建几十个容器
+-- 不划算也不必（引擎生产件不外包）。这里自绘一排小图标，读 `C_UnitAuras.GetAuraDataByIndex`。
+-- 纪律：读值一律 pcall（受限 / 机密时客户端**直接抛**），抛了就当"没有"；比较一律 `Secrets.IsSecret` 前置。
+
+--- 驱散类型 → 自绘 1px 边的颜色（不引暴雪 atlas；形状语言和边框同源）。键收英文与中文两种叫法。
+local DISPEL_COLOR = {
+    Magic   = { 0.28, 0.55, 0.95 }, ["魔法"] = { 0.28, 0.55, 0.95 },
+    Curse   = { 0.58, 0.32, 0.88 }, ["诅咒"] = { 0.58, 0.32, 0.88 },
+    Disease = { 0.66, 0.50, 0.22 }, ["疾病"] = { 0.66, 0.50, 0.22 },
+    Poison  = { 0.30, 0.72, 0.34 }, ["中毒"] = { 0.30, 0.72, 0.34 },
+}
+local RIM_NEUTRAL = { 0.20, 0.20, 0.20 }
+
+local function DebuffCount(cfg, small)
+    local n = cfg and cfg.debuffCount
+    if type(n) ~= "number" then n = small and 1 or 3 end
+    return math.max(0, math.min(math.floor(n), 8))
+end
+
+local function DebuffSize(cfg, small)
+    local s = cfg and cfg.debuffSize
+    if type(s) ~= "number" then s = small and 10 or 12 end
+    return math.max(6, math.min(math.floor(s), 24))
+end
+
+--- 一排 debuff 图标：**右下角起、往左排**，压着血条下缘。名字左对齐且最多 3 / 7 个字，
+--- 右端一定空着，所以这一排不会和名字抢位置（42 条实机排布见 HANDOFF 里团队框那张图）。
+--- slot 只增不减：受保护按钮的子件不在战斗里新建；重建只改尺寸 / 锚点。
+local function StyleDebuffs(button, cfg, small)
+    local count = DebuffCount(cfg, small)
+    local size  = DebuffSize(cfg, small)
+    local slots = button.debuffSlots
+    if not slots then
+        slots = {}
+        button.debuffSlots = slots
+    end
+
+    for i = 1, count do
+        local slot = slots[i]
+        if not slot then
+            slot = CreateFrame("Frame", nil, button.overlay)
+            slot.rim = slot:CreateTexture(nil, "BACKGROUND")
+            slot.rim:SetAllPoints(slot)
+            slot.rim:SetColorTexture(RIM_NEUTRAL[1], RIM_NEUTRAL[2], RIM_NEUTRAL[3], 1)
+            slot.icon = slot:CreateTexture(nil, "ARTWORK")
+            slot.icon:SetPoint("TOPLEFT", slot, "TOPLEFT", 1, -1)
+            slot.icon:SetPoint("BOTTOMRIGHT", slot, "BOTTOMRIGHT", -1, 1)
+            local n = Widget:Font(slot, small and 7 or 8, "pixel", "white", "RIGHT", "OVERLAY")
+            n:SetPoint("BOTTOMRIGHT", slot, "BOTTOMRIGHT", 1, -1)
+            if n.SetShadowColor then
+                n:SetShadowColor(0, 0, 0, 1)
+                n:SetShadowOffset(1, -1)
+            end
+            slot.count = n
+            slot:Hide()
+            slots[i] = slot
+        end
+
+        pcall(slot.SetSize, slot, size, size)
+        slot:ClearAllPoints()
+        local power = cfg and cfg.power or 0
+        local yoff = BORDER + ((power > 0) and (power + 1) or 0) + 1
+        if i == 1 then
+            slot:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -(BORDER + 1), yoff)
+        else
+            slot:SetPoint("RIGHT", slots[i - 1], "LEFT", -1, 0)
+        end
+        -- 层数走 exact：7/8px 不能被 SnapSize 夹到 10（图标本身才 10px 高）
+        Widget:SetFont(slot.count, small and 7 or 8, "pixel", nil, true)
+    end
+
+    -- 配置把数量调小：多出来的槽藏掉（不销毁 —— 受保护框的子件别拆）
+    for i = count + 1, #slots do pcall(slots[i].Hide, slots[i]) end
+end
+
+--- 读一次 debuff 并落到那一排 slot 上。**整条读链都在 pcall 里**：本客户端受限时
+--- `GetAuraDataByIndex` 对插件直接抛，抛一次就整排收掉（宁可少显示，不留旧图）。
+local function UpdateDebuffs(button)
+    local slots = button.debuffSlots
+    if not slots then return end
+    local cfg = Config()
+    local unit = button.unit
+    local maxSlots = #slots
+    local api = _G.C_UnitAuras
+    local getIndex = api and api.GetAuraDataByIndex
+    local shown = 0
+
+    if cfg and cfg.showDebuffs ~= false and unit and UnitExists(unit) and getIndex then
+        for i = 1, 40 do
+            if shown >= maxSlots then break end
+            local ok, aura = pcall(getIndex, unit, i, "HARMFUL")
+            if not ok or aura == nil then break end
+            if not Secrets.IsSecret(aura) then
+                local slot = slots[shown + 1]
+                -- icon 可能是机密句柄：SetTexture 抛就停（这一拍不显示新的）
+                if not pcall(slot.icon.SetTexture, slot.icon, aura.icon) then break end
+                shown = shown + 1
+
+                local dn = aura.dispelName
+                local c = (type(dn) == "string" and Secrets.CanRead(dn)) and DISPEL_COLOR[dn] or nil
+                c = c or RIM_NEUTRAL
+                pcall(slot.rim.SetColorTexture, slot.rim, c[1], c[2], c[3], 1)
+
+                -- 层数：">1 才写"。比较 / tostring 遇到机密会抛 ⇒ 全包在 pcall 里，失败就当没有。
+                local okCount, txt = pcall(function()
+                    local a = aura.applications
+                    if a and a > 1 then return tostring(a) end
+                    return ""
+                end)
+                pcall(slot.count.SetText, slot.count, okCount and txt or "")
+                pcall(slot.Show, slot)
+            end
+        end
+    end
+
+    for i = shown + 1, maxSlots do
+        if Secrets.Bool(slots[i]:IsShown(), false) then pcall(slots[i].Hide, slots[i]) end
+    end
+end
+
+--- 就绪检查：状态由 `GetReadyCheckStatus(unit)` 给（"ready" / "notready" / "waiting"）。
+--- 用暴雪**团队版** atlas（小号、无背景阴影那套），尺寸按框走 12 / 14 —— 48 宽的团队格上再大就盖掉名字。
+local READY_ATLAS = {
+    ready    = _G.READY_CHECK_READY_TEXTURE_RAID or "UI-LFG-ReadyMark-Raid",
+    notready = _G.READY_CHECK_NOT_READY_TEXTURE_RAID or "UI-LFG-DeclineMark-Raid",
+    waiting  = _G.READY_CHECK_WAITING_TEXTURE_RAID or "UI-LFG-PendingMark-Raid",
+}
+
+local function StyleReadyCheck(button, cfg, small)
+    if type(_G.GetReadyCheckStatus) ~= "function" then return end
+    if not button.ready then
+        button.ready = button.overlay:CreateTexture(nil, "OVERLAY", nil, 2)
+        button.ready:Hide()
+    end
+    local size = small and 12 or 14
+    pcall(button.ready.SetSize, button.ready, size, size)
+    button.ready:ClearAllPoints()
+    button.ready:SetPoint("CENTER", button.health, "CENTER", 0, 0)
+end
+
+local function UpdateReadyCheck(button)
+    local tex = button.ready
+    if not tex then return end
+    local unit = button.unit
+    local cfg = Config()
+
+    local status
+    if cfg and cfg.showReadyCheck ~= false and unit and UnitExists(unit) then
+        local ok, s = pcall(_G.GetReadyCheckStatus, unit)
+        -- 状态可能是机密串（type() 照样 "string"）：读不了就按"没有状态"处理，绝不比较
+        if ok and s ~= nil and type(s) == "string" and Secrets.CanRead(s) then status = s end
+    end
+    local atlas = status and READY_ATLAS[status]
+    if not atlas then
+        if Secrets.Bool(tex:IsShown(), false) then pcall(tex.Hide, tex) end
+        return
+    end
+    if tex.atlas ~= atlas then
+        if not pcall(tex.SetAtlas, tex, atlas, false) then return end
+        tex.atlas = atlas
+    end
+    pcall(tex.Show, tex)
+end
+
+--- 团队标记（骷髅 / 星星…）：贴左上角，和右上角的职责图标对称。
+local function StyleRaidMark(button, cfg, small)
+    if not button.raidMark then
+        button.raidMark = button.overlay:CreateTexture(nil, "OVERLAY", nil, 2)
+        button.raidMark:Hide()
+    end
+    local size = small and 10 or 12
+    pcall(button.raidMark.SetSize, button.raidMark, size, size)
+    button.raidMark:ClearAllPoints()
+    button.raidMark:SetPoint("TOPLEFT", button, "TOPLEFT", -1, 1)
+end
+
+local function UpdateRaidMark(button)
+    local tex = button.raidMark
+    if not tex then return end
+    local unit = button.unit
+    local index
+    if unit and UnitExists(unit) and type(_G.GetRaidTargetIndex) == "function" then
+        local ok, i = pcall(_G.GetRaidTargetIndex, unit)
+        if ok and i and not Secrets.IsSecret(i) then index = i end
+    end
+    if not index then
+        if Secrets.Bool(tex:IsShown(), false) then pcall(tex.Hide, tex) end
+        return
+    end
+    if tex.index ~= index then
+        local ok = pcall(tex.SetTexture, tex, "Interface\\TargetingFrame\\UI-RaidTargetingIcon_" .. index)
+        if not ok then return end
+        tex.index = index
+    end
+    pcall(tex.Show, tex)
+end
+
 --- 建（或重贴）一个单位按钮的外观：只改尺寸和锚点，不重建 region；只做"顺序 + 组合"，各段实现在上面各 helper 里。
 local function StyleButton(button, cfg, small)
     local width, height = cfg.width, FrameHeight(cfg)
@@ -357,6 +555,9 @@ local function StyleButton(button, cfg, small)
     StyleTexts(button, cfg, small, inner)
     StyleRoleIcon(button, small)
     StyleLeaderIcon(button, small)
+    StyleDebuffs(button, cfg, small)
+    StyleReadyCheck(button, cfg, small)
+    StyleRaidMark(button, cfg, small)
     -- 选中边框：四条边常驻、平时 alpha 0，成为当前目标才点亮（SyncSelection）。
     -- **必须显式初始化 alpha**：BuildEdges 建出来的贴图默认白色 alpha 1，不主动压掉每格都像"被选中"。
     EnsureSelectBorder(button)
@@ -704,6 +905,9 @@ local function RefreshButton(button)
     UpdateIncoming(button)
     UpdateAbsorb(button)
     UpdateRange(button)
+    UpdateDebuffs(button)
+    UpdateReadyCheck(button)
+    UpdateRaidMark(button)
 end
 
 -- ===== 单位映射 =====
@@ -782,6 +986,12 @@ function M:UpdateUnit(unit, kind)
         UpdatePower(button)
     elseif kind == "heal" then
         UpdateIncoming(button)
+    elseif kind == "aura" then
+        UpdateDebuffs(button)
+    elseif kind == "ready" then
+        UpdateReadyCheck(button)
+    elseif kind == "mark" then
+        UpdateRaidMark(button)
     elseif kind == "absorb" then
         UpdateAbsorb(button)
     elseif kind == "name" then
@@ -1765,6 +1975,7 @@ function M:RegisterEvents()
         UNIT_FLAGS        = "state",
         UNIT_HEAL_PREDICTION       = "heal",
         UNIT_ABSORB_AMOUNT_CHANGED = "absorb",
+        UNIT_AURA                  = "aura",
     }
 
     for event, kind in pairs(unitEvents) do
@@ -1772,6 +1983,22 @@ function M:RegisterEvents()
             M:UpdateUnit(unit, kind)
         end)
     end
+
+    -- 就绪检查：开始 / 单人确认 / 结束三路。结束（含超时）时暴雪自己也是靠 READY_CHECK_FINISHED 收图标，
+    -- 所以这里不需要另开轮询：图标只在事件之间**变身**，不会留在屏幕上过期。
+    local function RefreshReadyAll()
+        for _, button in pairs(byUnit) do UpdateReadyCheck(button) end
+    end
+    EventBus:Register("READY_CHECK", RefreshReadyAll)
+    EventBus:Register("READY_CHECK_FINISHED", RefreshReadyAll)
+    EventBus:Register("READY_CHECK_CONFIRM", function(_, unit)
+        M:UpdateUnit(unit, "ready")
+    end)
+
+    -- 团队标记（骷髅 / 星星…）：一条事件刷全部，按钮不多、图标只换贴图。
+    EventBus:Register("RAID_TARGET_UPDATE", function()
+        for _, button in pairs(byUnit) do UpdateRaidMark(button) end
+    end)
 
     -- 进组/退组时暴雪会新建（或复活）成员框，鼠标要重新关一遍。
     -- **时序竞态**：本事件触发时安全头的 ConfigureChildren 还没跑（属性驱动，晚事件一帧），当场刷新扑空；
@@ -1914,6 +2141,41 @@ function M:HandleCommand(rest)
         ns:Print("  账本已写入 MonetUIDB.groupReport")
         return true
     end
+    -- `/mui groupframes auras`：光环 / 确认 / 标记到底显示成什么样。印刷时**把判据印成结论**
+    -- （数量 + 状态 + 当前配置），不让人对着一堆裸数字猜；机密 unit 令牌不进 format。
+    if sub == "auras" or sub == "aura" or sub == "ready" then
+        local live, printed = 0, 0
+        for unit, button in pairs(byUnit) do
+            if Secrets.Bool(button:IsShown(), false) then
+                live = live + 1
+                local debuffs = 0
+                local slots = button.debuffSlots
+                if slots then
+                    for i = 1, #slots do
+                        if Secrets.Bool(slots[i]:IsShown(), false) then debuffs = debuffs + 1 end
+                    end
+                end
+                local ready = (button.ready and button.ready.atlas) or "-"
+                local mark = (button.raidMark and button.raidMark.index and tostring(button.raidMark.index)) or "-"
+                if printed < 12 then
+                    printed = printed + 1
+                    local label = (type(unit) == "string" and Secrets.CanRead(unit)) and unit or "(机密)"
+                    ns:Print(string.format("  %s: debuff=%d ready=%s mark=%s", label, debuffs, ready, mark))
+                end
+            end
+        end
+        local cfg = Config() or {}
+        local p, r = cfg.party or {}, cfg.raid or {}
+        ns:Print(string.format("[mui groupframes] 显示中按钮=%d（上面最多印 12 行）", live))
+        ns:Print(string.format("  小队: showDebuffs=%s size=%s count=%s readyCheck=%s",
+            tostring(p.showDebuffs ~= false), tostring(p.debuffSize), tostring(p.debuffCount),
+            tostring(p.showReadyCheck ~= false)))
+        ns:Print(string.format("  团队: showDebuffs=%s size=%s count=%s readyCheck=%s",
+            tostring(r.showDebuffs ~= false), tostring(r.debuffSize), tostring(r.debuffCount),
+            tostring(r.showReadyCheck ~= false)))
+        return true
+    end
+
     if sub ~= "minimap" and sub ~= "defaults" and sub ~= "reset" then return false end
 
     local cfg = Config()

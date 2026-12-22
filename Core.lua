@@ -208,12 +208,19 @@ local DEFAULTS = {
             width = 110, health = 18, power = 4, spacing = 2,
             showPlayer = true,
             healthText = "none",
+            -- 光环 / 确认 / 标记（Modules/UnitFrames/Groups.lua 的 StyleDebuffs / StyleReadyCheck / StyleRaidMark）：
+            -- debuff 一排贴在血条右下、往左排；就绪检查居中用暴雪团队版小号 atlas。
+            showDebuffs = true, debuffSize = 12, debuffCount = 3,
+            showReadyCheck = true,
             point = "CENTER", relativeTo = "UIParent", relativePoint = "CENTER", x = -330, y = 40,
         },
         raid = {
             enabled = true,
             width = 48, health = 24, power = 3, spacing = 2, groupGap = 6,
             healthText = "none",
+            -- 48 宽只放一颗 10px 图标：两颗就会和"3 个字的名字"在右下那一带抢像素（名字居左、图标贴右下）
+            showDebuffs = true, debuffSize = 10, debuffCount = 1,
+            showReadyCheck = true,
             point = "RIGHT", relativeTo = "MonetUIMinimapPanel", relativePoint = "LEFT", x = -14, y = 0,
             fallback = { point = "CENTER", relativePoint = "CENTER", x = -300, y = 0 },
         },
@@ -1394,7 +1401,7 @@ local DEV_SUBCOMMANDS = {
     nameplates  = { diagnose=true, diag=true, probe=true, siblings=true, cvars=true },
     tooltip     = { diagnose=true, diag=true, probe=true },
     buffframe   = { probe=true, diag=true, diagnose=true },
-    groupframes = { status=true },
+    groupframes = { status=true, auras=true, aura=true, ready=true },
 }
 
 local function HandleModule(command, rest)
@@ -1651,6 +1658,7 @@ RegisterHelp("  |cffffd100/mui bags sort|r 整理背包（与「剩余空间」�
 RegisterHelp("  |cffffd100/mui bags currency on|off|icons on|off|r 「剩余空间」标题行货币显示")
 RegisterHelp("  |cffffd100/mui groupframes minimap|r 只把团队框贴回小地图左侧（间隔 14、垂直居中；小队保持原位）")
 RegisterHelp("  |cffffd100/mui groupframes defaults|r 恢复默认位置：小队回屏幕原位，团队贴小地图")
+RegisterHelp("  |cffffd100/mui groupframes auras|r 团队框的光环 / 确认 / 标记现在显示成什么样（逐人列出）")
 RegisterHelp("  |cffffd100/mui whatsnew|r  重看本版要点；/mui tweaks 看控制台优化")
 
 RegisterCommand({ "reset" }, "  |cffffd100/mui reset|r      恢复默认设置（需 /reload）", function(rest)
