@@ -144,7 +144,16 @@ local collapseVisible, collapseHidden = {}, {}
 --- 逐索引 pcall：机密光环（不少 proc）会让 GetAuraDataByIndex 直接抛。
 --- 撞上坏索引就停在原地、交出已读部分，第二个返回值标记"这轮没读全"（整轮 pcall 会让
 --- 一块坏索引清空三个容器 = "战斗中一出 proc 整块 Buff 消失"）。
+---
+--- A5（Utils/AuraKit.lua）：一次 Update 里这函数被叫 2~3 遍（折叠计数 / 主更新 / 附魔行），
+--- 交给 ns.Auras:Scan 之后同一个 `unit + 规范过滤串` 只真扫一次；UNIT_AURA 到达时那份缓存已失效。
+--- 返回的表是**只读**的共享表：调用点不要原地排序 / 增删（本文件只遍历）。
 local function CollectAuras(unit, filter)
+    if ns.Auras then
+        return ns.Auras:Scan(unit, filter, { sort = true, limit = MAX_AURAS })
+    end
+
+    -- 兜底（AuraKit 没加载时）：保持原来的逐索引扫描 + 排序，行为逐字不变。
     local list = {}
     if not Secrets.CanReadAuras() then return list, false end
 
@@ -635,8 +644,8 @@ local function EnsureCombatAuras()
     end
     if type(ns.PrepareAuraStyle) == "function" then pcall(ns.PrepareAuraStyle) end
 
-    local buffs, why = CreateCombatAura("MonetUICombatBuffFrame", "monetPlayerCombatBuffs", "HELPFUL", BUFF_SIZE, "buff")
-    local debuffs = buffs and CreateCombatAura("MonetUICombatDebuffFrame", "monetPlayerCombatDebuffs", "HARMFUL", DEBUFF_SIZE, "debuff")
+    local buffs, why = CreateCombatAura("MonetUICombatBuffFrame", "monetPlayerCombatBuffs", ns.Auras:Filter("HELPFUL"), BUFF_SIZE, "buff")
+    local debuffs = buffs and CreateCombatAura("MonetUICombatDebuffFrame", "monetPlayerCombatDebuffs", ns.Auras:Filter("HARMFUL"), DEBUFF_SIZE, "debuff")
     if not buffs or not debuffs then
         -- Hide 不会停止引擎更新；两半都必须 SetEnabled(false) 后再藏。
         if buffs then

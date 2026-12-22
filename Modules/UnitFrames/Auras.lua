@@ -805,7 +805,7 @@ EnsureTargetAuras = function(frame)
 
     -- 两组分别记录、分别重试：任一组失败都不能阻断另一组，也不能摧毁已成功的一组。
     if not targetAuraDebuffs then
-        local debuffs, why = CreateAuraContainer(frame, "monetTargetDebuffs", "HARMFUL", "debuff")
+        local debuffs, why = CreateAuraContainer(frame, "monetTargetDebuffs", ns.Auras:Filter("HARMFUL"), "debuff")
         if not debuffs then
             if not M.__auraWarned then
                 M.__auraWarned = true -- TAINT-OK: M 是本模块自建 table
@@ -816,7 +816,7 @@ EnsureTargetAuras = function(frame)
         end
     end
     if not targetAuraBuffs then
-        local buffs, why = CreateAuraContainer(frame, "monetTargetBuffs", "HELPFUL", "buff")
+        local buffs, why = CreateAuraContainer(frame, "monetTargetBuffs", ns.Auras:Filter("HELPFUL"), "buff")
         if not buffs then
             if not M.__auraWarned then
                 M.__auraWarned = true -- TAINT-OK: M 是本模块自建 table

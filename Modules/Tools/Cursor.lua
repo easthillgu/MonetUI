@@ -242,6 +242,14 @@ function M:Initialize()
     ResetSamples()
     acc, clock, speed, lastX, lastY = 0, 0, 0, nil, nil
     Paint()
+    -- 换主题：拖尾跟边框槽走，星芒跟高光槽走，重涂一次即可。
+    -- A7：这条订阅放进 Initialize（模块关掉时不挂）——以前写在文件作用域，模块关着也在收事件。
+    if not self._themeBound then
+        self._themeBound = true
+        ns.EventBus:Register("MONETUI_THEME_CHANGED", function()
+            if host then Paint() end
+        end)
+    end
     self:Apply()
 end
 
@@ -259,10 +267,5 @@ function M:SetEnabled(value)
         speed, lastX, lastY, acc = 0, nil, nil, 0
     end
 end
-
--- 换主题：拖尾跟边框槽走，星芒跟高光槽走，重涂一次即可。
-ns.EventBus:Register("MONETUI_THEME_CHANGED", function()
-    if host then Paint() end
-end)
 
 ns:Register("Cursor", M)

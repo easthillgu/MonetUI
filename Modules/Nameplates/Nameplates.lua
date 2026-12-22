@@ -1667,7 +1667,8 @@ local function CreatePlateAuraContainer(plate)
 
     -- PLAYER token = 玩家自己施放（NDui 在同客户端用它区别 isFromPlayerOrPlayerPet=任意玩家）。
     -- 不加 !CROWD_CONTROL：作者要的是"玩家放的 debuff"全集，控制技也算。
-    local okAdd, err = pcall(container.AddAuraGroup, container, "debuffs", "HARMFUL|PLAYER", opts)
+    -- 过滤串走 Auras:Filter（A5 规范序）：同一组条件换个写法也拿到同一个串，引擎那侧才能认出是同一组。
+    local okAdd, err = pcall(container.AddAuraGroup, container, "debuffs", ns.Auras:Filter("HARMFUL|PLAYER"), opts)
     if not okAdd then
         DiscardPlateAuraContainer(container)
         AuraWarn("AddAuraGroup 失败: " .. tostring(err))

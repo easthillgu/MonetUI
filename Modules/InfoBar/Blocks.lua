@@ -865,17 +865,14 @@ local function RefreshCategory()
 end
 
 local function CurrentCategory()
+    -- A7（零成本）：职业判定改成**第一次真要画属性面板时才算**，不再为了"进世界算一次"去注册事件。
+    -- 以前这里还自己造过一个 EventBus 之外的框（CreateFrame + RegisterEvent），模块关掉时那个框照样存在；
+    -- 现在模块关掉时这一整段不占任何帧、事件或闭包。
+    if cachedCategory == nil then return RefreshCategory() end
     return cachedCategory
 end
 
--- 职业判定在**角色进入世界**那一刻算一次（玩家定的时机），之后只靠点击触发。
--- 算完就注销：`PLAYER_ENTERING_WORLD` 每次换地图都会发，重算没有意义。
-local categoryDriver = CreateFrame("Frame")
-categoryDriver:RegisterEvent("PLAYER_ENTERING_WORLD")
-categoryDriver:SetScript("OnEvent", function(self)
-    self:UnregisterEvent("PLAYER_ENTERING_WORLD")
-    RefreshCategory()
-end)
+-- 职业判定（原来在角色进入世界那一刻算一次）：A7 改懒算，见下面 CurrentCategory。
 
 -- 下挂窗口：块本体只画"属性"两个字（入口按钮）；点击才建面板、才读 API，关闭即停表。
 -- 之所以点开才读：本客户端所有属性 API 都带 SecretWhenUnitStatsRestricted，
