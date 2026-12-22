@@ -63,6 +63,7 @@ local pollId             -- 轮询 id
 local dragId             -- 拖动期间的每帧 id
 local entries = {}       -- { name, label, frame, grab }，按框体对象去重
 local resolved = {}      -- 全局名 → true（已解析过；没解析到的每拍补查）
+local knownLocked = {}   -- 全局名 → true（本会话实测写不进位置：不建抓取条、不再提示）
 local grabSeq = 0        -- 抓取条命名序号（换区域重建时不能撞名）
 
 local moving             -- 正在拖的 entry
@@ -92,12 +93,44 @@ local function RectOf(frame)
     return left, top, w, h
 end
 
---- 这个框现在能不能被我们排版：战斗 / 六类受限 / 受保护 一律不动。
-local function CanMove(frame)
+--- 此刻允不允许写：只看战斗 / 六类受限。
+-- **`IsProtected()` 不作为门槛**：受保护框在脱战时通常照旧接受普通 `SetPoint`（protection 拦的
+-- 是战斗中的写入与受保护属性，不是脱战时的锚点）。真锁死布局的框（暴雪在它自己的布局函数里
+-- 每拍覆写位置）由 ApplyCenter 的读回复验发现，然后**只针对这一个框**放手。
+local function CanWrite(frame)
     if not frame then return false end
     if ns:InCombat() or ns:IsRestricted() then return false end
-    if frame.IsProtected and frame:IsProtected() then return false end
     return true
+end
+
+--- 写位置并**读回复验**：落点对不上就算没写进去。
+-- AGENTS 的判例：受保护族里的布局写入可能被静默丢弃，一条日志都不留 —— 所以判据只能是
+-- "锚点本身对不对"，不是 IsProtected、也不是某一次受限读数。
+-- 用 `GetPoint(1)` 复验而不是比中心点：GetPoint 给的是原始偏移（UI 单位），不受缩放换算影响。
+local function ApplyCenter(frame, x, y)
+    local ui = _G.UIParent
+    frame:ClearAllPoints()
+    frame:SetPoint("CENTER", ui, "CENTER", x, y)
+    local point, relTo, relPoint, px, py = frame:GetPoint(1)
+    if point ~= "CENTER" or relTo ~= ui then return false end
+    if relPoint ~= "CENTER" then return false end
+    return math.abs((px or 0) - x) <= 1 and math.abs((py or 0) - y) <= 1
+end
+
+--- 这块面板拒绝我们的写入：撤掉它的抓取条，说一次原因，之后不再烦人。
+local function GiveUp(entry, why)
+    if entry.locked then return end
+    entry.locked = true
+    entry.placed = true
+    knownLocked[entry.name] = true
+    local grab = entry.grab
+    if grab then
+        grab:Hide()
+        grab:EnableMouse(false)
+        grab.mouse = false
+    end
+    ns:Print(string.format("%s（%s）不接受外部写入，%s。已不再给它抓取条，位置交给暴雪。",
+        entry.label, entry.name, why))
 end
 
 --- 存的位置：相对 UIParent CENTER 的 UI 单位偏移。
@@ -118,17 +151,17 @@ local function Save(name, x, y)
 end
 
 --- 把面板摆到存档位置（没有存档就不碰它）。
--- "先摆好再出现"是允许的（隐藏的框也能 SetPoint），所以不要求它此刻可见；
--- 只要求此刻能写（脱战 + 非受限 + 非受保护）。写不进去就下一拍重试，最多 12 次（3 秒）。
+-- "先摆好再出现"是允许的（隐藏的框也能 SetPoint），所以不要求它此刻可见。
+-- 写不动就重试；连续写不动且落点始终对不上 ⇒ 这块框锁死布局，GiveUp 放手。
 local function Place(entry)
-    if entry.placed then return true end
+    if entry.placed or entry.locked then return true end
     local pos = M:Setting(entry.name)
     if not pos or not pos.x then
         entry.placed = true          -- 没有存档：本来就不该动它
         return false
     end
     local frame = entry.frame
-    if not CanMove(frame) then
+    if not CanWrite(frame) then
         entry.placeTries = (entry.placeTries or 0) + 1
         if entry.placeTries > 12 then
             entry.placed = true
@@ -136,10 +169,15 @@ local function Place(entry)
         end
         return false
     end
-    frame:ClearAllPoints()
-    frame:SetPoint("CENTER", _G.UIParent, "CENTER", pos.x, pos.y)
-    entry.placed = true
-    return true
+    if ApplyCenter(frame, pos.x, pos.y) then
+        entry.placed = true
+        return true
+    end
+    entry.placeTries = (entry.placeTries or 0) + 1
+    if entry.placeTries > 12 then
+        GiveUp(entry, "存档位置写不进去")
+    end
+    return false
 end
 
 --- 记下第一个锚点，供 Ctrl 临时移动后还原。
@@ -152,7 +190,7 @@ end
 local function Restore(entry, snap)
     if not snap then return false end
     local frame = entry.frame
-    if not CanMove(frame) then return false end
+    if entry.locked or not CanWrite(frame) then return false end
     frame:ClearAllPoints()
     frame:SetPoint(snap.point, snap.relTo, snap.relPoint, snap.x, snap.y)
     return true
@@ -173,6 +211,10 @@ local function SyncGrabs()
         local grab  = entry.grab
         local frame = entry.frame
         if not grab then
+        elseif entry.locked then
+            -- 实测写不进去的框：不再给抓取条（给了就是"能抓但抓不动"，比没有更糟）。
+            if grab:IsShown() then grab:Hide() end
+            if grab.mouse then grab:EnableMouse(false); grab.mouse = false end
         elseif not shift then
             if grab:IsShown() then grab:Hide() end
             if grab.mouse then grab:EnableMouse(false); grab.mouse = false end
@@ -194,6 +236,7 @@ local function SyncGrabs()
 end
 
 --- 拖动期间的每帧回调：只改面板的锚点，不调 StartMoving。
+-- 每拍都读回复验：连续写不动（面板被暴雪自己的布局函数按着改）就收手并放手这一块。
 local function DragTick()
     if not moving then return end
     -- 松手发生在抓取条之外时 OnMouseUp 收不到（鼠标已经被别的帧接走）：按真实键状态收尾。
@@ -201,7 +244,8 @@ local function DragTick()
         M:DragStop(true)
         return
     end
-    local frame = moving.frame
+    local entry = moving
+    local frame = entry.frame
     local rect = RectOf(frame)
     if not rect then M:DragStop(false); return end
 
@@ -214,9 +258,16 @@ local function DragTick()
     local x = Media:SnapSize(cx - moveOffX) - ux
     local y = Media:SnapSize(cy - moveOffY) - uy
 
-    if not CanMove(frame) then return end
-    frame:ClearAllPoints()
-    frame:SetPoint("CENTER", ui, "CENTER", x, y)
+    if not CanWrite(frame) then return end
+    if ApplyCenter(frame, x, y) then
+        entry.writeFails = 0
+        return
+    end
+    entry.writeFails = (entry.writeFails or 0) + 1
+    if entry.writeFails > 24 then        -- 约 0.4 秒一直被顶回去
+        M:DragStop(false)
+        GiveUp(entry, "拖动时位置被立刻顶回")
+    end
 end
 
 local lastRefuseAt = 0
@@ -224,7 +275,8 @@ local lastRefuseAt = 0
 function M:DragStart(entry)
     if moving then return end
     local frame = entry.frame
-    if not CanMove(frame) then
+    if entry.locked then return end
+    if not CanWrite(frame) then
         -- 拖不动必须说原因（不然玩家看到的就是"这条没用"）。同一块面板 3 秒内只喊一次。
         local now = (_G.GetTime and _G.GetTime()) or 0
         if now - lastRefuseAt > 3 then
@@ -232,7 +284,7 @@ function M:DragStart(entry)
             local why
             if ns:InCombat() then why = "战斗中"
             elseif ns:IsRestricted() then why = "受限窗口（地图 / 聊天 / 战场等）"
-            else why = "暴雪把这块面板锁成受保护，只能放手" end
+            else why = "此刻不允许写" end
             ns:Print(string.format("%s 拖不动：%s。", entry.label, why))
         end
         return
@@ -304,8 +356,14 @@ local function Resolve()
                 if not duplicate then
                     local entry = { name = name, label = label, frame = frame }
                     entries[#entries + 1] = entry
-                    BuildGrab(entry, #entries)
-                    Place(entry)
+                    if knownLocked[name] then
+                        -- 本会话已实测过这块框写不进去：连抓取条都不建（不给"能抓但抓不动"的错觉）。
+                        entry.locked = true
+                        entry.placed = true
+                    else
+                        BuildGrab(entry, #entries)
+                        Place(entry)
+                    end
                 else
                     duplicate.alias = duplicate.alias or name
                 end
@@ -435,16 +493,22 @@ function M:HandleCommand(rest)
                 local okVisible, visible = pcall(frame.IsVisible, frame)
                 local visibleText = okVisible and tostring(Secrets.Bool(visible, false)) or "读不出来"
                 local rect = RectOf(frame)
-                local entryName = "未收录"
+                local entryObj, entryName = nil, "未收录"
                 for j = 1, #entries do
-                    if entries[j].frame == frame then entryName = entries[j].name break end
+                    if entries[j].frame == frame then entryObj = entries[j]; entryName = entries[j].name break end
                 end
-                ns:Print(string.format("  %s %s（%s）protected=%s visible=%s 矩形=%s 条目=%s",
+                local state
+                if entryObj and entryObj.locked then state = "已放手（实测写不进去）"
+                elseif entryObj then state = "在名单"
+                else state = "未收录" end
+                ns:Print(string.format("  %s %s（%s）protected=%s visible=%s 矩形=%s 条=%s 条目=%s",
                     rect and "✓" or "·", label, name, tostring(protected), visibleText,
-                    rect and "有" or "无（隐藏或 0 尺寸）", entryName))
+                    rect and "有" or "无（隐藏或 0 尺寸）", state, entryName))
             end
         end
-        ns:Print("  ✓/· = 此刻是否有可见矩形（隐藏的面板本来就没有，不是故障）；条目=未收录说明这条没进抓取名单。")
+        ns:Print("  ✓/· = 此刻是否有可见矩形（隐藏的面板本来就没有，不是故障）；")
+        ns:Print("  protected=true 只是说明它是受保护框 —— 脱战时的普通 SetPoint 仍然放行，不作门槛；")
+        ns:Print("  真正锁死布局的框由写入读回发现，那时会标成「已放手（实测写不进去）」，并且不再给抓取条。")
         return true
     end
 
