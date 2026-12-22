@@ -470,6 +470,143 @@ function Run.Main(opts)
         pcall(ns.RefreshTheme, "harness")
     end
 
+    --- 任务追踪：api_stub 的 C_QuestLog 现在给 5 条日志（4 条观看、1 条未观看），
+    --- 这里驱动公开入口（HandleCommand）并把框体状态读回来，证明几条新路径真的跑了：
+    ---   ① 只看观看列表（未观看的那条不出现）；
+    ---   ② 目标计数写进文本（`(3/10)`）；
+    ---   ③ 区域分组开启后有区域标题 + 该区域任务数；
+    ---   ④ 点区域标题收起该区（任务行隐藏），再点一次展开。
+    --- 只读生成对象的状态，不去 require 产品内部表 —— 读到的就是玩家屏幕上那一份。
+    local function questPass(tag)
+        local M = type(ns.GetModule) == "function" and ns:GetModule("QuestTracker") or nil
+        if not (M and type(M.HandleCommand) == "function") then
+            rep:Add("H", "warn", "H:questtracker-missing", { msg = "拿不到 QuestTracker 模块：任务追踪这条线没被驱动到" })
+            return
+        end
+        rep:Phase("quest[" .. tag .. "]")
+
+        local function fail(key, msg)
+            rep:Add("A0", "red", "A0:quest:" .. tag .. ":" .. key, { msg = msg })
+        end
+        -- 当前世界里某个文本的框体状态（可能多份：池里的旧串也在）。shown 任一即算"在屏上"。
+        local function textState(want)
+            local any, shown = false, false
+            for _, obj in ipairs(api.allObjects) do
+                local st = api.stateOf(obj)
+                if st and st.text == want then
+                    any = true
+                    if st.shown then shown = true end
+                end
+            end
+            return any, shown
+        end
+
+        local ok, err = pcall(M.HandleCommand, M, "")
+        if not ok then return fail("diag", "HandleCommand('') 抛错：" .. tostring(err)) end
+        api:Pump(2, 0.2)
+
+        local function expectText(label, want, wantShown)
+            local any, shown = textState(want)
+            if not any then return fail(label, "文本没画出来：" .. want) end
+            if wantShown ~= nil and shown ~= wantShown then
+                return fail(label, string.format("文本显示状态不符（期望 %s）：%s", tostring(wantShown), want))
+            end
+        end
+
+        expectText("watch", "清剿狼群", true)
+        expectText("watch2", "铁匠的委托", true)
+        expectText("counter", "杀死林地狼 (3/10)", true)
+        -- 未观看的那条根本不该被建出来（轮到它 = 观看过滤失效）
+        local unwatchedAny = textState("（未观看）闲谈")
+        if unwatchedAny then fail("unwatched", "未观看的日志条目被画出来了：观看过滤失效") end
+
+        -- 已完成沉底（默认开）：已完成那条的 y 必须更靠下（oy 更负）。
+        local function yOf(want)
+            for _, obj in ipairs(api.allObjects) do
+                local st = api.stateOf(obj)
+                if st and st.text == want and st.shown and st.points and st.points[1] then
+                    return st.points[1].oy
+                end
+            end
+        end
+        local yActive, yDone = yOf("清剿狼群"), yOf("失落的补给")
+        if not (yActive and yDone) then
+            fail("done-last", "拿不到两条任务的 y 偏移，沉底没法验证")
+        elseif not (yDone < yActive) then
+            fail("done-last", string.format("已完成没沉底：未完成 y=%s / 已完成 y=%s", tostring(yActive), tostring(yDone)))
+        else
+            -- 关掉再开：关掉后回到日志序（已完成那条排在第二条，y 比第一条更靠下但比第三条靠上）
+            pcall(M.HandleCommand, M, "done off")
+            api:Pump(2, 0.2)
+            local yOff = yOf("失落的补给")
+            if not (yOff and yOff > yDone) then
+                fail("done-off", "关掉沉底后顺序没回到日志序（y=" .. tostring(yOff) .. "）")
+            end
+            pcall(M.HandleCommand, M, "done")
+            api:Pump(2, 0.2)
+        end
+
+        -- 区域分组：Z 钮的公开入口，开 → 读标题 → 点标题收起 → 读任务行
+        pcall(M.HandleCommand, M, "zone on")
+        api:Pump(2, 0.2)
+        local headerText = "- 测试区域 (3)"
+        local hAny, hShown = textState(headerText)
+        if not hAny then
+            -- 桩里 870 / 871 两区的名字都来自 C_Map.GetMapInfo（"测试区域"），
+            -- 若两区同名，标题会合并成 4 条的一个桶 —— 这时按 4 计数。
+            headerText = "- 测试区域 (4)"
+            hAny, hShown = textState(headerText)
+        end
+        -- 文本画在标题按钮的子字体串上，脚本挂在父按钮上：从文本对象往上找带 OnClick 的那一层。
+        local function clickWhere(pred)
+            for _, obj in ipairs(api.allObjects) do
+                local st = api.stateOf(obj)
+                if st and st.text and st.shown and pred(st.text) then
+                    local node = obj
+                    for _ = 1, 4 do
+                        local nst = node and api.stateOf(node)
+                        if not nst then break end
+                        if nst.scripts and nst.scripts.OnClick then
+                            local okc, errc = pcall(nst.scripts.OnClick, node)
+                            return true, okc, errc
+                        end
+                        node = nst.parent
+                    end
+                end
+            end
+            return false
+        end
+        local function clickText(want) return clickWhere(function(t) return t == want end) end
+
+        if not (hAny and hShown) then
+            fail("zone-header", "区域标题没画出来（期望 " .. headerText .. "）")
+        else
+            local clicked, okc, errc = clickText(headerText)
+            if not clicked then
+                fail("zone-click", "区域标题没有 OnClick（折叠入口不存在）")
+            elseif not okc then
+                fail("zone-click", "点区域标题抛错：" .. tostring(errc))
+            else
+                api:Pump(2, 0.2)
+                local _, titleShown = textState("清剿狼群")
+                if titleShown then
+                    fail("zone-fold", "点了区域标题，任务行还在显示（折叠没生效）")
+                else
+                    -- 再点一次展开，恢复默认状态，后面的阶段看到的仍是完整列表。
+                    -- 收起后标题文字变成 "+ …"，所以按"区域名 + 前导 +/-"找，不写死标签。
+                    clickWhere(function(t)
+                        return (t:sub(1, 1) == "+" or t:sub(1, 1) == "-") and t:find("测试区域", 1, true) ~= nil
+                    end)
+                    api:Pump(2, 0.2)
+                    local _, backShown = textState("清剿狼群")
+                    if not backShown then fail("zone-unfold", "再点一次区域标题，任务行没有回来") end
+                end
+            end
+        end
+        pcall(M.HandleCommand, M, "zone off")
+        api:Pump(1, 0.2)
+    end
+
     --- 自家框的 OnShow 重绘：等价于"玩家把这个窗口打开一次"
     local function onShowPass(tag)
         rep:Phase("onshow[" .. tag .. "]")
@@ -1074,6 +1211,7 @@ function Run.Main(opts)
     eventSweep("plain")
     runRefreshers("plain")
     themeSwitches("plain")
+    questPass("plain")
     onShowPass("plain")
     -- 自由阶段的银行：开 → 命令重建 → 关，并核"停车真的发生了"（alpha 0 + 关鼠标）
     bankPass("plain")

@@ -2691,17 +2691,89 @@ function ApiStub.New(config)
         GetBankItemInfo = function() return nil end,
         HasBankTab = function() return false end,
     })
+    -- 任务日志（Modules/QuestTracker 的自绘追踪框）。以前这里返回 0 条，追踪器在 harness 里
+    -- 只走到"空列表 → Hide"，Render/LayoutDisplay/折叠/沉底这些路径**一行都没跑过**。
+    -- 现在给 5 条（4 条在观看列表里、1 条只存在于日志），其中一条已完成、一条带计数目标，
+    -- 让数据 pass、settle pass、已完成沉底、目标计数三条分支都真的执行。
+    local QUEST_DATA = {
+        { questID = 9001, title = "清剿狼群", zone = 870, complete = false, failed = false,
+          objectives = { { text = "杀死林地狼", numFulfilled = 3, numRequired = 10, isFinished = false },
+                         { text = "回到岗哨复命", numFulfilled = 0, numRequired = 0, isFinished = false } } },
+        { questID = 9002, title = "失落的补给", zone = 870, complete = true, failed = false,
+          objectives = { { text = "找回补给箱", numFulfilled = 1, numRequired = 1, isFinished = true } } },
+        { questID = 9003, title = "铁匠的委托", zone = 871, complete = false, failed = false,
+          objectives = { { text = "收集铁矿", numFulfilled = 2, numRequired = 5, isFinished = false } } },
+        { questID = 9004, title = "失踪的斥候", zone = 871, complete = false, failed = true,
+          objectives = { { text = "找到斥候的踪迹", numFulfilled = 0, numRequired = 1, isFinished = false } } },
+        { questID = 9005, title = "（未观看）闲谈", zone = 870, complete = false, failed = false,
+          objectives = {} },
+    }
+    local function questByIndex(i)
+        local q = QUEST_DATA[i]
+        if not q then return nil end
+        return { index = i, questID = q.questID, title = q.title, isHeader = false,
+                 isComplete = q.complete, isFailed = q.failed, isCollapsed = false }
+    end
+    local function questByID(questID)
+        for i = 1, #QUEST_DATA do
+            if QUEST_DATA[i].questID == questID then return QUEST_DATA[i], i end
+        end
+    end
     defC("C_QuestLog", {
-        GetNumQuestLogEntries = function() return 0 end,
-        GetInfo = function() return nil end,
-        GetQuestObjectives = function() return nil end,
-        GetQuestDifficultyLevel = function() return 0 end,
-        GetQuestWatchType = function() return 0 end,
-        IsComplete = function() return false end,
-        IsFailed = function() return false end,
-        IsOnQuest = function() return false end,
-        GetQuestLogLevel = function() return 0 end,
-        GetTitle = function() return nil end,
+        GetNumQuestLogEntries = function() return #QUEST_DATA end,
+        GetInfo = function(i) return questByIndex(i) end,
+        GetQuestObjectives = function(questID)
+            local q = questByID(questID)
+            if not q then return nil end
+            -- 逐条浅拷贝：产品只读不写，但表复用会让"读一次"和"读两次"不可区分。
+            local out = {}
+            for i = 1, #q.objectives do
+                local o = q.objectives[i]
+                out[i] = { text = o.text, numFulfilled = o.numFulfilled, numRequired = o.numRequired,
+                           isFinished = o.isFinished }
+            end
+            return out
+        end,
+        GetQuestDifficultyLevel = function(questID) return 30 end,
+        -- 9005 不在观看列表 → nil；其余返回 0（追踪类型"普通任务"）。
+        GetQuestWatchType = function(questID)
+            local q = questByID(questID)
+            if not q or q.questID == 9005 then return nil end
+            return 0
+        end,
+        IsComplete = function(questID)
+            local q = questByID(questID)
+            return q and q.complete or false
+        end,
+        IsFailed = function(questID)
+            local q = questByID(questID)
+            return q and q.failed or false
+        end,
+        IsOnQuest = function(questID)
+            local q = questByID(questID)
+            return q and true or false
+        end,
+        GetQuestLogLevel = function() return 30 end,
+        GetTitle = function(questID)
+            local q = questByID(questID)
+            return q and q.title or nil
+        end,
+        -- 区域解析链的第一跳失败后才轮到这里：返回 mapID。
+        GetNextWaypoint = function(questID)
+            local q = questByID(questID)
+            if not q then return nil end
+            return q.zone
+        end,
+    })
+    -- 区域解析链的第一跳（C_TaskQuest.GetQuestZoneID）。给 870/871 两个区，
+    -- 分组模式下才有"两个区域 + 计数"；读不出区域的归"其他"。
+    defC("C_TaskQuest", {
+        GetQuestZoneID = function(questID)
+            local q = questByID(questID)
+            return q and q.zone or nil
+        end,
+        IsQuestTurnedIn = function() return false end,
+        GetQuestTimeLeftSeconds = function() return nil end,
     })
     defC("C_ActionBar", {
         GetActionInfo = function() return nil end,
