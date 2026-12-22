@@ -18,6 +18,7 @@ SimpleConfig:SetKeywords("notify", {
     ["停留时长"] = "停留 时长 横幅 显示时间",
     ["装备耐久过低时弹一条提示（修好 / 换装后才会再提醒）"] = "耐久 装备 修理 提示",
     ["提醒阈值"] = "耐久 阈值 提醒",
+    ["便利工具"] = "shift 拖动 面板 移动 位置 升级 提示 团队 技能 图标 商人 已有 配方 坐骑 角标",
 })
 
 SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = function()
@@ -133,6 +134,21 @@ SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = functi
             depends = ctx.Requires("durability", "warn") }))
 
         Hint(content, row, "检查身上 10 个装备部位，取耐久最低的一件。")
+    end
+
+    -- 便利工具：四项都靠"顺手用"而不是"配置"，这里只给入口与命令说明。
+    if ns:GetModule("Shifter") or ns:GetModule("LevelUp")
+        or ns:GetModule("RaidIcons") or ns:GetModule("KnownItems") then
+        NotifyPage()
+        Group(content, row, "便利工具")
+
+        Hint(content, row, "Shift + 拖动面板顶部 = 移动并记住位置（角色 / 法术书 / 商人 / 邮件 / 任务日志……）；Ctrl + 拖动 = 只挪这一次，面板关上还原。命令：/mui shifter list、/mui shifter reset。")
+
+        Hint(content, row, "升级时弹一条通知，列出这次涨了多少生命 / 法力 / 主属性（走「通知横幅」，横幅关掉就退回聊天框一行）。")
+
+        Hint(content, row, "团队技能图标：复生 / 重生 / 圣疗这类大冷却（嗜血 / 英勇本客户端可能没有）——只显示已学且本客户端认得的那几个。命令：/mui raidicons list、/mui raidicons add <spellID>、/mui raidicons remove <spellID>、/mui raidicons reset。")
+
+        Hint(content, row, "商人处的已有物品：已学配方与已收集坐骑会在物品格右上角打一个角标（玩具与宠物本客户端查不到，不打标）。命令：/mui knownitems diag 看逐个槽的判定。")
     end
 
     if notifyPage then

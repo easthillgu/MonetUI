@@ -424,6 +424,12 @@ local DEFAULTS = {
         warn      = true,
         threshold = 30,
     },
+    -- Shift 拖动暴雪面板 (Modules/Tools/Shifter.lua)：位置按面板名存进 shifter.<面板名> = {x,y}，这里只放开关语义。
+    shifter = {},
+    -- 团队技能图标 (Modules/Tools/RaidIcons.lua)：spells = nil 表示用内置候选表；改过后就存整张表。
+    raidIcons = {
+        spells = false,       -- 占位：nil/false 都用内置候选（StripDefaults 只清 nil 的键）
+    },
 }
 -- 投影模块默认开关：Utils/ModuleDefs.lua 先于本文件加载，是 key/label/group/default 的唯一来源。
 -- 只写默认值，不在这里二次推导分组或中文名（那是配置面板的事）。

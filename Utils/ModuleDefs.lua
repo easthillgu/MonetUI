@@ -32,6 +32,10 @@ local defs = {
     { key = "Merchant",     label = "商人助手",   default = true, group = "提醒与系统" },
     { key = "Uprank",       label = "自动升阶",   default = true, group = "提醒与系统" },
     { key = "DialogKeys",   label = "任务键盘",   default = true, group = "提醒与系统" },
+    { key = "Shifter",      label = "Shift 挪面板", default = true, group = "提醒与系统" },
+    { key = "LevelUp",      label = "升级提示",   default = true, group = "提醒与系统" },
+    { key = "RaidIcons",    label = "团队技能图标", default = true, group = "提醒与系统" },
+    { key = "KnownItems",   label = "商人已有标记", default = true, group = "提醒与系统" },
     -- 面板上有自己的设置键（不走通用的 ns:SetModuleEnabled 开关）
     { key = "GroupFrames",  default = true },
     { key = "BossFrames",   default = true },
