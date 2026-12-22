@@ -1108,12 +1108,17 @@ end
 
 --- 锚框「在」≠「能用」：QuestTracker 关掉时只是 Hide，全局框仍在 _G 里；
 --- 模块没建框时则没有这个名字。隐藏/无矩形的框会把整列算到屏幕边缘。
---- 口径与 Utils/Mover.lua 的 AnchorUsable 一致：IsShown + 有效矩形 + 落在屏幕内。
-local function TrackerUsable(frame)
+--- 口径与 Utils/Mover.lua 的 AnchorUsable 一致：有效矩形 + 落在屏幕内；**IsShown 分两类**：
+---   ① 具名全局框（MonetUIMinimapPanel）模块关掉是真不可用 ⇒ 仍要求 IsShown；
+---   ② 自绘 MonetUIQuestTracker 在「追踪栏没有内容」时也会 Hide
+---      （QuestTracker.lua ApplyGeometry：`#display == 0 ⇒ tracker:Hide()`），但模块还开着、
+---      外壳已 SetHeight + 锚点都在 ⇒ GetRect 仍有效，属 Mover 说的「隐藏是常态」那一类。
+---      只看矩形即可，否则每次追踪栏清空，背包就从「贴追踪框左边」跳到屏幕右侧降级落点
+---      （2026-12-22 报障「任务追踪栏没有内容后，背包停靠位置又不对了」）。
+--- 模块状态用 ns:IsModuleEnabled 单源，关模块仍走降级（保住 2026-11-10 判例）。
+local function TrackerUsable(frame, frameName)
     if not frame or type(frame.GetRect) ~= "function"
         or type(frame.IsShown) ~= "function" then return false end
-    local okShown, shownNow = pcall(frame.IsShown, frame)
-    if not okShown or not shownNow then return false end
     local ok, left, bottom, width, height = pcall(frame.GetRect, frame)
     if not ok or type(left) ~= "number" or type(bottom) ~= "number"
         or type(width) ~= "number" or type(height) ~= "number"
@@ -1125,15 +1130,30 @@ local function TrackerUsable(frame)
         and (left + width < 0 or left > sw or bottom + height < 0 or bottom > sh) then
         return false
     end
-    return true
+    local okShown, shownNow = pcall(frame.IsShown, frame)
+    if okShown and shownNow then return true end
+    if frameName == "MonetUIQuestTracker" and ns.IsModuleEnabled then
+        local okMod, on = pcall(ns.IsModuleEnabled, ns, "QuestTracker")
+        if okMod and on then return true end
+    end
+    return false
 end
 
+--- 最近一次排版的分支账（`/mui bags anchor` 用）：报障要能一眼看出是「贴追踪框左边」
+--- 还是「降级到屏幕右侧」，以及隐藏锚框是不是被判成可用。
+local lastLayout = {}
+
 --- 锚框可用时返回它的屏幕左边缘，用于把「相对偏移」钳到屏幕内。
+--- **先过合理性门**：隐藏（但几何有效）的框偶尔会给离谱的 GetLeft，用它去算
+--- `16 + 列宽 - baseLeft` 会把整列推到屏幕右缘外；宁可不钳，也不要钳飞。
 local function TrackerLeft(frame)
     if not frame or type(frame.GetLeft) ~= "function" then return nil end
     local ok, left = pcall(frame.GetLeft, frame)
-    if ok and type(left) == "number" then return left end
-    return nil
+    if not ok or type(left) ~= "number" then return nil end
+    local ui = _G.UIParent
+    local sw = (ui and ui.GetWidth and ui:GetWidth()) or 0
+    if left < 0 or (sw > 0 and left > sw) then return nil end
+    return left
 end
 
 --- Tile the visible, not-yet-dragged windows in category order from the anchor.
@@ -1161,7 +1181,17 @@ local function LayoutWindows(mode)
     end
 
     local base = _G[anchor.frame]
-    local sideRight = (anchor.side == "right" and TrackerUsable(base))
+    local sideRight = (anchor.side == "right" and TrackerUsable(base, anchor.frame))
+    local okShown, baseShown = false, nil
+    if base and type(base.IsShown) == "function" then okShown, baseShown = pcall(base.IsShown, base) end
+    lastLayout = {
+        frame = tostring(anchor.frame), side = tostring(anchor.side),
+        branch = sideRight and "贴锚框左边" or "降级：屏幕右侧一列",
+        baseExists = base ~= nil,
+        baseShown = okShown and tostring(baseShown) or "读不出",
+        hiddenUsable = (sideRight and okShown and not baseShown) and true or false,
+        mode = mode,
+    }
 
     if sideRight then
         -- 贴 base 左边，垂直一列。锚框可用时也要防「列往左顶出屏幕」：
@@ -1224,7 +1254,7 @@ local function LayoutWindows(mode)
         retry = function()
             if not shown then return end
             tries = tries + 1
-            local ready = TrackerUsable(_G[anchor.frame])
+            local ready = TrackerUsable(_G[anchor.frame], anchor.frame)
             if ready or tries >= 30 then
                 Widget:Unwatch(_G.UIParent, retry)
                 Mark(_G.UIParent, "bagsRetry", nil)
@@ -1882,6 +1912,58 @@ function M:Initialize()
 end
 
 function M:HandleCommand(rest)
+    if rest == "anchor" then
+        -- 报障「追踪栏没有内容后背包停靠位置不对」的实机判据：分支 + 锚框几何 + 首扇窗锚点回读。
+        local a = Setting("anchor") or {}
+        local f = _G[a.frame]
+        local shownNow = "读不出"
+        if f and type(f.IsShown) == "function" then
+            local ok, v = pcall(f.IsShown, f)
+            if ok and Secrets.CanRead(v) then shownNow = tostring(Secrets.Bool(v, false)) end
+        end
+        local rect = "读不出"
+        if f and type(f.GetRect) == "function" then
+            local ok, l, b, w, h = pcall(f.GetRect, f)
+            if ok then
+                l, b, w, h = Secrets.Number(l), Secrets.Number(b), Secrets.Number(w), Secrets.Number(h)
+                if l and b and w and h then rect = ("%.0f,%.0f %.0fx%.0f"):format(l, b, w, h) end
+            end
+        end
+        local modOn = "读不出"
+        if ns.IsModuleEnabled then
+            local ok, v = pcall(ns.IsModuleEnabled, ns, "QuestTracker")
+            if ok then modOn = tostring(v) end
+        end
+        local ui = _G.UIParent
+        local sw = (ui and ui.GetWidth and ui:GetWidth()) or 0
+        local sh = (ui and ui.GetHeight and ui:GetHeight()) or 0
+        ns:Print(("[mui bags anchor] 锚框=%s｜side=%s｜x=%s y=%s｜框=%s｜IsShown=%s｜模块(QuestTracker)=%s")
+            :format(tostring(a.frame), tostring(a.side), tostring(a.x or -18), tostring(a.y or -28),
+                f and "有" or "无", shownNow, modOn))
+        ns:Print(("[mui bags anchor] rect=%s｜屏幕=%.0fx%.0f｜判可用=%s｜上次排版=%s%s")
+            :format(rect, sw, sh, tostring(TrackerUsable(f, a.frame)),
+                lastLayout.branch or "还没排过",
+                lastLayout.hiddenUsable and "（隐藏但几何有效）" or ""))
+        for _, cat in ipairs(ORDERED) do
+            local win = windows[cat.key]
+            if win and win:IsShown() then
+                local okp, p, r, rp, x, y = pcall(win.GetPoint, win, 1)
+                local nm = "?"
+                if r and type(r.GetName) == "function" then
+                    local okn, n = pcall(r.GetName, r)
+                    if okn and type(n) == "string" then nm = n end
+                end
+                if okp then
+                    ns:Print(("[mui bags anchor] 首扇窗=%s｜锚点=%s→%s:%s 偏移=%s,%s｜拖过存档=%s")
+                        :format(cat.key, tostring(p), nm, tostring(rp),
+                            tostring(Secrets.Number(x) or "?"), tostring(Secrets.Number(y) or "?"),
+                            WindowPosition(cat.key) and "是" or "否"))
+                end
+                break
+            end
+        end
+        return true
+    end
     if rest == "sort" then
         SortBagsNow()   -- 与标题行「整理」钮同一条路径；键盘/宏也能用
         return true

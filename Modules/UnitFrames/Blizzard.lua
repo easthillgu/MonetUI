@@ -26,6 +26,16 @@ local groupStarved = setmetatable({}, { __mode = "k" })
 local groupPending = setmetatable({}, { __mode = "k" })
 local groupTicker
 
+-- EUI 式「藏进隐藏父框」兜底（2026-12-22）。alpha0 + 沉箱锚点只是视觉层：进副本 / 战斗中
+-- 暴雪会重设 alpha、重锚、甚至把成员框重挂到别的父节点，那一拍幽灵提示就回来了。父框 Hide
+-- 是结构层：整棵子树无论子框被写成什么，都不可见、不吃鼠标。
+-- sink 懒建（A7：模块关掉时不建帧）；SetParent 对受保护框受限时禁写，欠账进 groupLoose 补做。
+local groupSink
+local groupOrigParent = setmetatable({}, { __mode = "k" })
+local groupLoose      = setmetatable({}, { __mode = "k" })
+local groupPolls      = {}                 -- frame -> fn，Configure 重入时先 Unwatch
+local groupReparents, groupFixups, groupApplyRuns = 0, 0, 0
+
 local function GroupRestricted()
     if type(ns.CanRunProtectedWork) == "function" then return not ns:CanRunProtectedWork() end
     if type(ns.IsRestricted) == "function" then return ns:IsRestricted() end
@@ -92,26 +102,103 @@ local function GroupParkGeometry(frame)
     groupPending[frame] = nil
 end
 
+local function EnsureGroupSink()
+    if groupSink then return groupSink end
+    if GroupRestricted() then return nil end
+    local ok, sink = pcall(function()
+        local f = _G.CreateFrame("Frame", nil, _G.UIParent)
+        f:SetAllPoints(_G.UIParent)
+        f:Hide()
+        return f
+    end)
+    if ok and sink then groupSink = sink end
+    return groupSink
+end
+
+local function GroupShouldPark(frame)
+    if type(groupState) ~= "function" then return false end
+    local ok, enabled, hide, partyActive, raidActive = pcall(groupState)
+    if not ok or enabled == false then return false end
+    for _, name in ipairs(GROUP_ROOTS.party) do if _G[name] == frame then return hide and partyActive end end
+    for _, name in ipairs(GROUP_ROOTS.raid) do if _G[name] == frame then return hide and raidActive end end
+    return false
+end
+
+local function GroupReparent(frame, hide)
+    if not frame or type(frame.SetParent) ~= "function" then return false end
+    if GroupRestricted() then groupLoose[frame] = true; return false end
+    local sink = hide and EnsureGroupSink() or nil
+    if hide and not sink then groupLoose[frame] = true; return false end
+    local ok, parent = pcall(frame.GetParent, frame)
+    if not ok then groupLoose[frame] = true; return false end
+    if hide then
+        if groupOrigParent[frame] == nil and parent then groupOrigParent[frame] = parent end
+        if parent ~= sink then
+            if not pcall(frame.SetParent, frame, sink) then groupLoose[frame] = true; return false end
+            groupReparents = groupReparents + 1
+        end
+    else
+        local orig = groupOrigParent[frame] or _G.UIParent
+        if parent ~= orig then
+            if not pcall(frame.SetParent, frame, orig) then groupLoose[frame] = true; return false end
+        end
+        groupOrigParent[frame] = nil
+    end
+    groupLoose[frame] = nil
+    return true
+end
+
+local function GroupFlushLoose()
+    if not next(groupLoose) or GroupRestricted() then return end
+    for frame in pairs(groupLoose) do GroupReparent(frame, GroupShouldPark(frame)) end
+end
+
 local function GroupApplyRoot(frame, hide)
     if not frame then return end
+    groupApplyRuns = groupApplyRuns + 1
     if hide then
         groupParked[frame] = true
-        pcall(frame.SetAlpha, frame, 0)
-        if not groupStarved[frame] then
-            groupStarved[frame] = true
-            pcall(frame.UnregisterAllEvents, frame)
+        -- 受限窗口里 alpha / 锚点 / 父框一律不写，只记账；裸写受保护框正是 taint 的来源。
+        if GroupRestricted() then
+            groupLoose[frame] = true
+        else
+            pcall(frame.SetAlpha, frame, 0)
+            if not groupStarved[frame] then
+                groupStarved[frame] = true
+                pcall(frame.UnregisterAllEvents, frame)
+            end
+            GroupWalk(frame, 0, false, 0)
+            GroupParkGeometry(frame)
         end
-        GroupWalk(frame, 0, false, 0)
-        GroupParkGeometry(frame)
+        GroupReparent(frame, true)
     elseif groupParked[frame] then
         groupParked[frame] = nil
         groupPending[frame] = nil
+        GroupReparent(frame, false)
         if not GroupRestricted() then
             GroupWalk(frame, 1, true, 0)
             pcall(frame.SetAlpha, frame, 1)
             pcall(frame.Show, frame)
         end
     end
+end
+
+--- EUI `resetParent` 的轮询版：AGENTS 禁钩驱动 / 管理器，结果型 post-hook 也只准写外观；
+--- 这里用 0.25s PollWatch 纠偏父链与 alpha —— 慢一个身位，但不在暴雪的机密栈里写方法槽。
+local function GroupOnPoll(frame)
+    if not groupParked[frame] or not GroupShouldPark(frame) then return end
+    if GroupRestricted() then groupLoose[frame] = true; return end
+    local dirty = false
+    local ok, parent = pcall(frame.GetParent, frame)
+    if not ok or parent ~= groupSink then dirty = true end
+    if type(frame.GetAlpha) == "function" then
+        local oka, a = pcall(frame.GetAlpha, frame)
+        local av = oka and Secrets.Number(a) or nil
+        if av and av > 0.01 then dirty = true end
+    end
+    if not dirty then return end
+    groupFixups = groupFixups + 1
+    GroupApplyRoot(frame, true)
 end
 
 local function GroupReapply()
@@ -127,6 +214,129 @@ function M:ReapplyBlizzardGroupFrames()
     GroupReapply()
 end
 
+--- owner 是否挂在被我们藏起的暴雪组队框子树里（Tooltip 幽灵守卫调用）。
+--- 与压制用的 groupParked 同一张表；Groups.lua 里那套 parked/parkSink 是死代码，
+--- 从那里查永远返回 false —— 就是 21:13「小地图上方空白出队友提示」漏过守卫的真身。
+function M:IsParkedOwner(frame)
+    local node, depth = frame, 0
+    while node and depth < 8 do
+        -- 隐藏父框本身也算藏好：成员框被重挂到 sink 下别的分支时，父链上未必还经过被记-name 的根框。
+        if groupParked[node] or node == groupSink then return true end
+        if type(node.GetParent) ~= "function" then return false end
+        local ok, parent = pcall(node.GetParent, node)
+        if not ok or not parent then return false end
+        node, depth = parent, depth + 1
+    end
+    return false
+end
+
+--- 只读诊断：暴雪原生组队框**此刻**的真实状态。Groups.lua 里那套 Park()/parked 表
+--- 已是死代码（SetBlizzardHidden 只转调本模块），`/mui groupframes mouse|parked`
+--- 以前读的是空账，报"藏起 0"等于没查。这里直接读 Roots 与成员框，判据印成结论。
+function M:BlizzardGroupAudit()
+    local rows = {}
+    local ui = _G.UIParent
+    -- 不用 GetLeft 判屏幕内外：它除的是"框自身有效缩放"，和 UIParent 的 UI 缩放不是一把尺子，
+    -- UI 缩放 ≠ 1 时藏好的框也会显示"在屏幕内"（Groups.lua:1281 已有同一判例）。判锚点本身。
+    local function ParkedAnchor(frame)
+        if type(frame.GetNumPoints) ~= "function" or type(frame.GetPoint) ~= "function" then return "读不出" end
+        local okN, n = pcall(frame.GetNumPoints, frame)
+        local count = okN and Secrets.Number(n) or nil
+        if not count or count == 0 then return "零锚点" end
+        local okP, p, rel, rp, x, y = pcall(frame.GetPoint, frame, 1)
+        if not okP or not Secrets.CanRead(p) or not Secrets.CanRead(rp) then return "读不出" end
+        local relName = rel and tostring(rel) or "nil"
+        if rel and type(rel.GetName) == "function" then
+            local okR, nm = pcall(rel.GetName, rel)
+            if okR and type(nm) == "string" then relName = nm end
+        end
+        local nx, ny = Secrets.Number(x), Secrets.Number(y)
+        local anchor = tostring(p) .. "→" .. tostring(rp) .. "(" .. relName .. ")"
+            .. ((nx and ny) and (" %.0f,%.0f"):format(nx, ny) or "")
+        if p == "TOPLEFT" and rp == "BOTTOMRIGHT" and rel == ui then
+            return anchor .. " ⇒ 藏好（屏幕外）"
+        end
+        return anchor .. " ⇒ 不在沉箱锚点"
+    end
+
+    local function describe(frame, label)
+        if not frame then rows[#rows + 1] = label .. "=无"; return end
+        local alpha
+        if type(frame.GetAlpha) == "function" then
+            local ok, a = pcall(frame.GetAlpha, frame)
+            alpha = ok and Secrets.Number(a) or nil
+        end
+        local mouse
+        if type(frame.IsMouseEnabled) == "function" then
+            local ok, m = pcall(frame.IsMouseEnabled, frame)
+            if ok then mouse = Secrets.Bool(m, false) end
+        end
+        local parentName = "?"
+        if type(frame.GetParent) == "function" then
+            local okP, parent = pcall(frame.GetParent, frame)
+            if okP and parent then
+                if parent == groupSink then parentName = "隐藏sink"
+                elseif parent == groupOrigParent[frame] then parentName = "原父"
+                else
+                    local okN, nm = pcall(parent.GetName, parent)
+                    parentName = (okN and type(nm) == "string" and nm ~= "") and nm or tostring(parent)
+                end
+            end
+        end
+        rows[#rows + 1] = ("%s: α=%s 鼠标=%s 藏=%s 待补=%s 父框=%s 锚点=%s"):format(
+            label, alpha and ("%.2f"):format(alpha) or "?",
+            mouse == nil and "?" or (mouse and "开" or "关"),
+            tostring(groupParked[frame] == true), tostring(groupPending[frame] == true),
+            parentName, ParkedAnchor(frame))
+    end
+
+    describe(_G.CompactRaidFrameContainer, "团队容器")
+    describe(_G.CompactRaidFrameManager, "团队管理器")
+    describe(_G.CompactPartyFrame, "紧凑小队")
+    describe(_G.PartyFrame, "小队框")
+
+    local total, mouseOn = 0, 0
+    local function walk(frame, depth)
+        if not frame or depth > 5 then return end
+        local kids = GroupChildren(frame)
+        if not kids then return end
+        for i = 1, #kids do
+            local kid = kids[i]
+            if IsGroupMember(kid) then
+                total = total + 1
+                if type(kid.IsMouseEnabled) == "function" then
+                    local ok, m = pcall(kid.IsMouseEnabled, kid)
+                    if ok and Secrets.Bool(m, false) then mouseOn = mouseOn + 1 end
+                end
+            end
+            walk(kid, depth + 1)
+        end
+    end
+    for _, name in ipairs(GROUP_ROOTS.party) do walk(_G[name], 0) end
+    for _, name in ipairs(GROUP_ROOTS.raid) do walk(_G[name], 0) end
+    rows[#rows + 1] = ("成员框：命中 %d / 仍吃鼠标 %d（受 taint 限制不写，只靠容器搬走）"):format(total, mouseOn)
+
+    -- 具名成员框（1.60 上 CompactRaidGroupNMemberM 是真名）：按名字扫一遍父链，
+    -- 抓"被重挂到别的父节点、没跟着容器进沉箱"的漏网之鱼。root 子树递归看不到这种。
+    local named, loose = 0, 0
+    for g = 1, 8 do
+        for m = 1, 5 do
+            local f = _G["CompactRaidGroup" .. g .. "Member" .. m]
+            if f then
+                named = named + 1
+                if not M:IsParkedOwner(f) then loose = loose + 1 end
+            end
+        end
+    end
+    rows[#rows + 1] = ("具名成员框：%d 个 / 不在藏起容器内 %d 个"):format(named, loose)
+    local owed = 0
+    for _ in pairs(groupLoose) do owed = owed + 1 end
+    rows[#rows + 1] = ("抗回写：sink=%s / 父框重挂 %d 次 / 回写纠偏 %d 次 / 压制跑 %d 趟 / 受限欠补 %d 个"):format(
+        groupSink and "已建" or "未建", groupReparents, groupFixups, groupApplyRuns, owed)
+    rows[#rows + 1] = "判读：根框应 α0.00 / 鼠标关 / 父框=隐藏sink / 锚点 TOPLEFT→BOTTOMRIGHT(UIParent) ⇒ 藏好；具名成员框若有漏网，就是那片空白的提示来源。"
+    return rows
+end
+
 local function GroupEditModeRefresh()
     GroupReapply()
     if type(_G.C_Timer) ~= "table" or type(_G.C_Timer.After) ~= "function" then return end
@@ -135,22 +345,54 @@ local function GroupEditModeRefresh()
     _G.C_Timer.After(0.5, GroupReapply)
 end
 
+--- 0.25s 纠偏：EUI 在 SetParent 上挂受控 post-hook 抢回父框；本仓按 AGENTS 污染模型
+--- 改用轮询（不加方法槽钩子），并用事件补即时性。LoD 框可能晚到，ADDON_LOADED 再补挂。
+local function GroupWatchAll()
+    if not ns.Widget or type(ns.Widget.PollWatch) ~= "function" then return end
+    for _, names in pairs(GROUP_ROOTS) do
+        for i = 1, #names do
+            local frame = _G[names[i]]
+            if frame and not groupPolls[frame] then
+                local fn = function() GroupOnPoll(frame) end
+                if pcall(ns.Widget.PollWatch, ns.Widget, frame, fn, 0.25) then groupPolls[frame] = fn end
+            end
+        end
+    end
+end
+
 function M:ConfigureBlizzardGroupFrames(provider)
     groupState = provider and provider.state or nil
     if groupTicker then ns.Scheduler:Unregister(groupTicker); groupTicker = nil end
+    for frame, fn in pairs(groupPolls) do
+        if ns.Widget and type(ns.Widget.Unwatch) == "function" then
+            pcall(ns.Widget.Unwatch, ns.Widget, frame, fn)
+        end
+    end
+    groupPolls = {}
     if not groupState then return end
+    GroupWatchAll()
     GroupReapply()
     if ns.EventBus then
         ns.EventBus:Register("EDIT_MODE_LAYOUTS_UPDATED", GroupEditModeRefresh)
-        ns.EventBus:Register("COMPACT_UNIT_FRAME_PROFILES_LOADED", GroupReapply)
+        ns.EventBus:Register("COMPACT_UNIT_FRAME_PROFILES_LOADED", GroupEditModeRefresh)
         ns.EventBus:Register("RAID_ROSTER_UPDATE", GroupReapply)
-        ns.EventBus:Register("ZONE_CHANGED_NEW_AREA", GroupReapply)
-        ns.EventBus:Register("PLAYER_ENTERING_WORLD", GroupReapply)
-        ns.EventBus:Register("ADDON_LOADED", function(_, name) if name == "Blizzard_CompactRaidFrames" then GroupReapply() end end)
-        ns.EventBus:Register("MONETUI_RESTRICTION_CHANGED", GroupReapply)
+        ns.EventBus:Register("GROUP_JOINED", GroupEditModeRefresh)
+        -- 进副本 / 换区这类机密动作会让暴雪重建并回写框体，事件当拍 + 三拍补做。
+        ns.EventBus:Register("ZONE_CHANGED_NEW_AREA", GroupEditModeRefresh)
+        ns.EventBus:Register("PLAYER_ENTERING_WORLD", GroupEditModeRefresh)
+        ns.EventBus:Register("ADDON_LOADED", function(_, name)
+            if name == "Blizzard_CompactRaidFrames" then GroupWatchAll(); GroupReapply() end
+        end)
+        -- 受限窗口里 SetParent 被拒的框，解禁当拍补做（EUI 的 PLAYER_REGEN_ENABLED 队列）。
+        ns.EventBus:Register("PLAYER_REGEN_ENABLED", GroupFlushLoose)
+        ns.EventBus:Register("MONETUI_RESTRICTION_CHANGED", function(_, _, active)
+            GroupReapply()
+            if active == false then GroupFlushLoose() end
+        end)
     end
     if ns.Scheduler and ns.Scheduler.Every then
-        groupTicker = ns.Scheduler:Every(1000, GroupReapply, "通用:暴雪队伍框压制")
+        groupTicker = ns.Scheduler:Every(1000, function() GroupReapply(); GroupFlushLoose() end,
+            "通用:暴雪队伍框压制")
     end
 end
 

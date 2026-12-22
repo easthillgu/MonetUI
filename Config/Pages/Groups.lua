@@ -13,6 +13,12 @@ SimpleConfig:SetKeywords("groups", {
     ["团队框宽度"] = "团队 宽度",
     ["小队血量文字"] = "小队 血量 文字 数值",
     ["团队血量文字"] = "团队 血量 文字 数值",
+    ["小队提示模式"] = "小队 提示 鼠标 战斗 tooltip",
+    ["团队提示模式"] = "团队 提示 鼠标 战斗 tooltip",
+    ["小队框显示减益光环"] = "小队 debuff 减益 光环",
+    ["团队框显示减益光环"] = "团队 debuff 减益 光环",
+    ["小队框显示就绪检查图标"] = "小队 就绪 确认 ready check",
+    ["团队框显示就绪检查图标"] = "团队 就绪 确认 ready check",
     ["血条上显示治疗预估（主题色的浅色延伸段）"] = "治疗 预估 吸收 血条",
     ["血条上显示吸收盾（白色叠层）"] = "吸收盾 护盾 白色 血条",
     ["启用首领框架"] = "首领 王 框架 boss",
@@ -87,6 +93,65 @@ SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = functi
 
     MakeDropdown(content, row(T.dropH), "团队血量文字", HEALTH_TEXT_MODES,
         Bind("groupFrames.raid.healthText", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.raid", "enabled") }))
+
+    -- 按钮上的单位提示：EUI `_ResolveTooltipMode` 的三档口径。只管我们自己的队伍/团队按钮，
+    -- 不改全局 Tooltip 模块（光标跟随、小地图贴边仍按那里设置走）。
+    local TOOLTIP_MODES = {
+        { value = "always",       text = "总是显示" },
+        { value = "outOfCombat",  text = "脱战显示（默认）" },
+        { value = "never",        text = "不显示" },
+    }
+    MakeDropdown(content, row(T.dropH), "小队提示模式", TOOLTIP_MODES,
+        Bind("groupFrames.party.tooltipMode", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.party", "enabled") }))
+    MakeDropdown(content, row(T.dropH), "团队提示模式", TOOLTIP_MODES,
+        Bind("groupFrames.raid.tooltipMode", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.raid", "enabled") }))
+    Hint(content, row, "提示模式只作用于队伍/团队按钮：战斗中弹出的队友提示会盖住队伍格，也会和光标提示互相顶。")
+
+    -- 光环 / 确认 / 标记（代码已落地，面板此前没跟上）：
+    MakeCheckbox(content, "小队框显示减益光环", row(T.rowH),
+        Bind("groupFrames.party.showDebuffs", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.party", "enabled") }))
+    MakeCheckbox(content, "团队框显示减益光环", row(T.rowH),
+        Bind("groupFrames.raid.showDebuffs", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.raid", "enabled") }))
+
+    local PARTY_DEBUFF_SIZE = {
+        { value = 10, text = "10 px" }, { value = 12, text = "12 px" },
+        { value = 14, text = "14 px" }, { value = 16, text = "16 px" },
+    }
+    local RAID_DEBUFF_SIZE = {
+        { value = 8, text = "8 px" }, { value = 10, text = "10 px" },
+        { value = 12, text = "12 px" },
+    }
+    local PARTY_DEBUFF_COUNT = {
+        { value = 1, text = "1 颗" }, { value = 2, text = "2 颗" },
+        { value = 3, text = "3 颗（默认）" }, { value = 4, text = "4 颗" },
+    }
+    local RAID_DEBUFF_COUNT = {
+        { value = 1, text = "1 颗（默认）" }, { value = 2, text = "2 颗" },
+        { value = 3, text = "3 颗" },
+    }
+    MakeDropdown(content, row(T.dropH), "小队减益图标大小", PARTY_DEBUFF_SIZE,
+        Bind("groupFrames.party.debuffSize", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.party", "enabled") }))
+    MakeDropdown(content, row(T.dropH), "小队减益图标数量", PARTY_DEBUFF_COUNT,
+        Bind("groupFrames.party.debuffCount", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.party", "enabled") }))
+    MakeDropdown(content, row(T.dropH), "团队减益图标大小", RAID_DEBUFF_SIZE,
+        Bind("groupFrames.raid.debuffSize", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.raid", "enabled") }))
+    MakeDropdown(content, row(T.dropH), "团队减益图标数量", RAID_DEBUFF_COUNT,
+        Bind("groupFrames.raid.debuffCount", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.raid", "enabled") }))
+
+    MakeCheckbox(content, "小队框显示就绪检查图标", row(T.rowH),
+        Bind("groupFrames.party.showReadyCheck", { apply = RefreshGroups,
+            depends = ctx.Requires("groupFrames.party", "enabled") }))
+    MakeCheckbox(content, "团队框显示就绪检查图标", row(T.rowH),
+        Bind("groupFrames.raid.showReadyCheck", { apply = RefreshGroups,
             depends = ctx.Requires("groupFrames.raid", "enabled") }))
 
     MakeCheckbox(content, "血条上显示治疗预估（主题色的浅色延伸段）", row(T.rowH),

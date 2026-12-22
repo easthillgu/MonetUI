@@ -212,6 +212,9 @@ local DEFAULTS = {
             -- debuff 一排贴在血条右下、往左排；就绪检查居中用暴雪团队版小号 atlas。
             showDebuffs = true, debuffSize = 12, debuffCount = 3,
             showReadyCheck = true,
+            -- 队伍/团队按钮上的单位提示：always / outOfCombat / never（EUI 的三档口径，
+            -- 只管我们自己的按钮，不动全局 Tooltip 模块）。战斗里提示遮住队伍格是鼠标错乱的常见来源。
+            tooltipMode = "outOfCombat",
             point = "CENTER", relativeTo = "UIParent", relativePoint = "CENTER", x = -330, y = 40,
         },
         raid = {
@@ -221,6 +224,7 @@ local DEFAULTS = {
             -- 48 宽只放一颗 10px 图标：两颗就会和"3 个字的名字"在右下那一带抢像素（名字居左、图标贴右下）
             showDebuffs = true, debuffSize = 10, debuffCount = 1,
             showReadyCheck = true,
+            tooltipMode = "outOfCombat",
             point = "RIGHT", relativeTo = "MonetUIMinimapPanel", relativePoint = "LEFT", x = -14, y = 0,
             fallback = { point = "CENTER", relativePoint = "CENTER", x = -300, y = 0 },
         },
@@ -405,12 +409,24 @@ local DEFAULTS = {
     --   minimap = 提示框右下角对齐小地图面板右上角（贴在地图上沿、右边缘齐平）；
     --   off     = 退回暴雪的默认容器（编辑模式下可移动）。
     tooltip = {
-        anchor   = "cursor",  -- 位置：cursor=跟随鼠标 / minimap=贴小地图右上角 / off=暴雪默认
+        anchor   = "cursor",  -- 位置：cursor=跟随鼠标 / minimap=贴小地图右上角 / fixed=自由固定（可拖）/ off=暴雪默认
         enrich   = true,      -- 单位提示追加「目标: 谁」一行
         idsByAlt = true,      -- 按住 Alt 显示 ID（NPC / 物品 / 法术）
         neutralText = true,   -- 正文归一：通用说明文字（白 / 灰 / 纯黄）染成主题 neutral，品质与职业色不碰
-        -- 战斗中禁用全部提示（默认开）：战斗里提示数据多为机密值；关掉自行承担红字风险。
+        -- 战斗中禁用全部提示（旧键，保留兼容）：新档位见 showMode。
         hideInCombat = true,
+        -- 显示档位（参考 EUI）：always 全开 / outOfCombat 战斗中隐藏 / outOfBossCombat 首领战中隐藏 / never 全隐藏。
+        -- 抑制走「隐藏父框 park」（SetParent 到常隐 host）而不是 Hide / alpha：幂等、不怕 FadeOut 顶回、
+        -- 战斗中暴雪重建不读 secret。老存档没有 showMode 时按 hideInCombat 迁移。
+        showMode     = "outOfCombat",
+        -- 偷看修饰键：按住时临时解除 always 之外的抑制（shift / ctrl / alt / none）。
+        peekModifier = "none",
+        -- 光标方位：classic = 本仓现行（右下 + 边缘翻边）；其余 9 档对齐 EUI 的 POINT_FOR_POS。
+        cursorPosition = "classic",
+        cursorOffsetX  = 0,   -- 物理像素，沿所选方位的横向偏移
+        cursorOffsetY  = 0,
+        -- 补全描述（UberTooltips）：1.60 用 C_CVar.SetCVar 探测，客户端没有就只记诊断不强写。
+        uberTooltips = true,
     },
     -- 光标拖尾 / 速度星芒 (Modules/Cursor)：纯装饰，拖尾跟主题边框色，星芒用高光色。
     cursor = {
@@ -1401,7 +1417,7 @@ local DEV_SUBCOMMANDS = {
     nameplates  = { diagnose=true, diag=true, probe=true, siblings=true, cvars=true },
     tooltip     = { diagnose=true, diag=true, probe=true, owners=true, owner=true },
     buffframe   = { probe=true, diag=true, diagnose=true },
-    groupframes = { status=true, auras=true, aura=true, ready=true },
+    groupframes = { status=true, auras=true, aura=true, ready=true, mouse=true },
 }
 
 local function HandleModule(command, rest)
@@ -1659,6 +1675,7 @@ RegisterHelp("  |cffffd100/mui bags currency on|off|icons on|off|r 「剩余空�
 RegisterHelp("  |cffffd100/mui groupframes minimap|r 只把团队框贴回小地图左侧（间隔 14、垂直居中；小队保持原位）")
 RegisterHelp("  |cffffd100/mui groupframes defaults|r 恢复默认位置：小队回屏幕原位，团队贴小地图")
 RegisterHelp("  |cffffd100/mui groupframes auras|r 团队框的光环 / 确认 / 标记现在显示成什么样（逐人列出）")
+RegisterHelp("  |cffffd100/mui groupframes mouse|r 鼠标错乱现场：被藏的暴雪框吃不吃鼠标 + 提示框锚点/owner 账本")
 RegisterHelp("  |cffffd100/mui whatsnew|r  重看本版要点；/mui tweaks 看控制台优化")
 
 RegisterCommand({ "reset" }, "  |cffffd100/mui reset|r      恢复默认设置（需 /reload）", function(rest)

@@ -54,9 +54,27 @@ local function TipHide()
     if tip then pcall(tip.Hide, tip) end
 end
 
+--- EUI `_ResolveTooltipMode` 的轻量版：只管**我们自己的队伍/团队按钮**，
+--- 不改全局 Tooltip 模块（光标跟随 / 小地图贴边仍归那里）。三档：
+--- always 总是显示 / outOfCombat 脱战显示（默认）/ never 不显示。
+--- 战斗中弹出的队友提示会盖住队伍格，又和光标提示互相顶，是"鼠标错乱"的常见来源。
+local function TooltipAllowed(button)
+    local cfg = Config()
+    local kind = ns:Marked(button, "groupKind") or "party"
+    local section = cfg and cfg[kind]
+    local mode = section and section.tooltipMode
+    if mode ~= "always" and mode ~= "outOfCombat" and mode ~= "never" then
+        mode = "outOfCombat"   -- 老存档没有这个键：按默认档，不改玩家其余习惯
+    end
+    if mode == "never" then return false end
+    if mode == "outOfCombat" and InCombat() then return false end
+    return true
+end
+
 local function TipEnter(button)
     -- 再挡一层：安全按钮一受限，IsVisible 直接抛（HoverWatch 的守卫之外，读按钮前先问）。
     if not Widget:Readable(button) then return end
+    if not TooltipAllowed(button) then TipHide(); return end
 
     -- 战斗显隐由 Tooltip 模块的 hideInCombat 统一管（每帧 PlaceTick），这里再判会和配置打架。
 
@@ -1090,7 +1108,7 @@ local function SecureInit(width, height)
 ]]):format(width, height)
 end
 
-local function CreateHeader(name, parent, cfg, count)
+local function CreateHeader(name, parent, cfg, count, kind)
     local ok, header = pcall(CreateFrame, "Frame", name, parent, "SecureGroupHeaderTemplate")
     if not ok or not header then return nil end
 
@@ -1105,6 +1123,7 @@ local function CreateHeader(name, parent, cfg, count)
         -- 首领框（BossFrames）也复用 M.StyleButton，但它是 180 宽的大格子、没有队伍语义，
         -- 不该跟着长这些。旁表打标，不往安全按钮写字段。
         ns:Mark(button, "groupButton", true)
+        ns:Mark(button, "groupKind", kind)   -- 提示模式按小队 / 团队各自设置走；旁表，不写安全按钮字段
         StyleButton(button, cfg, (cfg.width or 72) < 100)
         button.nameCap = NameCap(cfg)
 
@@ -1586,6 +1605,15 @@ end
 
 --- 每个根框的现状（一行一条）。诊断命令与自动落盘共用这一份，免得两处各写一遍而语义漂移。
 local function ParkRows()
+    -- 真正的暴雪框压制已搬去 Blizzard.lua；这里旧 Park()/parked 表是死代码，
+    -- 读它只会报"藏起 0"。优先用那边的只读实况，失败才退回旧账。
+    if type(Blizzard.BlizzardGroupAudit) == "function" then
+        local ok, rows = pcall(Blizzard.BlizzardGroupAudit, Blizzard)
+        if ok and type(rows) == "table" and #rows > 0 then
+            for i = 1, #rows do rows[i] = "  " .. rows[i] end
+            return rows
+        end
+    end
     local rows = {}
     for _, name in ipairs(MUTE_ROOTS) do
         local f = _G[name]
@@ -1707,7 +1735,7 @@ local function BuildKind(kind, cfg)
 
     for group = 1, spec.headers do
         local name = (spec.headers > 1) and (spec.headerPrefix .. group) or spec.headerPrefix
-        local header, buttons = CreateHeader(name, anchor, cfg, spec.perHeader)
+        local header, buttons = CreateHeader(name, anchor, cfg, spec.perHeader, kind)
         if not header then
             anchor:Hide()
             return nil
@@ -2117,6 +2145,41 @@ M.NameCap = NameCap
 M.UpdateHealthText = UpdateHealthText
 M.FrameHeight = FrameHeight
 
+--- `/mui groupframes mouse`：把"鼠标错乱"的两条现场并到一条命令里 ——
+--- ① 被我们藏起来的暴雪组队框：是不是真在沉箱下、根框鼠标有没有关掉、几何补做是否还欠账；
+--- ② Tooltip 模块的交叉账：GameTooltip 锚点数 / 写失败账 / 最近是谁开的提示。
+--- 判据印成结论（几个还吃鼠标、有没有零锚点），不让玩家对着裸数字猜。
+local function MouseReport()
+    -- 同上：真实压制状态在 Blizzard.lua，旧 parked 表读不到任何东西。
+    ns:Print("[mui groupframes] 鼠标现场（暴雪原生框实况）：")
+    local rows = ParkRows()
+    for i = 1, #rows do ns:Print(rows[i]) end
+
+    local tooltip = (type(ns.GetModule) == "function") and ns:GetModule("Tooltip") or nil
+    if not tooltip or type(tooltip.MouseAudit) ~= "function" then
+        ns:Print("  提示框交叉账：Tooltip 模块未加载")
+        return
+    end
+    local ok, a = pcall(tooltip.MouseAudit, tooltip)
+    if not ok or type(a) ~= "table" then
+        ns:Print("  提示框交叉账：读不出")
+        return
+    end
+    ns:Print(string.format("  提示框：锚点=%s｜锚点数=%s｜写失败 %d 次/%d 种（最近=%s）｜战斗关闭=%s",
+        tostring(a.anchor), tostring(a.anchorCount), a.anchorFailN or 0, a.anchorFailKinds or 0,
+        tostring(a.lastAnchorError or "无"), tostring(a.hideInCombat)))
+    if a.anchorCount == 0 then
+        ns:Print("  ⇒ 提示框零锚点，本客户端会画在屏幕左上角（每帧看门狗应已强制重贴）。")
+    end
+    local owners = a.owners or {}
+    if #owners == 0 then
+        ns:Print("  提示 owner 账本：空（本次会话还没出过提示）")
+    else
+        ns:Print(string.format("  提示 owner 账本（最近 %d 条，最新在前）：", #owners))
+        for i = 1, #owners do ns:Print("    " .. tostring(owners[i])) end
+    end
+end
+
 --- 位置命令：`minimap` **只**把团队框贴回小地图左侧（48 宽、组自右向左铺），小队框不动；`defaults` 两者都恢复默认。
 --- 玩家拖过的位置存在存档里、优先于默认值，所以要显式跑命令才覆盖。
 --- `/mui groups parked`：暴雪那几个"被藏起来"的队伍/团队框现在到底在哪儿、还吃不吃鼠标。
@@ -2134,6 +2197,10 @@ function M:HandleCommand(rest)
     local sub = string.lower(rest or "")
     if sub == "parked" or sub == "park" then
         ParkReport()
+        return true
+    end
+    if sub == "mouse" then
+        MouseReport()
         return true
     end
     -- 通用命令框架提示里写的是 `diagnose`，这里连 `status` / `diag` 一起收（三个都进同一份报告）。
@@ -2181,12 +2248,12 @@ function M:HandleCommand(rest)
         local cfg = Config() or {}
         local p, r = cfg.party or {}, cfg.raid or {}
         ns:Print(string.format("[mui groupframes] 显示中按钮=%d（上面最多印 12 行）", live))
-        ns:Print(string.format("  小队: showDebuffs=%s size=%s count=%s readyCheck=%s",
+        ns:Print(string.format("  小队: showDebuffs=%s size=%s count=%s readyCheck=%s tooltip=%s",
             tostring(p.showDebuffs ~= false), tostring(p.debuffSize), tostring(p.debuffCount),
-            tostring(p.showReadyCheck ~= false)))
-        ns:Print(string.format("  团队: showDebuffs=%s size=%s count=%s readyCheck=%s",
+            tostring(p.showReadyCheck ~= false), tostring(p.tooltipMode or "outOfCombat")))
+        ns:Print(string.format("  团队: showDebuffs=%s size=%s count=%s readyCheck=%s tooltip=%s",
             tostring(r.showDebuffs ~= false), tostring(r.debuffSize), tostring(r.debuffCount),
-            tostring(r.showReadyCheck ~= false)))
+            tostring(r.showReadyCheck ~= false), tostring(r.tooltipMode or "outOfCombat")))
         return true
     end
 
@@ -2239,6 +2306,11 @@ end
 --- 2026-12-22 报障「小地图下方仍然露出队友提示」就是从这个缺口漏出去的。
 function M:IsParkedOwner(frame)
     if not frame then return false end
+    -- 真正的压制状态在 Blizzard.lua（这里的 parked/parkSink 是迁移后的死代码）。
+    if Blizzard and type(Blizzard.IsParkedOwner) == "function" then
+        local ok, verdict = pcall(Blizzard.IsParkedOwner, Blizzard, frame)
+        if ok then return verdict end
+    end
     local sink = parkSink
     local node = frame
     for _ = 1, 8 do

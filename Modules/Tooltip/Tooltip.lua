@@ -45,7 +45,11 @@ local CONTENT_INTERVAL_MS = 250
 
 local mode, enrich, idsByAlt, neutralText   -- 设置缓存（每帧要读，别去翻 DB）：mode = cursor / minimap / off
 local colorUnits                            -- 单位 / 标签行语义配色（Andromeda 口径），模块开就开
-local hideInCombat                 -- 战斗中禁用全部提示（默认 true）；每帧 PlaceTick 读缓存
+local hideInCombat                 -- 旧键（默认 true）：没设 showMode 时迁移成 outOfCombat
+local showMode, peekMod            -- 显示档位（always/outOfCombat/outOfBossCombat/never）+ peek 修饰键
+local peekHeld                     -- peek 修饰键当前是否按住（按下时临时解除抑制）
+local cursorPos, offX, offY        -- 光标方位（classic / bottomright…center）+ 物理像素偏移
+local uberCVar                     -- UberTooltips CVar 是否要写（1.60 无则只记诊断）
 local cursorKey, mmKey
 --- 我们上一次写给提示框的锚点（point / rel / relPoint / x / y）。去重键记的是"输入"，
 --- 这份记的是"写出去的结果"：别人把锚点改回去时，只有它能发现（见文件头）。
@@ -80,6 +84,22 @@ local skipLedger, lastSkip = {}, nil
 --- 把名字解析成全局 nil（AGENTS 记过的坑）。
 local ownerLog = {}
 
+--- 锚点写失败的账（原因 → 次数 / 最近一次）。**必须和 ownerLog 一样声明在 PersistDiag 之前**：
+--- 后置的 local 会让落盘函数把它解析成全局 nil（AGENTS 记过的 Lua 5.1 坑）。
+--- 用途：报障「提示漂到左上」时，要回答的是 SetPoint 有没有抛过、抛在哪一支。
+local anchorErrors, lastAnchorError = {}, nil
+
+--- 抑制（showMode / 幽灵 owner）统一走"隐藏父框 park"，不 Hide、不 alpha（判据见 EUI
+--- `EUI_BlizzardSkin_TooltipVisibility.lua:288-329`）：Hide 会被暴雪 Show 顶回来变成逐帧拉锯，
+--- alpha 会被引擎 FadeOut 顶回；park 是幂等 reparent，整棵子树继承隐藏，战斗里即使暴雪重建
+--- 也就在隐藏宿主里重建，不会从不安全代码读 secret。宿主懒建（模块关掉 / 从不抑制就不建），
+--- 符合零成本口径。
+local suppressHost, tipParked, parkOrigParent
+local ghostPark = false            -- 幽灵 owner 的 park 是"黏"的：档位解除时不能把它解掉
+local suppressN, unparkN, peekN = 0, 0, 0
+local suppressState = "unparked"   -- 诊断用：unparked / parked / peeked
+local suppressSkips = {}           -- 抑制没做成的原因账
+
 local function Skipped(reason)
     skipLedger[reason] = (skipLedger[reason] or 0) + 1
     lastSkip = reason
@@ -103,10 +123,24 @@ local function PersistDiag()
     table.sort(sig)
     local owners = {}
     for i = 1, #ownerLog do owners[i] = ownerLog[i] end
+    local fails, failN = {}, 0
+    for msg, count in pairs(anchorErrors) do
+        fails[#fails + 1] = msg .. " ×" .. count
+        failN = failN + count
+        sig[#sig + 1] = "anchorfail" .. msg .. count
+    end
+    table.sort(fails)
+    table.sort(sig)
+    local sk = {}
+    for reason, count in pairs(suppressSkips) do sk[#sk + 1] = reason .. count end
+    table.sort(sk)
     local signature = table.concat(sig, "|") .. "|" .. tostring(mode) .. "|"
         .. tostring(lastSkip) .. "|" .. tostring(anchorReclaims) .. "|" .. tostring(panelFallbacks)
         .. "|" .. tostring(placeJob ~= nil) .. "|" .. tostring(lastAnchor and lastAnchor.point)
-        .. "|" .. table.concat(owners, "‖")
+        .. "|" .. table.concat(owners, "‖") .. "|" .. tostring(failN)
+        .. "|" .. tostring(lastAnchorError) .. "|" .. tostring(showMode) .. "|"
+        .. tostring(suppressState) .. suppressN .. ":" .. unparkN .. ":" .. peekN
+        .. "|" .. table.concat(sk, "‖")
     if signature == diagSig then return end
     diagSig = signature
     db.tooltipAuto = {
@@ -120,6 +154,13 @@ local function PersistDiag()
         lastAnchor    = lastAnchor and (tostring(lastAnchor.point) .. "→" .. tostring(lastAnchor.relPoint)
             .. (" %.0f,%.0f"):format(lastAnchor.x, lastAnchor.y)) or nil,
         owners        = owners,
+        anchorFails   = fails,
+        anchorFailN   = failN,
+        lastAnchorError = lastAnchorError,
+        showMode      = showMode,
+        suppressState = suppressState,
+        parkCounts    = { parked = suppressN, unparked = unparkN, peeked = peekN },
+        suppressSkips = sk,
     }
 end
 
@@ -151,11 +192,223 @@ local function ResolveMode(self)
             value = (ns.DEFAULTS.tooltip or {}).anchor or "cursor"
         end
     end
-    if value ~= "cursor" and value ~= "minimap" and value ~= "off" then value = "cursor" end
+    if value ~= "cursor" and value ~= "minimap" and value ~= "off" and value ~= "fixed" then
+        value = "cursor"
+    end
     return value
 end
 
 M.ResolveMode = ResolveMode
+
+-- 前向声明：这些名字被**定义在前面的函数体**引用，真正的赋值在文件后面。
+-- Lua 5.1 里后置的 local 会被前面的函数体解析成全局 nil（AGENTS 记过的坑）；
+-- luac / audit-locals / 语法检查全部通过，只在运行到那一刻才抛
+-- `attempt to index/call global 'X' (a nil value)`。2026-12-22 一次踩了四个，症状就是
+-- 摆位 / park / init 整段静默失效，提示框留在零锚点画到左上角。
+local InvalidatePlacement, ApplyPlacement, TooltipUnit
+local Reset, ClearComparisons, ApplyUberCVar
+local uberCVarState = "unprobed"
+
+-- ============================================================================
+-- 抑制：显示档位 + peek + 隐藏父框 park
+-- ============================================================================
+--- 档位（老存档没有 showMode 时按 hideInCombat 迁移：true→outOfCombat / false→always）。
+local function ResolveShowMode(self)
+    local db = self:Settings()
+    local value = db.showMode
+    if value == nil then
+        local hide = self:GetSetting("hideInCombat")
+        value = (hide == false) and "always" or "outOfCombat"
+    end
+    if value ~= "always" and value ~= "outOfCombat"
+        and value ~= "outOfBossCombat" and value ~= "never" then
+        value = "outOfCombat"
+    end
+    return value
+end
+M.ResolveShowMode = ResolveShowMode
+
+--- peek 键当前是否按住（只读普通布尔 API，gc 之下也安全）。
+local function PeekDown()
+    if peekMod == "none" or peekMod == nil then return false end
+    if peekMod == "shift" then return _G.IsShiftKeyDown and _G.IsShiftKeyDown() == true end
+    if peekMod == "ctrl" then return _G.IsControlKeyDown and _G.IsControlKeyDown() == true end
+    if peekMod == "alt" then return _G.IsAltKeyDown and _G.IsAltKeyDown() == true end
+    return false
+end
+
+--- 当前档位是否要求抑制。用 `ns:InCombat()` 单源（登录当拍原始标志给假 false 的坑）；
+--- boss 战用 C_InstanceEncounter.IsEncounterInProgress()（1.60 快照里**没有**全局 IsEncounterInProgress，
+--- 不能照抄 EUI 的裸调用），读不出按"不在战斗中"处理（宁可少抑制，不要卡死提示）。
+local function SuppressedNow()
+    if showMode == "never" then return true end
+    if showMode == "always" then return false end
+    if PeekDown() then return false end
+    if showMode == "outOfBossCombat" then
+        local api = _G.C_InstanceEncounter
+        if not api or type(api.IsEncounterInProgress) ~= "function" then return false end
+        local ok, inBoss = pcall(api.IsEncounterInProgress)
+        return ok and Secrets.Bool(inBoss, false) or false
+    end
+    -- outOfCombat
+    return ns:InCombat() and true or false
+end
+
+--- 懒建隐藏宿主：模块关掉 / 从不抑制就永远不建，零成本。
+local function EnsureSuppressHost()
+    if suppressHost then return suppressHost end
+    if type(_G.CreateFrame) ~= "function" then return nil end
+    local host = _G.CreateFrame("Frame", nil, _G.UIParent)
+    host:Hide()                       -- 自建框，Hide 合法（不是收暴雪 HUD 的拉锯场景）
+    host:SetFrameStrata("TOOLTIP")
+    suppressHost = host
+    return host
+end
+
+--- park：把 tip 的父框换成隐藏 host。整棵子树继承隐藏，暴雪 show 多少次都看不见。
+--- 先记原父框（只记一次，重复 park 不覆盖），unpark 时还原；SetFrameStrata 回 TOOLTIP
+--- 防换父掉层（EUI 同款，未读 GetFrameStrata —— 它可能返回机密串）。
+local function ParkTip(tip, ghost)
+    if not tip then return end
+    if tipParked then
+        if ghost then ghostPark = true end   -- 档位已 park，叠加幽灵标记（别被档位解除时解掉）
+        return
+    end
+    local host = EnsureSuppressHost()
+    if not host then
+        suppressSkips["no-host"] = (suppressSkips["no-host"] or 0) + 1
+        return
+    end
+    local okP, parent = pcall(tip.GetParent, tip)
+    parkOrigParent = okP and parent or nil
+    local ok = pcall(tip.SetParent, tip, host)
+    if ok then
+        tipParked = true
+        ghostPark = ghost and true or false
+        suppressN = suppressN + 1
+        pcall(tip.SetFrameStrata, tip, "TOOLTIP")
+        ClearComparisons()   -- 主提示藏了，侧边比较框不能留
+    else
+        suppressSkips["reparent-fail"] = (suppressSkips["reparent-fail"] or 0) + 1
+    end
+end
+
+local function UnparkTip(tip)
+    if not tip or not tipParked then return end
+    local ok = pcall(tip.SetParent, tip, parkOrigParent or _G.UIParent)
+    if ok then
+        tipParked = false
+        ghostPark = false
+        parkOrigParent = nil
+        unparkN = unparkN + 1
+        pcall(tip.SetFrameStrata, tip, "TOOLTIP")
+        InvalidatePlacement()         -- 换父后锚点全废，下一拍强制重贴
+        -- 立刻补零锚点：park 期间暴雪可能 ClearAllPoints 过，换父回来的这一拍若不去管，
+        -- 零锚点的框会画在**屏幕左上角**，要等下一拍 PlaceTick 才拽回来（肉眼就是"跳到左上"）。
+        if type(ApplyPlacement) == "function" and type(tip.GetNumPoints) == "function" then
+            local okN, raw = pcall(tip.GetNumPoints, tip)
+            local n = okN and Secrets.Number(raw) or nil
+            if n == 0 then
+                cursorKey, mmKey, lastAnchor = nil, nil, nil
+                ApplyPlacement(tip)
+            end
+        end
+    else
+        suppressSkips["unpark-fail"] = (suppressSkips["unpark-fail"] or 0) + 1
+    end
+end
+
+--- 抑制 applied：唯一的 park/unpark 闸。三个入口共用（每帧 tick / 暴雪 post-call / 事件），
+--- 幂等（tipParked 挡重复），peek 按下时把"该 park"翻成"不 park"，松开自动恢复。
+local function ApplySuppression(tip, why)
+    if not tip or tip ~= _G.GameTooltip then return end
+    if type(tip.IsForbidden) == "function" then
+        local ok, f = pcall(tip.IsForbidden, tip)
+        if ok and Secrets.Bool(f, false) then
+            suppressSkips["forbidden"] = (suppressSkips["forbidden"] or 0) + 1
+            return
+        end
+    end
+    if SuppressedNow() then
+        if not tipParked then ParkTip(tip) end
+        suppressState = "parked"
+    else
+        -- 幽灵 owner 的 park 黏住：档位解除 / peek 松开都不解它，只有 owner 真的不再是幽灵时
+        -- （每帧 tick 里两个守卫都不成立）才由 ClearGhost 解。
+        if tipParked and not ghostPark then UnparkTip(tip) end
+        suppressState = tipParked and "ghost" or (PeekDown() and "peeked" or "unparked")
+    end
+    if why == "peek" then peekN = peekN + 1 end
+end
+M.ApplySuppression = ApplySuppression
+
+--- 幽灵标记清掉（owner 恢复正常后调用）。只清标记，真正 unpark 交给下一拍 ApplySuppression，
+--- 免得在守卫分支里做两次 reparent。
+local function ClearGhost()
+    ghostPark = false
+end
+
+-- ============================================================================
+-- P1：owner 访问门 / 比较框清理 / 单点强制 / 淡出纠偏
+-- ============================================================================
+--- owner 能不能被我们从不安全代码碰。EUI 的判据是两条：IsForbidden + 12.2 的
+--- CanBeAccessedInContext（CooldownViewer 那类对象不 forbidden，但 secret 期拒绝访问，
+--- 拿它去 SetOwner 照样抛）。1.60 快照有 CanBeAccessedInContext，返回机密布尔，走 Secrets.Bool。
+local function OwnerUsable(parent)
+    if not parent then return false end
+    if type(parent.IsForbidden) == "function" then
+        local ok, f = pcall(parent.IsForbidden, parent)
+        if ok and Secrets.Bool(f, false) then return false end
+    end
+    if type(parent.CanBeAccessedInContext) == "function" then
+        local ok, can = pcall(parent.CanBeAccessedInContext, parent)
+        if ok and Secrets.Bool(can, true) == false then return false end
+    end
+    return true
+end
+
+--- 比较框（ShoppingTooltip1/2）：主提示被 park 后，暴雪的 alwaysCompareItems 仍可能把
+--- 侧边比较框留在屏幕上（EUI 同款缺口）。1.60 的 TooltipComparisonManager / 全局 HideShoppingTooltips
+--- 不在 API 快照里，所以只做"能找到就 Hide"的尽力清理，找不到不报错。
+--- **绝不清锚点**：暴雪下次 Show 比较框不一定重设 SetPoint，零锚点的框在本客户端画在
+--- **屏幕左上角**（2026-12-22 报障「提示跑到左上角」的第二条来源）。Hide 是幂等的，锚点留着无害。
+ClearComparisons = function()
+    for _, name in ipairs({ "ShoppingTooltip1", "ShoppingTooltip2" }) do
+        local frame = _G[name]
+        if frame then pcall(frame.Hide, frame) end
+    end
+end
+
+--- FadeOut 纠偏：世界单位提示在鼠标移开后淡出 1–2 秒，光标模式下会拖尾跟鼠标（EUI 判例）。
+--- EUI 用 hooksecurefunc(GameTooltip,"FadeOut") 立即 Hide，但本仓 AGENTS 只准钩 Set* 方法，
+--- 所以改成每帧轮询等价实现：单位提示 + alpha 正在 0<a<1 淡出时立即 Hide。
+--- 只在 cursor 模式动手；正常 alpha=1 的提示零操作。
+local function CollapseFade(tip)
+    if mode ~= "cursor" or tipParked then return end
+    if not TooltipUnit(tip) then return end   -- 只管单位提示（FadeOut 的世界单位路径）
+    if type(tip.GetAlpha) ~= "function" then return end
+    local ok, raw = pcall(tip.GetAlpha, tip)
+    local a = ok and Secrets.Number(raw) or nil
+    if a and a > 0 and a < 1 then
+        pcall(tip.Hide, tip)
+        if wasShown then wasShown = false; Reset(tip) end
+    end
+end
+
+--- 单点强制：暴雪在 show 之后几帧会追加第二个锚点把 tip 拉伸（EUI 判例）。
+--- 我们不钩 GameTooltip:SetPoint（AGENTS：钩子只准受控 post-hook，且这是暴雪框），
+--- 而是在每帧已有的一次 ApplyPlacement 里做：GetNumPoints ~= 1 就 ClearAllPoints + 重贴。
+--- 幂等 + 只在 mode 生效时动手，效果等价 EUI 的 SetPoint post-hook，零新增钩子。
+local function EnforceSinglePoint(tip)
+    if mode ~= "cursor" and mode ~= "minimap" and mode ~= "fixed" then return end
+    if not tip or type(tip.GetNumPoints) ~= "function" then return end
+    local ok, n = pcall(tip.GetNumPoints, tip)
+    local count = ok and Secrets.Number(n) or nil
+    if count and count ~= 1 then
+        cursorKey, mmKey, lastAnchor = nil, nil, nil
+        ApplyPlacement(tip)
+    end
+end
 
 -- ============================================================================
 -- 位置
@@ -163,11 +416,76 @@ M.ResolveMode = ResolveMode
 
 --- 摆位统一走这里：写锚点，同时记下"这一份是我们写的"。
 --- 回读校验就靠这份记账判断别人有没有把锚点改回去。
+---
+--- **写失败要自己收尾**：`ClearAllPoints` 成功、`SetPoint` 抛掉（rel 为 nil / 受限 / 参数被拒）的话，
+--- 提示框就变成"零锚点"，而零锚点的框在本客户端会画在**屏幕左上角** ——
+--- 2026-12-22 报障「提示会漂到左上、偶尔才跟随鼠标」就是这个形状。
+--- 所以这里全程 pcall，失败先记账，再退回"只连 UIParent 的最小锚点"，绝不把框留在零锚点状态。
 local function SetAnchor(tip, point, rel, relPoint, x, y)
-    tip:ClearAllPoints()
-    tip:SetPoint(point, rel, relPoint, x, y)
-    lastAnchor = { point = point, rel = rel, relPoint = relPoint, x = x, y = y }
+    local ok = pcall(function()
+        tip:ClearAllPoints()
+        tip:SetPoint(point, rel, relPoint, x, y)
+    end)
+    if ok then
+        lastAnchor = { point = point, rel = rel, relPoint = relPoint, x = x, y = y }
+        return
+    end
+
+    local msg = ("%s→%s(rel=%s)"):format(tostring(point), tostring(relPoint), tostring(rel))
+    anchorErrors[msg] = (anchorErrors[msg] or 0) + 1
+    lastAnchorError = msg
+    Skipped("写锚点失败：" .. msg)
+
+    local ui = _G.UIParent
+    pcall(tip.ClearAllPoints, tip)
+    local fx, fy = Secrets.Number(x) or 0, Secrets.Number(y) or 0
+    if ui and pcall(tip.SetPoint, tip, "BOTTOMLEFT", ui, "BOTTOMLEFT", fx, fy) then
+        -- 记账记**实际写出去的那一份**：记原本失败的输入会让 AnchorIntact 每帧判失配、
+        -- 每帧重贴（失败 → 回退 → 再失败），反而把左上角问题变成抖动。
+        lastAnchor = { point = "BOTTOMLEFT", rel = ui, relPoint = "BOTTOMLEFT", x = fx, y = fy }
+    else
+        -- 连兜底都写不进去：清账，下一拍必须重来；零锚点看门狗也会兜住。
+        lastAnchor = nil
+    end
 end
+
+--- 屏幕尺寸（UIParent 的 UI 单位）。读不出/机密一律给 0，调用方按"不知道"处理。
+--- **必须定义在 PlaceCursor 之前**：Lua 5.1 后置 local 会被前面的函数体解析成全局 nil（§48 判例）。
+local function ScreenSize()
+    local ui = _G.UIParent
+    if not ui or type(ui.GetWidth) ~= "function" or type(ui.GetHeight) ~= "function" then return 0, 0 end
+    local okW, w = pcall(ui.GetWidth, ui)
+    local okH, h = pcall(ui.GetHeight, ui)
+    return (okW and Secrets.Number(w)) or 0, (okH and Secrets.Number(h)) or 0
+end
+
+--- owner 是不是「按钮尺度」的框。悬停 3D 世界里的队友（模型 / 姓名板）时暴雪常把
+--- GameTooltip 的 owner 设成 **WorldFrame / UIParent 这类全屏框**：GetRight/GetTop/GetLeft
+--- 给的是整屏矩形，PlaceNearOwner 会把它当队伍按钮贴 → 「在右半边」翻到左边 →
+--- x0 钳到 0、y0 贴屏幕顶 ⇒ 提示画在**左上角**（2026-12-22 报障「悬停队友头上，
+--- 提示内容跟队伍框架一样，位置却在左上角」）。
+--- 只认明显小于屏幕的 owner；读不出 / 全屏 / 落屏外一律 nil ⇒ 交回光标那一路。
+local function CompactOwner(owner, uiW, uiH)
+    if not owner or type(owner.GetLeft) ~= "function" or type(owner.GetRight) ~= "function"
+        or type(owner.GetTop) ~= "function" or type(owner.GetBottom) ~= "function" then return nil end
+    local okL, rawL = pcall(owner.GetLeft, owner)
+    local okR, rawR = pcall(owner.GetRight, owner)
+    local okB, rawB = pcall(owner.GetBottom, owner)
+    local okT, rawT = pcall(owner.GetTop, owner)
+    local l, r = okL and Secrets.Number(rawL) or nil, okR and Secrets.Number(rawR) or nil
+    local b, t = okB and Secrets.Number(rawB) or nil, okT and Secrets.Number(rawT) or nil
+    if not (l and r and b and t) then return nil end
+    local w, h = r - l, t - b
+    if w <= 0 or h <= 0 then return nil end
+    if uiW > 0 and w > uiW * 0.5 then return nil end
+    if uiH > 0 and h > uiH * 0.5 then return nil end
+    if l < -4 or (uiW > 0 and r > uiW + 4) then return nil end
+    return { left = l, right = r, top = t, bottom = b, width = w, height = h }
+end
+
+--- 最近一次「贴 owner」的判定账（`/mui tooltip diagnose` 用）：报障要能一眼看出
+--- 单位提示是贴了按钮，还是因为 owner 全屏而退回光标。
+local ownerPlace = { verdict = "未触发（还没出过单位提示）" }
 
 --- 提示框现在挂在哪，还是我们上次写的那一份吗？
 --- 读不出（受限 / 机密 / GetPoint 抛错）一律当"不是"，宁可多写一次布局，也不要把
@@ -190,6 +508,24 @@ local function AnchorIntact(tip)
         if count and count ~= 1 then return false end
     end
     return true
+end
+
+--- 提示框此刻挂在哪儿 / 有几个锚点。`count == 0` 就是"零锚点 = 画在屏幕左上"，
+--- 判据必须印成结论（不要让人对着裸数字猜）。
+local function TipPoints(tip)
+    if not tip or type(tip.GetNumPoints) ~= "function" then return "读不出", nil end
+    local okN, rawN = pcall(tip.GetNumPoints, tip)
+    local count = okN and Secrets.Number(rawN) or nil
+    if not count then return "锚点数读不出", nil end
+    if count == 0 then return "零锚点（会画在左上）", 0 end
+    local okP, p, r, rp, x, y = pcall(tip.GetPoint, tip, 1)
+    if not okP or Secrets.IsSecret(p) or Secrets.IsSecret(rp) then
+        return ("%d 点/读不出"):format(count), count
+    end
+    local nx, ny = Secrets.Number(x), Secrets.Number(y)
+    local where = tostring(p) .. "→" .. tostring(rp)
+    if nx and ny then where = where .. (" %.0f,%.0f"):format(nx, ny) end
+    return where, count
 end
 
 --- 小地图面板的几何。**不看 IsShown**：隐藏的框几何照样有效；判的是几何本身
@@ -216,6 +552,24 @@ local function MinimapPanelGeometry(panel)
     return r, t, uiH
 end
 
+--- EUI 九方位光标位置：算"提示框左下角"相对光标的落点，锚点始终只连 UIParent 单点
+--- （保持单点不变量，避免 SetPoint 多锚点拉伸）。offsetX/Y 是物理像素，换算成 UI 单位。
+--- classic 档走 PlaceCursor 原有翻边逻辑，不走这里。
+--- **必须定义在 PlaceCursor 之前**：Lua 5.1 后置的 local 会被前面的函数体解析成全局 nil，
+--- 到 `POS_BOTTOMLEFT[cursorPos]` 那一刻才抛 `attempt to index global ...`，静态闸门全过
+--- （2026-12-22「提示跑到左上角」实证：摆位整段不跑，框留在零锚点状态）。
+local POS_BOTTOMLEFT = {
+    bottomright = function(cx, cy, w, h, d) return cx + d,     cy - h - d end,
+    bottomleft  = function(cx, cy, w, h, d) return cx - w - d, cy - h - d end,
+    topright    = function(cx, cy, w, h, d) return cx + d,     cy + d     end,
+    topleft     = function(cx, cy, w, h, d) return cx - w - d, cy + d     end,
+    right       = function(cx, cy, w, h, d) return cx + d,     cy - h / 2 end,
+    left        = function(cx, cy, w, h, d) return cx - w - d, cy - h / 2 end,
+    top         = function(cx, cy, w, h, d) return cx - w / 2, cy + d     end,
+    bottom      = function(cx, cy, w, h, d) return cx - w / 2, cy - h - d end,
+    center      = function(cx, cy, w, h, d) return cx - w / 2, cy - h / 2 end,
+}
+
 --- 把提示框摆到光标旁：默认右下；光标进入右侧/下侧边缘带就翻到另一边；最后再夹回屏幕内。
 --- **所有判断只看光标位置**（不看提示框宽高），所以内容变化不会让它在两侧之间横跳。
 ---
@@ -235,16 +589,14 @@ local function PlaceCursor(tip)
         -- 默认锚点（本 UI 里正好在小地图那一带）强。owner 是我们自己的框 / 暴雪按钮，
         -- 几何比光标更容易读到；两边都读不出就真没得摆。
         local okO, owner = pcall(tip.GetOwner, tip)
-        if okO and owner and type(owner.GetRight) == "function" and type(owner.GetTop) == "function" then
-            local okR, rr = pcall(owner.GetRight, owner)
-            local okT, tt = pcall(owner.GetTop, owner)
-            local r, t = okR and Secrets.Number(rr) or nil, okT and Secrets.Number(tt) or nil
-            if r and t then
-                SetAnchor(tip, "BOTTOMLEFT", ui, "BOTTOMLEFT", r + OFFSET * (Media:Mult() or 1), t - 1)
-                return
-            end
+        local own = okO and CompactOwner(owner, ScreenSize()) or nil
+        if own then
+            -- 同一道「按钮尺度」门：世界单位提示的全屏 owner 不能拿来当锚，
+            -- 否则 r = 屏宽 ⇒ 锚点直接写到屏幕外右侧（同左上角的另一半症状）。
+            SetAnchor(tip, "BOTTOMLEFT", ui, "BOTTOMLEFT", own.right + OFFSET * (Media:Mult() or 1), own.top - 1)
+            return
         end
-        Skipped("光标读不出，owner 也给不了几何")
+        Skipped("光标读不出，owner 也给不了几何（或 owner 全屏）")
         return
     end
     local okScale, rawScale = pcall(ui.GetEffectiveScale, ui)
@@ -270,8 +622,19 @@ local function PlaceCursor(tip)
     local left  = uiW > 0 and (uiW - cx) < EDGE_W
     local below = uiH > 0 and cy < EDGE_H
 
-    local x0 = left  and (cx - w - off) or (cx + off)
-    local y0 = below and (cy - h - off) or (cy + off)
+    local x0, y0
+    local mapper = POS_BOTTOMLEFT[cursorPos]
+    if mapper then
+        -- 九方位：物理像素偏移换算成 UI 单位（scale 上面已读），再叠加到光标落点。
+        local d = off + (offX or 0) / scale
+        local vy = (offY or 0) / scale   -- 物理 Y 向上为正，UI 的 y0 也向上为正
+        x0, y0 = mapper(cx, cy, w, h, d)
+        y0 = y0 + vy
+    else
+        -- classic 档：默认右下，边缘带翻到另一侧（本仓现行行为）
+        x0 = left  and (cx - w - off) or (cx + off)
+        y0 = below and (cy - h - off) or (cy + off)
+    end
 
     -- 兜底夹取：真放不下就贴着屏幕边（结果仍是确定的，不会来回）
     if uiW > 0 and x0 + w > uiW then x0 = uiW - w end
@@ -376,6 +739,59 @@ local function PlaceMinimap(tip)
     end
 end
 
+--- 自由固定位置（EUI 的 fixed anchor）：自建一个空锚框（EnableMouse(false)，不吃鼠标），
+--- 注册进 Utils/Mover 让用户 `/mui unlock` 拖动；提示框钉在它右下角。锚框懒建（只在 fixed 档建），
+--- 关模块 / 换档不建框，零成本。位置存 db.tooltip.fixed = {point,relativeTo,relativePoint,x,y}。
+local fixedAnchor, fixedRegistered = nil, false
+
+local function EnsureFixedAnchor()
+    if fixedAnchor then return fixedAnchor end
+    if type(_G.CreateFrame) ~= "function" then return nil end
+    local f = _G.CreateFrame("Frame", "MonetUITooltipAnchor", _G.UIParent)
+    f:SetSize(220, 120)
+    f:EnableMouse(false)
+    fixedAnchor = f
+    return f
+end
+
+local function RegisterFixedMover()
+    if fixedRegistered then return end
+    local Mover = ns.Mover
+    local f = EnsureFixedAnchor()
+    if not Mover or not f or type(Mover.Register) ~= "function" then return end
+    local db = M:Settings()
+    if type(db.fixed) ~= "table" then db.fixed = {} end
+    Mover:Register(f, "tooltipFixed", {
+        group = "tooltip",
+        label = "鼠标提示（固定位置）",
+        default = { point = "CENTER", relativePoint = "CENTER", relativeTo = "UIParent", x = -350, y = -150 },
+        store = function() return db.fixed end,
+        isVisible = function() return mode == "fixed" end,
+    })
+    fixedRegistered = true
+end
+
+local function PlaceFixed(tip)
+    local f = EnsureFixedAnchor()
+    if not f then Skipped("fixed 锚框建不出"); return end
+    RegisterFixedMover()
+    local ui = _G.UIParent
+    if not ui then Skipped("没有 UIParent"); return end
+    -- 提示框左下角贴锚框右下角；只连 UIParent 绝对坐标（读锚框矩形，不建立锚定家族）。
+    local okR, r = pcall(f.GetRight, f)
+    local okB, b = pcall(f.GetBottom, f)
+    local right, bottom = okR and Secrets.Number(r) or nil, okB and Secrets.Number(b) or nil
+    if not right or not bottom then Skipped("fixed 锚框几何读不出"); return end
+    local gap = (MM_GAP + 2) * (Media:Mult() or 1)
+    local x0, y0 = right + gap, bottom
+    local kx, ky = math.floor(x0 * 10), math.floor(y0 * 10)
+    local ck = cursorKey
+    if type(ck) == "table" and ck[1] == kx and ck[2] == ky and ck[5] == -2 then return end
+    if type(ck) ~= "table" then ck = {} cursorKey = ck end
+    ck[1], ck[2], ck[5] = kx, ky, -2
+    SetAnchor(tip, "BOTTOMLEFT", ui, "BOTTOMLEFT", x0, y0)
+end
+
 --- 按当前模式摆位。off 什么都不做。
 --- **不设 SetClampedToScreen**：引擎夹取会和每帧写的锚点是两套写手，贴边时互相拉扯。
 ---
@@ -398,27 +814,35 @@ end
 local function PlaceNearOwner(tip)
     if not tip or type(tip.GetOwner) ~= "function" then return false end
     local okO, owner = pcall(tip.GetOwner, tip)
-    if not okO or not owner then return false end
-    local okR, rawR = pcall(owner.GetRight, owner)
-    local okT, rawT = pcall(owner.GetTop, owner)
-    local okL, rawL = pcall(owner.GetLeft, owner)
-    local r = okR and Secrets.Number(rawR) or nil
-    local t = okT and Secrets.Number(rawT) or nil
-    local l = okL and Secrets.Number(rawL) or nil
-    if not r or not t or not l then return false end
+    if not okO or not owner then
+        ownerPlace = { verdict = "拒绝：owner 读不出" }
+        return false
+    end
     local ui = _G.UIParent
     if not ui then return false end
+    local okUW, rawUW = pcall(ui.GetWidth, ui)
+    local okUH, rawUH = pcall(ui.GetHeight, ui)
+    local uiW = (okUW and Secrets.Number(rawUW)) or 0
+    local uiH = (okUH and Secrets.Number(rawUH)) or 0
+    -- 「按钮尺度」门：世界单位提示的 owner 是全屏框时绝不贴 owner，
+    -- 否则会被当成右半边的按钮翻到左边，x0 钳到 0、y0 贴屏顶 ⇒ 左上角。
+    local own = CompactOwner(owner, uiW, uiH)
+    if not own then
+        ownerPlace = { verdict = "拒绝：owner 全屏 / 几何读不出 ⇒ 退回光标" }
+        Skipped("单位提示 owner 全屏或几何读不出 ⇒ 不贴 owner")
+        return false
+    end
+    local r, t, l = own.right, own.top, own.left
     local okW, rawW = pcall(tip.GetWidth, tip)
     local okH, rawH = pcall(tip.GetHeight, tip)
     local w = (okW and Secrets.Number(rawW)) or 0
     local h = (okH and Secrets.Number(rawH)) or 0
     if Secrets.IsSecret(w) then w = 0 end
     if Secrets.IsSecret(h) then h = 0 end
-    local okUW, rawUW = pcall(ui.GetWidth, ui)
-    local okUH, rawUH = pcall(ui.GetHeight, ui)
-    local uiW = (okUW and Secrets.Number(rawUW)) or 0
-    local uiH = (okUH and Secrets.Number(rawUH)) or 0
     local off = OFFSET * (Media:Mult() or 1)
+    ownerPlace = { verdict = "贴 owner（按钮尺度）",
+        rect = ("%.0f,%.0f %.0fx%.0f"):format(l, own.bottom, own.width, own.height),
+        toLeft = (uiW > 0 and (r > uiW * 0.5)) and true or false }
 
     -- owner 在右半边（团队框/小地图那一带）就往左放，否则往右放。
     local toLeft = uiW > 0 and (r > uiW * 0.5)
@@ -446,14 +870,14 @@ local function PlaceNearOwner(tip)
     return true
 end
 
-local function ApplyPlacement(tip)
+ApplyPlacement = function(tip)
     if mode == "off" then
         -- 让暴雪自己摆：记账全清，免得下次切回来时拿旧锚点当"还是我们的"去覆盖它。
         cursorKey, mmKey, lastAnchor = nil, nil, nil
         Skipped("模式=off（不摆位）")
         return
     end
-    if mode ~= "cursor" and mode ~= "minimap" then
+    if mode ~= "cursor" and mode ~= "minimap" and mode ~= "fixed" then
         Skipped("模式读不出（" .. tostring(mode) .. "）")
         return
     end
@@ -462,10 +886,12 @@ local function ApplyPlacement(tip)
         if lastAnchor then anchorReclaims = anchorReclaims + 1 end
         cursorKey, mmKey = nil, nil
     end
-    -- 单位提示一律先试"贴 owner"：读不到几何（受保护 / 机密）再退回光标。
-    if IsUnitTooltip(tip) and PlaceNearOwner(tip) then return end
+    -- 单位提示一律先试"贴 owner"：读不到几何（受保护 / 机密）再退回光标。fixed 档例外（钉在锚框）。
+    if mode ~= "fixed" and IsUnitTooltip(tip) and PlaceNearOwner(tip) then return end
     if mode == "cursor" then
         PlaceCursor(tip)
+    elseif mode == "fixed" then
+        PlaceFixed(tip)
     elseif mode == "minimap" then
         if IsUnitTooltip(tip) then
             PlaceCursor(tip)
@@ -476,7 +902,7 @@ local function ApplyPlacement(tip)
 end
 
 --- 模式 / 设置变化：所有去重账作废，下一拍按新设置重摆。
-local function InvalidatePlacement()
+InvalidatePlacement = function()
     cursorKey, mmKey, lastAnchor = nil, nil, nil
 end
 
@@ -498,7 +924,7 @@ end
 
 --- 提示框当前是哪个单位。**机密单位令牌一律当"读不到"**：受限时 GetUnit 把 unit 也
 --- 标成机密，`type(x) == "string"` 照样成立，而机密串进 concat / .. 就会抛。
-local function TooltipUnit(tip)
+TooltipUnit = function(tip)
     if type(tip.GetUnit) ~= "function" then return nil end
     local ok, _, unit = pcall(tip.GetUnit, tip)
     if not ok or type(unit) ~= "string" then return nil end
@@ -810,8 +1236,9 @@ end
 --- 参考件在**同一客户端**上用的（EnhanceQoLTooltip_Camelot.lua:1137）。
 --- 行数读不出（受限）或名字拿不到就整趟什么都不做，并把 `linePathOK` 记成 false 让自检报出来 ——
 --- 宁可不染色，不要猜。
-local linePathOK = false
+local linePathOK, linePathTried = false, false
 local function EachTooltipLine(tip, fn, firstIndex)
+    linePathTried = true
     if type(tip.NumLines) ~= "function" or type(tip.GetName) ~= "function" then return end
     local okN, num = pcall(tip.NumLines, tip)
     local n = okN and Secrets.Number(num) or nil
@@ -1048,7 +1475,7 @@ end
 -- 触发层：暴雪的数据回调（即时）+ 每帧摆位 + 250ms 兜底
 -- ============================================================================
 
-local function Reset(tip)
+Reset = function(tip)
     Mark(tip, "boxSig", nil)
     Mark(tip, "boxSide", nil)
     if box then box:Hide() end
@@ -1059,6 +1486,9 @@ end
 --- owner 是暴雪队伍 / 团队框的名字族（模块一关、换父失败时也拦得住，不依赖 Groups 的旁表）。
 local PARKED_NAME = {
     "CompactPartyFrame", "CompactRaidFrame", "PartyFrame", "PartyMemberFrame",
+    -- 1.60 实机 owner 真名 `CompactRaidGroup1Member2` 不含 "CompactRaidFrame"，
+    -- 名字族漏掉它 ⇒ 守卫两道判据全失效，提示照出（21:13 报障）。
+    "CompactRaidGroup",
 }
 
 --- owner 的"幽灵"判定缓存：每帧都会问一次，owner 没换就不重算（父链最多 8 跳 × pcall）。
@@ -1097,20 +1527,55 @@ local function OwnerParked(tip)
     return false
 end
 
+--- owner 身份：1.60 上安全按钮 / 数据行框常常**没有名字**，账本里只留
+--- `(无名) table: 0x...` 等于没记。依次试：我们的队伍按钮旁表 → 自身名 → 父链名（3 层）→ 类型 + 地址；
+--- 再附 alpha（0 = 看不见却吃鼠标的幽灵框）。只读、全 pcall，失败就退回旧文案。
+local function OwnerIdentity(owner)
+    if not owner then return "(无)" end
+    local parts = {}
+    if Marked(owner, "groupButton") then parts[#parts + 1] = "队伍按钮" end
+    local otype = "?"
+    if type(owner.GetObjectType) == "function" then
+        local ok, t = pcall(owner.GetObjectType, owner)
+        if ok and type(t) == "string" then otype = t end
+    end
+    local named
+    if type(owner.GetName) == "function" then
+        local ok, n = pcall(owner.GetName, owner)
+        if ok and type(n) == "string" and n ~= "" and Secrets.CanRead(n) then named = n end
+    end
+    if not named then
+        local cur, depth = owner, 0
+        while cur and depth < 3 do
+            if type(cur.GetParent) ~= "function" then break end
+            local okP, parent = pcall(cur.GetParent, cur)
+            if not okP or not parent then break end
+            if type(parent.GetName) == "function" then
+                local okN, n = pcall(parent.GetName, parent)
+                if okN and type(n) == "string" and n ~= "" and Secrets.CanRead(n) then
+                    named = "@" .. n
+                    break
+                end
+            end
+            cur, depth = parent, depth + 1
+        end
+    end
+    parts[#parts + 1] = named or ("(无名 " .. otype .. ") " .. tostring(owner))
+    if type(owner.GetAlpha) == "function" then
+        local okA, raw = pcall(owner.GetAlpha, owner)
+        local a = okA and Secrets.Number(raw) or nil
+        if a then parts[#parts + 1] = ("α%.2f"):format(a) end
+    end
+    return table.concat(parts, " ")
+end
+
 --- 最近开过 / 被毙掉的提示 owner（环形 8 条）：报障"提示出现在 XX 位置"时，
 --- 要回答的是"这个提示是谁开的"。自动记账，不必人正好在悬停的那一刻 —— 复现一次就够。
 local function NoteOwnerTip(tip, why)
     local name = "(无)"
     if tip and type(tip.GetOwner) == "function" then
         local okO, owner = pcall(tip.GetOwner, tip)
-        if okO and owner then
-            local okN, n = pcall(owner.GetName, owner)
-            if okN and type(n) == "string" and Secrets.CanRead(n) and n ~= "" then
-                name = n
-            else
-                name = "(无名) " .. tostring(owner)   -- tostring 对框体是稳定的普通串
-            end
-        end
+        if okO and owner then name = OwnerIdentity(owner) end
     end
     local entry = why .. "｜" .. name
     if ownerLog[1] == entry then return end       -- 同一条连击只记一次
@@ -1159,6 +1624,9 @@ end
 local function RedrawNow()
     local tip, visible = TooltipVisible()
     if not tip or not visible then return end
+    -- 抑制先落：parked 的 tip 在隐藏宿主里，别再去摆位 / 补内容（白做功，且会把锚点写到隐藏框上）。
+    ApplySuppression(tip)
+    if tipParked then return end
     wasShown = true
     ApplyPlacement(tip)
     pcall(Enrich, tip, lastPayload[tip])
@@ -1178,21 +1646,35 @@ local function PlaceTick()
     -- 提示就留在屏幕上（2026-12-22 报障「小地图下方露出队友提示」）。
     if OwnerParked(tip) then
         NoteOwnerTip(tip, "毙掉：停靠框幽灵")
-        pcall(tip.Hide, tip)
+        -- 停靠框幽灵走 park（隐藏父框），不 Hide：Hide 会被暴雪的 Show 顶回来逐帧拉锯。
+        -- park 后整棵子树隐藏，暴雪重建也在隐藏宿主里，不会再漏出队友提示。
+        ParkTip(tip, true)
         if wasShown then wasShown = false; Reset(tip) end
         Skipped("owner 是被停靠的暴雪队伍框（幽灵）")
         return
     end
-
-    -- 战斗中禁用全部提示（美术提升配套开关，默认开）：不写 GameTooltip 的方法槽 / 脚本槽，
-    -- 只在已有的每帧轮询里 Hide；战斗一结束，下一次悬停走正常流程自然出提示。
-    -- 用 ns:InCombat() 单源（登录当拍 InCombatLockdown 会给假 false）。
-    -- 只在**确定可见**时才 Hide：读不出可见性时不猜（Hide 一个没显示的框没有意义，
-    -- 反而会把我们在下面做的兜底摆位一起跳过）。
-    if hideInCombat and visible == true and ns:InCombat() then
-        pcall(tip.Hide, tip)
+    -- 幽灵框守卫：owner 全透明 ⇒ 看不见却吃鼠标（暴雪队伍/团队框被 EditMode 顶回去后的样子）。
+    -- 只认"读得出且 = 0"这一档，读不出（nil）不动手，免得把正常提示误杀。
+    -- 两个守卫都排在可见性之前：park 后 tip 的 IsVisible 会变 false，若等可见性判完再解黏标记，
+    -- 就永远走不到那一步（ghost 标记黏死，提示永久消失）。
+    if OwnerAlpha(tip) == 0 then
+        ParkTip(tip, true)
         if wasShown then wasShown = false; Reset(tip) end
+        Skipped("owner 全透明（幽灵框）")
         return
+    end
+    ClearGhost()   -- owner 已不是幽灵：解黏标记，让档位那一路能正常 unpark
+
+    -- 显示档位抑制（always / outOfCombat / outOfBossCombat / never + peek）。
+    -- 统一在 ApplySuppression 里判：park 幂等，战斗结束/松开 peek 时自动 unpark 重贴。
+    if SuppressedNow() then
+        ApplySuppression(tip, "tick")
+        if tipParked then
+            if wasShown then wasShown = false; Reset(tip) end
+            return
+        end
+    else
+        ApplySuppression(tip, "tick")   -- 解 park（含 peek 松开）
     end
 
     -- 可见性读不出（IsVisible 抛 / 答案是机密）：退回"看 owner"。
@@ -1217,16 +1699,6 @@ local function PlaceTick()
         return
     end
 
-    -- 幽灵框守卫：owner 全透明 ⇒ 这块地方看不见却在吃鼠标（暴雪队伍/团队框被 EditMode 顶回去后的样子）。
-    -- 这种提示一秒钟都不该出现：玩家只是在扫鼠标，不该跳出队友信息。
-    -- 只认"读得出且 = 0"这一档，读不出（nil）不动手，免得把正常提示误杀。
-    if OwnerAlpha(tip) == 0 then
-        pcall(tip.Hide, tip)
-        if wasShown then wasShown = false; Reset(tip) end
-        Skipped("owner 全透明（幽灵框）")
-        return
-    end
-
     if not wasShown then
         wasShown = true
         NoteOwnerTip(tip, "显示")
@@ -1234,20 +1706,46 @@ local function PlaceTick()
         return
     end
 
+    -- 零锚点看门狗：可见却没有锚点 ⇒ 这一拍强制重贴。
+    -- 零锚点的框在本客户端画在**屏幕左上角**，玩家看到的就是"提示漂到左上、偶尔才跟随鼠标"；
+    -- 而去重键会认为"光标没动、不用写"，于是这个状态一直留着 —— 只有这里能把它拽回来。
+    -- off 模式是"故意让暴雪自己摆"，这里不插手（否则会把暴雪的零锚点当我们的故障反复重贴）。
+    if mode ~= "off" then
+        local _, count = TipPoints(tip)
+        if count == 0 then
+            cursorKey, mmKey, lastAnchor = nil, nil, nil
+            Skipped("提示框零锚点（会画在左上）→ 重贴")
+            ApplyPlacement(tip)
+            return
+        end
+    end
+
     -- 每帧都过一遍：光标模式靠 cursorKey 去重、小地图模式靠 mmKey 去重，
     -- 两边都只在"位置或尺寸真的变了"时才写布局。
     ApplyPlacement(tip)
+    -- 单点强制：暴雪 show 后几帧可能追加第二个锚点把 tip 拉伸；AnchorIntact 会在下一拍
+    -- 判失配重贴，这里再显式扫一次（幂等，正常单点时零开销）。
+    EnforceSinglePoint(tip)
+    -- 光标模式下单位淡出拖尾：alpha 正在 0<a<1 时立即收（等价 EUI FadeOut 钩子）。
+    CollapseFade(tip)
 end
 
 --- type → 我们关心的种类。**数字一律从 `Enum.TooltipDataType` 现取，不硬编码**：
 --- 本客户端（1.60 / camelot）与零售的枚举值不保证一致，写死数字就是"看起来能跑、
 --- 换个构建安静失灵"。命中的键名与没命中的都记账，`/mui tooltip diagnose` 读。
-local kindByType, enumHit, enumMiss
+local kindByType, enumHit, enumMiss, enumByValue
 local function BuildKindMap()
     local E = _G.Enum and _G.Enum.TooltipDataType
     if type(E) ~= "table" then
         enumHit, enumMiss = {}, { "Enum.TooltipDataType（整张表都没有）" }
         return nil
+    end
+    -- 全表反查：只映射我们关心的一档会让"21 未识别"这种账看不出是真缺键还是新类型。
+    enumByValue = {}
+    for name, value in pairs(E) do
+        if type(value) == "number" and not Secrets.IsSecret(value) and enumByValue[value] == nil then
+            enumByValue[value] = name
+        end
     end
     local want = {
         Item = "item", Toy = "item",
@@ -1274,7 +1772,12 @@ end
 --- 见过的 type 记一笔（诊断）。`data.type` 可能是**机密数字**，所以进字符串 / 当表键之前
 --- 必须先过 `Secrets.Number`（AGENTS 的表键与 concat 两刀都在这一条上）。
 local function RecordType(numericType, kind)
-    local key = tostring(numericType) .. " " .. tostring(kind or "未识别")
+    local label = kind and tostring(kind) or nil
+    if not label and enumByValue then
+        local name = enumByValue[numericType]
+        if name then label = "枚举:" .. name end
+    end
+    local key = tostring(numericType) .. " " .. tostring(label or "未识别")
     local n = typeLedger[key] or 0
     if n == 0 then
         if typeLedgerN >= 40 then return end   -- 封顶：账本是给人看的，不是给人淹死的
@@ -1330,19 +1833,22 @@ local function RegisterProcessor()
     return false
 end
 
---- Alt 起落是"内容没变、显示变"，唯一需要的事件就这一个。
---- 按 `idsByAlt` 开关**按需注册 / 摘除**（参考件同一手法：开关关掉连事件帧都不留）。
+--- Alt 起落是"内容没变、显示变"；peek 修饰键起落是"抑制临时解除/恢复"。
+--- 两者都走 MODIFIER_STATE_CHANGED，一个事件帧按需注册 / 摘除（都不需要时连帧都不留）。
 local function SetModifierWatch(on)
     if on and not modFrame then
         modFrame = CreateFrame("Frame")
         modDown = AltDown()
+        peekHeld = PeekDown()
         modFrame:SetScript("OnEvent", function()
             local down = AltDown()
-            if down == modDown then return end    -- 其它修饰键的起落不算我们的事
-            modDown = down
+            local peek = PeekDown()
+            local peekChanged = (peek ~= peekHeld)
+            if down == modDown and not peekChanged then return end
+            modDown, peekHeld = down, peek
+            if peekChanged then ApplySuppression(_G.GameTooltip, "peek") end
             RedrawNow()
         end)
-        modFrame:RegisterEvent("MODIFIER_STATE_CHANGED")
     elseif not on and modFrame then
         modFrame:UnregisterAllEvents()
         modFrame:SetScript("OnEvent", nil)
@@ -1385,7 +1891,9 @@ local function SyncJobs()
         diagJob = nil
     end
 
-    SetModifierWatch(needContent)
+    -- peek 修饰键也要事件帧（哪怕 idsByAlt / 其它内容开关都关着）：按住要临时解抑制。
+    local needMod = needContent or (peekMod ~= nil and peekMod ~= "none" and showMode ~= "always")
+    SetModifierWatch(needMod)
 end
 
 --- 收掉提示框底部的绿色生命条（GameTooltipStatusBar）：它贴着最下沿，和我们补的
@@ -1410,18 +1918,16 @@ end
 local anchorHooked = false
 
 local function OnDefaultAnchor(tooltip, parent)
-    if mode ~= "cursor" and mode ~= "minimap" then return end
+    if mode ~= "cursor" and mode ~= "minimap" and mode ~= "fixed" then return end
     local tip = tooltip or _G.GameTooltip
-    if not tip or tip ~= _G.GameTooltip then return end   -- 替身 tooltip（LIKE_GLOBAL_GAMETOOLTIP）不接管
-    if parent then
-        local okF, fn = pcall(function() return parent.IsForbidden end)
-        if okF and type(fn) == "function" then
-            local okR, forbidden = pcall(fn, parent)
-            if okR and forbidden then
-                Skipped("owner forbidden（放行给暴雪）")
-                return
-            end
-        end
+    -- 替身 tooltip：带 LIKE_GLOBAL_GAMETOOLTIP 标记的允许接管锚点（EUI 生态约定），
+    -- 但抑制 / 幽灵守卫仍只管全局那个（替身没有我们的订阅，park 它需要另起一套状态）。
+    local like = tip ~= _G.GameTooltip and type(tip) == "table"
+        and tip.LIKE_GLOBAL_GAMETOOLTIP == true
+    if not tip or (tip ~= _G.GameTooltip and not like) then return end
+    if not OwnerUsable(parent) then
+        Skipped("owner 拒绝访问（forbidden / secret 期，放行给暴雪）")
+        return
     end
     ApplyPlacement(tip)
 end
@@ -1483,11 +1989,20 @@ function M:Diagnose(verbose)
         tostring(mode) .. (mode == "minimap" and "（单位提示仍跟随光标）" or ""),
         enrich and "开" or "关", idsByAlt and "开" or "关",
         neutralText and "开" or "关"))
+    Say(("显示档位：%s｜peek=%s｜光标方位=%s(%+d,%+d)｜UberTooltips=%s"):format(
+        tostring(showMode), tostring(peekMod), tostring(cursorPos or "classic"),
+        offX or 0, offY or 0, uberCVarState))
+    -- 宿主是懒建的（EnsureSuppressHost 只在 ParkTip 时建）：从不抑制就永远不建，属零成本设计。
+    -- 冷会话里"未建"不是"抗回写机制没起来"，措辞要说清，别被当成故障。
+    Say(("抑制（隐藏父框 park）：状态=%s｜park %d / unpark %d / peek %d｜宿主=%s"):format(
+        suppressState, suppressN, unparkN, peekN,
+        suppressHost and "已建" or (suppressN == 0 and "未建（懒建，首次抑制才建）" or "未建")))
     -- 正文染色的账：`取行路径` 是 NumLines + GameTooltipTextLeft<i> 那套能不能走通
     -- （走不通就是"染色安静地不生效"，和枚举键名写错同一类毛病）；
     -- 后两个数只反映**上一趟**，所以自检要边悬停边跑。
     Say(("正文归一：取行路径=%s｜上一趟 见 %d 行 / 改 %d 行（neutral=%s）"):format(
-        linePathOK and "可用" or "没走通", recolorSeen, recolorChanged,
+        linePathOK and "可用" or (linePathTried and "没走通" or "未触发（还没悬停过）"),
+        recolorSeen, recolorChanged,
         (function()
             local r, g, b = Color:GetNeutral()
             return r and ("%.2f,%.2f,%.2f"):format(r, g, b) or "读不出"
@@ -1540,10 +2055,40 @@ function M:Diagnose(verbose)
     end
     Say(("锚点：外部改写 %d 次｜退回跟随 %d 次｜回读一致=%s｜当前=%s(%s) 偏移=%s｜我们上次写=%s"):format(
         anchorReclaims, panelFallbacks,
-        tip and (AnchorIntact(tip) and "是" or "否") or "-",
+        tip and (lastAnchor and ((AnchorIntact(tip) and "是" or "否"))
+            or "无基线（还没写过锚点）") or "-",
         curPoint, curRel, curOffset,
         lastAnchor and (tostring(lastAnchor.point) .. "→" .. tostring(lastAnchor.relPoint)
             .. (" %.0f,%.0f"):format(lastAnchor.x, lastAnchor.y)) or "无"))
+    -- "漂到左上"的判据：锚点数 0 就是零锚点（本客户端画在屏幕左上），不能让人对着裸数字猜。
+    -- 写失败账来自 SetAnchor 的 pcall 回退：有数就说明暴雪/受限环境拒过我们的锚点。
+    do
+        local where, count = TipPoints(tip)
+        -- 冷基线例外（与「取行路径 / 回读一致」两处同一口径）：还没悬停过时暴雪自己也
+        -- 没给 GameTooltip 贴锚点，零锚点是**初始状态**，不是「漂到左上」的回归。
+        -- 只在输出层改写判词，不动 PlaceTick 的零锚点看门狗（那里本来就以可见性为门）。
+        local _, coldVisible = TooltipVisible()
+        local cold = (lastAnchor == nil) and (#ownerLog == 0)
+            and (not linePathTried) and (coldVisible ~= true)
+        if count == 0 then
+            where = cold and "零锚点（未悬停过，初始状态属正常）"
+                or "零锚点（会画在左上，故障）"
+        end
+        local failN, failKinds = 0, 0
+        for _, n in pairs(anchorErrors) do
+            failN = failN + n
+            failKinds = failKinds + 1
+        end
+        Say(("锚点回读：%s｜锚点数=%s｜写失败 %d 次 / %d 种（最近=%s）"):format(
+            where, count == nil and "读不出" or tostring(count),
+            failN, failKinds, lastAnchorError or "无"))
+    end
+    -- 单位提示「贴 owner」判定：区分「贴了队伍按钮」与「owner 全屏 ⇒ 退回光标」。
+    -- 悬停世界里的队友（3D 模型 / 姓名板）时暴雪常给全屏 owner，判据要能一眼看出来。
+    Say(("贴 owner：%s%s"):format(tostring(ownerPlace.verdict),
+        ownerPlace.rect and ("｜矩形=" .. ownerPlace.rect
+            .. "｜翻左=" .. tostring(ownerPlace.toLeft)) or ""))
+
     -- 可见性一律走 `TooltipVisible`（pcall + Secrets.Bool）：GameTooltip 属于可能被引擎
     -- 临时禁读的框，直接 `tip:IsVisible()` 会抛（AGENTS：三个 Watch 驱动都为此设了这道漏斗）。
     local _, tipVisible = TooltipVisible()
@@ -1576,10 +2121,42 @@ function M:Diagnose(verbose)
             when = (_G.date and _G.date("%Y-%m-%d %H:%M:%S")) or nil,
             processorState = processorState,
             allTypes = allText,
+            showMode = showMode,
+            peekModifier = peekMod,
+            cursorPosition = cursorPos,
+            uberCVar = uberCVarState,
+            ownerPlace = { verdict = ownerPlace.verdict, rect = ownerPlace.rect,
+                toLeft = ownerPlace.toLeft },
+            suppress = { state = suppressState, parked = suppressN, unparked = unparkN,
+                peeked = peekN, host = suppressHost ~= nil, skips = suppressSkips },
             rows = rows,
         }
-        Say(("（全量 %d 行已存 MonetUIDB.tooltipDiag，WTF 里可直接读）"):format(#rows))
+        Say(("（全量 %d 行已存 MonetUIDB.tooltipDiag，WTF 里可直接读；未悬停时账本为空属正常）"):format(#rows))
     end
+end
+
+--- 给 `/mui groupframes mouse` 用的交叉账本：提示框此刻的锚点状态 + 失败账 + owner 流水。
+--- 只读快照，不写 Tooltip 状态；复制出来避免调用方改到我们的环形账。
+function M:MouseAudit()
+    local where, count = TipPoints(_G.GameTooltip)
+    local owners = {}
+    for i = 1, #ownerLog do owners[i] = ownerLog[i] end
+    local failN, failKinds = 0, 0
+    for _, n in pairs(anchorErrors) do
+        failN = failN + n
+        failKinds = failKinds + 1
+    end
+    return {
+        anchor = where, anchorCount = count,
+        anchorFailN = failN, anchorFailKinds = failKinds,
+        lastAnchorError = lastAnchorError,
+        owners = owners,
+        hideInCombat = hideInCombat and true or false,
+        showMode = showMode,
+        suppressState = suppressState,
+        tipParked = tipParked,
+        parkedCount = suppressN,
+    }
 end
 
 --- `/mui tooltip which`：把屏幕上**所有**可见的提示框点名（名字 / 锚点 / 相对对象 / 尺寸）。
@@ -1651,6 +2228,13 @@ local function ReadSettings(self)
     idsByAlt    = self:GetSetting("idsByAlt") and true or false
     neutralText = self:GetSetting("neutralText") and true or false
     hideInCombat = self:GetSetting("hideInCombat") ~= false   -- 缺省/旧存档都当 true（战斗中禁用）
+    showMode    = ResolveShowMode(self)
+    peekMod     = self:GetSetting("peekModifier")
+    if peekMod ~= "shift" and peekMod ~= "ctrl" and peekMod ~= "alt" then peekMod = "none" end
+    cursorPos   = self:GetSetting("cursorPosition")
+    offX        = Secrets.Number(self:GetSetting("cursorOffsetX")) or 0
+    offY        = Secrets.Number(self:GetSetting("cursorOffsetY")) or 0
+    uberCVar    = self:GetSetting("uberTooltips") ~= false
     colorUnits  = true     -- 单位 / 标签行的语义配色：属于外观本身，跟着模块开关走
 end
 
@@ -1660,6 +2244,9 @@ function M:Apply()
     -- 开关变了：记账清零，下一拍按新设置重来。**不 Hide 提示框**（取消勾选不该收掉正在看的框）；
     -- SyncJobs 只收我们自己的小框。
     SuppressHealthBar(true)
+    ApplyUberCVar()
+    -- 换档离开 fixed 时把锚框藏起来（Mover 注册不可摘，但 visibility 回调会挡住）。
+    if fixedAnchor and mode ~= "fixed" then fixedAnchor:Hide() end
     SyncJobs()
     RedrawNow()
 end
@@ -1667,6 +2254,29 @@ end
 function M:Initialize()
     ReadSettings(self)
     Install()
+    ApplyUberCVar()
+end
+
+--- UberTooltips CVar：EUI 强制写，本仓按"客户端有才写"处理 —— 先用 GetCVar 探测存在性，
+--- 返回 nil 说明客户端没这个开关，只记状态不强写（api-audit HARD 也不认裸 CVar 名）。
+ApplyUberCVar = function()
+    local C = _G.C_CVar
+    if not C or type(C.GetCVar) ~= "function" or type(C.SetCVar) ~= "function" then
+        uberCVarState = "no-api"
+        return
+    end
+    local okGet, cur = pcall(C.GetCVar, "UberTooltips")
+    if not okGet or cur == nil then
+        uberCVarState = "not-in-client"
+        return
+    end
+    local want = uberCVar and "1" or "0"
+    if tostring(cur) ~= want then
+        local okSet = pcall(C.SetCVar, "UberTooltips", want)
+        uberCVarState = okSet and ("set:" .. want) or "set-failed"
+    else
+        uberCVarState = "already:" .. want
+    end
 end
 
 --- 模块开关：关掉只是让跟随、增强、Alt 与正文染色失效；`TooltipDataProcessor` 那层
@@ -1678,6 +2288,9 @@ function M:SetEnabled(value)
     else
         mode, enrich, idsByAlt, neutralText = "off", false, false, false
         colorUnits = false
+        -- 关模块时若正好处于抑制态，把提示框从隐藏宿主里放回来：否则订阅摘掉后再没人
+        -- 会调 ApplySuppression，GameTooltip 会一直留在隐藏父框下（玩家看到的是"提示全没了"）。
+        UnparkTip(_G.GameTooltip)
         SuppressHealthBar(false)
         SyncJobs()          -- 订阅整条摘掉 + 我们的小框收掉（Reset 在里面）
     end

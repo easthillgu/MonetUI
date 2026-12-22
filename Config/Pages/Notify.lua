@@ -9,7 +9,12 @@ SimpleConfig:SetKeywords("notify", {
     ["单位提示补一行「目标」（它正在打谁）"] = "鼠标提示 目标 打谁",
     ["按住 Alt 显示 ID（NPC / 物品 / 法术）"] = "alt id 编号 npc 物品 法术",
     ["提示框正文统一成主题文字色（保留品质 / 职业色）"] = "鼠标提示 文字色 主题",
-    ["战斗中隐藏主鼠标提示（默认开，含信息栏）"] = "战斗 隐藏 鼠标提示",
+    ["提示显示档位"] = "鼠标提示 战斗 首领 隐藏 显示 档位 tooltip",
+    ["偷看修饰键"] = "按住 临时 显示 提示 peek 修饰键",
+    ["光标方位"] = "鼠标提示 位置 方位 上下左右 tooltip",
+    ["横向偏移"] = "鼠标提示 位置 偏移 光标",
+    ["纵向偏移"] = "鼠标提示 位置 偏移 光标",
+    ["补全描述（UberTooltips，客户端没有则跳过）"] = "uber 描述 补全 提示",
     ["光标拖尾（快速移动时拖出一条主题色笔迹）"] = "光标 拖尾 笔迹 鼠标",
     ["光标速度星芒（快速甩动时出现十字光）"] = "光标 星芒 十字 光",
     ["收到新邮件时弹一条提示（小地图邮件图标已隐藏）"] = "邮件 提示 新邮件",
@@ -55,9 +60,40 @@ SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = functi
         local TIP_ANCHOR = {
             { value = "cursor",  text = "跟随鼠标" },
             { value = "minimap", text = "小地图右上角" },
+            { value = "fixed",   text = "自由固定（解锁后可拖）" },
             { value = "off",     text = "暴雪默认位置" },
         }
+        local SHOW_MODES = {
+            { value = "always",          text = "总是显示" },
+            { value = "outOfCombat",     text = "战斗中隐藏（默认）" },
+            { value = "outOfBossCombat", text = "仅首领战中隐藏" },
+            { value = "never",           text = "始终隐藏" },
+        }
+        local PEEK_MODS = {
+            { value = "none",  text = "不启用" },
+            { value = "shift", text = "Shift" },
+            { value = "ctrl",  text = "Ctrl" },
+            { value = "alt",   text = "Alt" },
+        }
+        local CURSOR_POS = {
+            { value = "classic",    text = "经典（右下 + 边缘翻边）" },
+            { value = "bottomright", text = "光标右下" },
+            { value = "bottomleft",  text = "光标左下" },
+            { value = "topright",    text = "光标右上" },
+            { value = "topleft",     text = "光标左上" },
+            { value = "right",       text = "光标右侧" },
+            { value = "left",        text = "光标左侧" },
+            { value = "top",         text = "光标上方" },
+            { value = "bottom",      text = "光标下方" },
+            { value = "center",      text = "光标中心" },
+        }
         local function RefreshTooltip() tooltip:Apply() end
+        local CursorOnly = function()
+            local db = ns:DB()
+            local anchor = type(db) == "table" and type(db.tooltip) == "table" and db.tooltip.anchor or nil
+            if anchor == nil then return true end  -- 缺省 = cursor
+            return anchor == "cursor"
+        end
 
         MakeDropdown(content, row(T.dropH), "提示框位置", TIP_ANCHOR,
             Bind("tooltip.anchor", {
@@ -75,10 +111,27 @@ SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = functi
         MakeCheckbox(content, "提示框正文统一成主题文字色（保留品质 / 职业色）", row(T.rowH),
             Bind("tooltip.neutralText", { apply = RefreshTooltip }))
 
-        MakeCheckbox(content, "战斗中隐藏主鼠标提示（默认开，含信息栏）", row(T.rowH),
-            Bind("tooltip.hideInCombat", { apply = RefreshTooltip }))
+        MakeDropdown(content, row(T.dropH), "提示显示档位", SHOW_MODES,
+            Bind("tooltip.showMode", { apply = RefreshTooltip }))
+        MakeDropdown(content, row(T.dropH), "偷看修饰键", PEEK_MODS,
+            Bind("tooltip.peekModifier", { apply = RefreshTooltip }))
+        MakeDropdown(content, row(T.dropH), "光标方位", CURSOR_POS,
+            Bind("tooltip.cursorPosition", { apply = RefreshTooltip,
+                depends = CursorOnly }))
+        MakeDropdown(content, row(T.dropH), "横向偏移", {
+            { value = 0,  text = "0" }, { value = 8,  text = "8px" },
+            { value = 16, text = "16px" }, { value = 24, text = "24px" },
+        }, Bind("tooltip.cursorOffsetX", { apply = RefreshTooltip,
+            depends = CursorOnly }))
+        MakeDropdown(content, row(T.dropH), "纵向偏移", {
+            { value = 0,  text = "0" }, { value = 8,  text = "8px" },
+            { value = 16, text = "16px" }, { value = 24, text = "24px" },
+        }, Bind("tooltip.cursorOffsetY", { apply = RefreshTooltip,
+            depends = CursorOnly }))
+        MakeCheckbox(content, "补全描述（UberTooltips，客户端没有则跳过）", row(T.rowH),
+            Bind("tooltip.uberTooltips", { apply = RefreshTooltip }))
 
-        Hint(content, row, "跟随鼠标会在屏幕边缘翻转；固定到小地图时，小地图模块关闭会退回跟随鼠标。边框与底色见「界面美化 → 系统 → 鼠标提示边框」。")
+        Hint(content, row, "隐藏走「隐藏父框」：战斗中暴雪重建提示也不会漏出来，按住偷看键可临时看。固定档在 `/mui unlock` 里拖动锚框；边缘翻边见经典档。边框与底色见「界面美化 → 系统 → 鼠标提示边框」。")
 
     end
 
