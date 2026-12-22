@@ -163,21 +163,36 @@ end
 
 --- 把提示框摆到光标旁：默认右下；光标进入右侧/下侧边缘带就翻到另一边；最后再夹回屏幕内。
 --- **所有判断只看光标位置**（不看提示框宽高），所以内容变化不会让它在两侧之间横跳。
+---
+--- 每个数都过 `Secrets.Number`、每次读都 pcall：副本 / 战斗里 `GetCursorPosition`、
+--- `GetEffectiveScale`、`GetWidth` 的这一路都可能给机密值（1.60 的机密是"按值"的，
+--- 同一个 API 在场外给普通数字、在副本里给机密数字）。**机密值做一次算术就抛**，
+--- 抛在这一帧里等于"摆位整段没跑"，而提示框已经由暴雪摆在了按钮右边 ——
+--- 实机症状就是"副本里队友的提示停在右侧/小地图那一带"。读不出就退化成"不翻边、不夹取"，
+--- 位置仍然跟着光标走，不整段放弃。
 local function PlaceCursor(tip)
     local ui = _G.UIParent
     if not ui then return end
-    local x, y = _G.GetCursorPosition()
-    if type(x) ~= "number" or type(y) ~= "number" then return end
-    local scale = ui:GetEffectiveScale()
-    if type(scale) ~= "number" or scale <= 0 then return end
+    local rawX, rawY = _G.GetCursorPosition()
+    local x, y = Secrets.Number(rawX), Secrets.Number(rawY)
+    if not x or not y then return end
+    local okScale, rawScale = pcall(ui.GetEffectiveScale, ui)
+    local scale = okScale and Secrets.Number(rawScale) or nil
+    if not scale or scale <= 0 then return end
 
-    local w, h = tip:GetWidth() or 0, tip:GetHeight() or 0
+    local okW, rawW = pcall(tip.GetWidth, tip)
+    local okH, rawH = pcall(tip.GetHeight, tip)
+    local w = (okW and Secrets.Number(rawW)) or 0
+    local h = (okH and Secrets.Number(rawH)) or 0
     -- 战斗中提示框宽高可能是机密值（内容源自战斗数据）：机密时按 0 处理，
     -- 只跟随光标、跳过宽度偏移与屏幕夹取，避免对机密值做算术/比较。
     if Secrets.IsSecret(w) then w = 0 end
     if Secrets.IsSecret(h) then h = 0 end
     local cx, cy = x / scale, y / scale
-    local uiW, uiH = ui:GetWidth() or 0, ui:GetHeight() or 0
+    local okUW, rawUW = pcall(ui.GetWidth, ui)
+    local okUH, rawUH = pcall(ui.GetHeight, ui)
+    local uiW = (okUW and Secrets.Number(rawUW)) or 0
+    local uiH = (okUH and Secrets.Number(rawUH)) or 0
     local off = OFFSET * (Media:Mult() or 1)
 
     -- 翻边：只看光标离边缘多远（与宽高无关 → 不会因为内容变宽/变高而反复翻）
@@ -908,14 +923,24 @@ local function Reset(tip)
 end
 
 --- 提示框此刻可见吗。**不直接 `tip:IsVisible()`**：读不出来（forbidden / 答案是机密）时
---- 一律当"不可见"，宁可这一拍什么都不做，也不要拿读不懂的东西当判断（AGENTS：读不懂 ≠ 不能访问，
---- 但**写侧**保守 = 不动）。
+--- 返回 `nil` 表示"不知道"，调用点自己决定保守到什么程度（见 `InUse`）。
 local function TooltipVisible()
     local tip = _G.GameTooltip
     if not tip or type(tip.IsVisible) ~= "function" then return nil, nil end
     local ok, visible = pcall(tip.IsVisible, tip)
-    if not ok then return nil, nil end
+    if not ok then return tip, nil end            -- 抛（forbidden）：不知道，交给 InUse 兜底
+    if not Secrets.CanRead(visible) then return tip, nil end   -- 机密布尔：也不知道
     return tip, Secrets.Bool(visible, false)
+end
+
+--- 提示框"正被谁用着"吗（`GetOwner` 的返回值）。这是 `IsVisible` 读不出时的兜底判据：
+--- 暴雪的用法一定是 `SetOwner → 填数据 → Show`，owner 在 Show 之前就设上了，所以
+--- "有 owner"比"可见"更宽、也更不会漏 —— 宁可给一个看不见的框多写一次锚点，也不要因为
+--- 读不出可见性就整拍放弃摆位（那就是实机"副本里队友提示停在小地图那边"的形状）。
+local function InUse(tip)
+    if not tip or type(tip.GetOwner) ~= "function" then return false end
+    local ok, owner = pcall(tip.GetOwner, tip)
+    return ok and owner ~= nil
 end
 
 --- **唯一的"现在就画"入口**：暴雪回调、Alt 起落、开关变化、兜底扫描都走它。
@@ -941,9 +966,22 @@ local function PlaceTick()
     -- 战斗中禁用全部提示（美术提升配套开关，默认开）：不写 GameTooltip 的方法槽 / 脚本槽，
     -- 只在已有的每帧轮询里 Hide；战斗一结束，下一次悬停走正常流程自然出提示。
     -- 用 ns:InCombat() 单源（登录当拍 InCombatLockdown 会给假 false）。
-    if hideInCombat and ns:InCombat() and visible then
+    -- 只在**确定可见**时才 Hide：读不出可见性时不猜（Hide 一个没显示的框没有意义，
+    -- 反而会把我们在下面做的兜底摆位一起跳过）。
+    if hideInCombat and visible == true and ns:InCombat() then
         pcall(tip.Hide, tip)
         if wasShown then wasShown = false; Reset(tip) end
+        return
+    end
+
+    -- 可见性读不出（IsVisible 抛 / 答案是机密）：退回"看 owner"。
+    -- 为什么不能就此不管：副本 / 受限窗口里 GameTooltip 的 IsVisible 正会抛或给机密布尔，
+    -- 以前这里直接 return，等于整拍不摆位，提示框就停在暴雪自己贴的位置上
+    -- （队友提示贴在那颗按钮右边 = 右侧/小地图那一带，实机报障就是它）。
+    if visible == nil then
+        if InUse(tip) then
+            ApplyPlacement(tip)    -- 只摆位：内容那一路不靠可见性（OnTooltipData 是暴雪的即时回调）
+        end
         return
     end
 
@@ -956,6 +994,7 @@ local function PlaceTick()
     end
 
     if not wasShown then
+        wasShown = true
         RedrawNow()          -- 上升沿：摆位 + 补内容（载荷用暴雪回调给的那份）
         return
     end
