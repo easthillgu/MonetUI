@@ -923,18 +923,21 @@ end
 --- alpha 0 还留在原地 —— 玩家看到的就是"框看不见，悬停有提示、点击能选中"（2026-12-06 副本里实测）。
 --- 判据读**锚点本身**，不读 `GetLeft()`：后者返回的是"物理像素 ÷ 该框自身有效缩放"，
 --- 和 `UIParent:GetRight()`（÷ UI 缩放）不是同一把尺子，UI 缩放 ≠ 1 时会每秒误判成"被顶回来"。
---- 读不到（隐藏 / 机密 / forbidden）一律当"没法判断"，不动手：看不见的框本来就收不到鼠标。
+--- 读不到（隐藏 / 机密 / forbidden）**一律当"丢了"**：以前这里当"没法判断 → 不动手"，前提是
+--- "看不见的框本来就收不到鼠标" —— 2026-12-22 的报障把这个前提推翻了：alpha 0 的框照样吃鼠标，
+--- 鼠标没关成功时**悬停那片空白就跳出队友提示**（提示贴在那颗不可见按钮的右边 = 本 UI 的
+--- 右下角小地图那一带）。重压一次只是 ClearAllPoints + SetPoint 两个幂等写入，代价远小于误判。
 local function ParkedGeometryLost(frame)
     if type(frame.GetNumPoints) ~= "function" or type(frame.GetPoint) ~= "function" then return false end
     local okN, n = pcall(frame.GetNumPoints, frame)
-    if not okN or type(n) ~= "number" or not Secrets.CanRead(n) then return false end
+    if not okN or type(n) ~= "number" or not Secrets.CanRead(n) then return true end
     local ui = _G.UIParent
     if not ui then return false end
     if n ~= 1 then return true end          -- 被加了第二个锚点 = 已经不是我们那套了
     local okP, anchor, relativeTo, relativePoint = pcall(frame.GetPoint, frame, 1)
-    if not okP or type(anchor) ~= "string" or not Secrets.CanRead(anchor) then return false end
+    if not okP or type(anchor) ~= "string" or not Secrets.CanRead(anchor) then return true end
     if relativeTo ~= ui then return true end
-    if type(relativePoint) ~= "string" or not Secrets.CanRead(relativePoint) then return false end
+    if type(relativePoint) ~= "string" or not Secrets.CanRead(relativePoint) then return true end
     if relativePoint ~= "BOTTOMRIGHT" then return true end
     -- 锚点、参照框、参照点都对上就是我们的那一个（x=1 / y=-1 只影响贴边 1px，不值得再读）。
     return anchor ~= "TOPLEFT"
@@ -1224,10 +1227,18 @@ local MUTE_ROOTS = { "CompactPartyFrame", "PartyFrame",
 
 --- 每秒复核一次"搬出屏幕"还成不成立（4 个根框 × 一次 GetNumPoints/GetPoint，代价可忽略）。
 --- 只认 `parked` 且不在待补账里的框：待补的由下面那次 flush 搬，不重复写。
+--- **每拍都无条件重压一次几何**（幂等：ClearAllPoints + SetPoint + EnableMouse(false)，4 个框）：
+--- 判据读不出时我们只能猜，而"猜错"的代价是玩家在右下角那片空白上悬停，跳出一个队友提示
+--- （2026-12-22 报障）。重压一次的代价是两个幂等写入，比误判便宜得多。
+local repress = {}                        -- 根框名 → "判定丢了"的次数（诊断用，逐拍计数）
+
 local function ReassertParkedGeometry()
     for _, name in ipairs(MUTE_ROOTS) do
         local f = _G[name]
-        if f and parked[f] and not geometryPending[f] and ParkedGeometryLost(f) then
+        if f and parked[f] and not geometryPending[f] then
+            if ParkedGeometryLost(f) then repress[name] = (repress[name] or 0) + 1 end
+            -- 无条件重压：判据读不出时只能猜，而猜错的代价（右下角空白处悬停跳出队友提示）
+            -- 比两个幂等写入贵得多。
             ParkGeometry(f)
         end
     end
@@ -1746,8 +1757,50 @@ M.FrameHeight = FrameHeight
 
 --- 位置命令：`minimap` **只**把团队框贴回小地图左侧（48 宽、组自右向左铺），小队框不动；`defaults` 两者都恢复默认。
 --- 玩家拖过的位置存在存档里、优先于默认值，所以要显式跑命令才覆盖。
+--- `/mui groups parked`：暴雪那几个"被藏起来"的队伍/团队框现在到底在哪儿、还吃不吃鼠标。
+--- 为什么值得单独一条：它们是 **alpha 0 + 搬出屏幕**，不看这个命令你永远不知道
+--- EditMode 的 `ApplySystemAnchor` 有没有在进副本时把锚点顶回去（顶回去 = 透明的框回到
+--- 屏幕右下角、小地图那一带，悬停那片空白就跳出队友提示）。
+local function ParkReport()
+    ns:Print("[mui groupframes] 被藏起来的暴雪组队框：")
+    for _, name in ipairs(MUTE_ROOTS) do
+        local f = _G[name]
+        if not f then
+            ns:Print(("  %-26s 不存在（LoD 还没加载）"):format(name))
+        else
+            local okA, rawA = pcall(f.GetAlpha, f)
+            local alpha = okA and Secrets.Number(rawA) or nil
+            local n, pt = "?", "读不出"
+            if type(f.GetNumPoints) == "function" then
+                local okN, rawN = pcall(f.GetNumPoints, f)
+                if okN then n = tostring(Secrets.Number(rawN) or "?") end
+            end
+            if type(f.GetPoint) == "function" then
+                local okP, p, r, rp = pcall(f.GetPoint, f, 1)
+                if okP and p and not Secrets.IsSecret(p) and not Secrets.IsSecret(rp) then
+                    pt = tostring(p) .. "→" .. tostring(rp)
+                end
+            end
+            local left = "读不出"
+            if type(f.GetLeft) == "function" then
+                local okL, rawL = pcall(f.GetLeft, f)
+                local v = okL and Secrets.Number(rawL) or nil
+                if v then left = ("%.0f"):format(v) end
+            end
+            ns:Print(("  %-26s parked=%s｜alpha=%s｜锚点=%s（%s 个）｜left=%s｜判定丢了 %d 次"):format(
+                name, tostring(parked[f] == true), alpha and ("%.2f"):format(alpha) or "读不出",
+                pt, n, left, repress[name] or 0))
+        end
+    end
+    ns:Print("  判读：锚点变成非 TOPLEFT→BOTTOMRIGHT(UIParent) 或 left 落回屏幕内 = 被 EditMode 顶回去了（透明但可能吃鼠标）。")
+end
+
 function M:HandleCommand(rest)
     local sub = string.lower(rest or "")
+    if sub == "parked" or sub == "park" then
+        ParkReport()
+        return true
+    end
     -- 通用命令框架提示里写的是 `diagnose`，这里连 `status` / `diag` 一起收（三个都进同一份报告）。
     if sub == "status" or sub == "diag" or sub == "diagnose" then
         local okReport, r = pcall(Report)
