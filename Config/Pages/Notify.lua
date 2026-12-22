@@ -161,13 +161,11 @@ SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = functi
         Hint(content, row, "检查身上 10 个装备部位，取耐久最低的一件。")
     end
 
-    -- 便利工具：四项都靠"顺手用"而不是"配置"，这里只给入口与命令说明。
-    if ns:GetModule("Shifter") or ns:GetModule("LevelUp")
+    -- 便利工具：三项都靠"顺手用"而不是"配置"，这里只给入口与命令说明。
+    if ns:GetModule("LevelUp")
         or ns:GetModule("RaidIcons") or ns:GetModule("KnownItems") then
         NotifyPage()
         Group(content, row, "便利工具")
-
-        Hint(content, row, "Shift + 拖动面板顶部 = 移动并记住位置（角色 / 法术书 / 商人 / 邮件 / 任务日志……）；Ctrl + 拖动 = 只挪这一次，面板关上还原。命令：/mui shifter list、/mui shifter reset。")
 
         Hint(content, row, "升级时弹一条通知，列出这次涨了多少生命 / 法力 / 主属性（走「通知横幅」，横幅关掉就退回聊天框一行）。")
 

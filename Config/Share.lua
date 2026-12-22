@@ -10,7 +10,6 @@
 --         modules.Chat=true
 --         toast.duration=8
 --         mover.pos.unitframePlayer.x=123.5
---         shifter.CharacterFrame={"x":..}  ← 实际是 shifter.CharacterFrame.x=.. 这样的叶子
 --     空表写成 `path={}`。
 --   · 导入是**合并**语义：只写文件里出现的叶子，不动其它设置；导入后提示 /reload。
 --     这样"朋友发我一份"不会把接收方没提到的设置清空。

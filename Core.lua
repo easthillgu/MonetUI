@@ -431,8 +431,7 @@ local DEFAULTS = {
         pulse = true,
         fade  = true,
     },
-    -- Shift 拖动暴雪面板 (Modules/Tools/Shifter.lua)：位置按面板名存进 shifter.<面板名> = {x,y}，这里只放开关语义。
-    shifter = {},    -- 团队技能图标 (Modules/Tools/RaidIcons.lua)：spells = nil 表示用内置候选表；改过后就存整张表。
+    -- 团队技能图标 (Modules/Tools/RaidIcons.lua)：spells = nil 表示用内置候选表；改过后就存整张表。
     raidIcons = {
         spells = false,       -- 占位：nil/false 都用内置候选（StripDefaults 只清 nil 的键）
     },
