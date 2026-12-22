@@ -1,0 +1,18 @@
+{
+  "_note": "A7 零成本闸门的基线。每条 = '<文件> :: <类别> :: <归一化语句>'。只允许收录「单条事件订阅、且回调内部自带 IsModuleEnabled 守卫」这种实例；新增条目必须在提交信息里写理由。",
+  "Modules/Bags/Bags.lua": [
+    "Modules/Bags/Bags.lua :: event :: EventBus:Register(\"PLAYER_REGEN_ENABLED\", function()"
+  ],
+  "Modules/Minimap/Buttons.lua": [
+    "Modules/Minimap/Buttons.lua :: event :: EventBus:Register(\"MONETUI_THEME_CHANGED\", function()"
+  ],
+  "Modules/Minimap/Pins.lua": [
+    "Modules/Minimap/Pins.lua :: event :: ns.EventBus:Register(\"ADDON_LOADED\", function()"
+  ],
+  "Modules/Skins/ThirdParty.lua": [
+    "Modules/Skins/ThirdParty.lua :: event :: ns.EventBus:Register(\"PLAYER_INTERACTION_MANAGER_FRAME_SHOW\", function(_, paneType)"
+  ],
+  "Modules/UnitFrames/UnitFrames.lua": [
+    "Modules/UnitFrames/UnitFrames.lua :: event :: EventBus:Register(\"MONETUI_RESTRICTION_CHANGED\", function()"
+  ]
+}
