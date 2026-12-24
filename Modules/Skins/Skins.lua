@@ -1294,7 +1294,8 @@ function M:ApplyFont()
     -- 记账在"统一字体"这个作用域下：哪个字体对象在本客户端不存在，`/mui skins diagnose` 直接读账本。
     Skin.With("统一字体", function()
         for i = 1, #FONT_OBJECTS do
-            local fs = Skin:Need(FONT_OBJECTS[i])
+            local fontName = FONT_OBJECTS[i]
+            local fs = Skin:Need(fontName)
             if fs and type(fs.SetFont) == "function" then
                 if not Marked(fs, "globalFont") then
                     Mark(fs, "globalFont", true)
@@ -1310,7 +1311,10 @@ function M:ApplyFont()
                 -- Keep Blizzard's own size (their layouts are built around it); 字体与标志按字号
                 -- 换挡（<12px 点阵苹方硬边，≥12px 文楷抗锯齿），见 Media 双轨漏斗。
                 size = size or 12
-                pcall(fs.SetFont, fs, Media:FontFor(key, size), size, Media:EffectiveFlags(Media.fontFlags, size))
+                local isTooltipFont = string.sub(fontName, 1, 11) == "GameTooltip"
+                local flags = isTooltipFont and Media:FlagsFor(size, true)
+                    or Media:EffectiveFlags(Media.fontFlags, size)
+                pcall(fs.SetFont, fs, Media:FontFor(key, size), size, flags)
             end
         end
     end)

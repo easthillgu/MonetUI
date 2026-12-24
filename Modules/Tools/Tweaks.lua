@@ -123,6 +123,7 @@ local DEFAULT_SWITCHES = {
     noDeathGray = true, sharpen = true,
     damageTextOnly = true,
     spellDensity = true, raidSpellDensity = true,
+    noWeather = false,
     -- noWeather / fewParticles / noFog 已从默认关掉：三条会把天气、空气粒子和体积雾全灭（"灰蒙蒙、发平"）；开关保留。
 }
 

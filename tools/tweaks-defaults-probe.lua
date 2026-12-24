@@ -178,6 +178,8 @@ end
 for _ in pairs(s1) do total = total + 1 end
 check("新存档 8 条默认开关全部打开（11-22 加法术密度两档；12-20 起 noWeather/fewParticles/noFog 默认关）",
     on == 8, tostring(on) .. " 条开 / 11 个检查键")
+check("新存档天气效果默认关闭（稀疏存储不写 false）", not s1.noWeather and DB.tweaks.noWeather == nil,
+    tostring(s1.noWeather) .. "/" .. tostring(DB.tweaks.noWeather))
 check("新存档没多写别的键", total == 8, tostring(total))
 check("新存档记下种子版本", DB.tweakSeed == 4, tostring(DB.tweakSeed))
 

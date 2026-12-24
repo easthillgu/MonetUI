@@ -533,6 +533,7 @@ local watchId = nil
 local showDue = 0
 local pollDue = 0
 local EnsureWatchDriver   -- 前置声明：三路登记函数都在它前面定义（引用未声明的 local 会静默变全局 nil）
+local StopWatchDriver
 
 --- 显隐事件通道（2026-12-04）：登记时给框挂 `OnShow` / `OnHide`，回调只把该框的可见性缓存**置过期**
 --- （三张表的赋值，纯 Lua；不读暴雪状态、不写任何全局表）。
@@ -1148,6 +1149,15 @@ function EnsureWatchDriver()
     end, "控件:轮询")
 end
 
+-- 最后一个 watch 摘掉后停止共享驱动；重新登记时由 EnsureWatchDriver 懒启动。
+StopWatchDriver = function()
+    if next(pollWatch) ~= nil or next(showWatch) ~= nil or next(hoverWatch) ~= nil then return end
+    if watchId and Scheduler and type(Scheduler.Unregister) == "function" then
+        Scheduler:Unregister(watchId)
+    end
+    watchId = nil
+end
+
 --- 注销回调（PollWatch / ShowWatch / HoverWatch 都走这里）：省略 fn 时注销该框的全部回调；给了 fn 时
 --- HoverWatch 按"任一回调等于 fn"摘整条，ShowWatch / PollWatch 按值匹配。框体没有回调了就整条移除
 --- （驱动帧自己留着，开销只是一次空循环）。遍历安全见 `Snapshot` / `Live`。
@@ -1201,6 +1211,7 @@ function Widget:Unwatch(frame, fn)
             if #hover.list == 0 then hoverWatch[frame] = nil end
         end
     end
+    StopWatchDriver()
 end
 
 --- 子树级鼠标静音：本客户端的 HUD 框（追踪框的任务块按钮池尤甚）点击件埋在深层，只关根框照样能点。

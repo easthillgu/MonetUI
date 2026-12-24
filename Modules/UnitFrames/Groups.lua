@@ -407,9 +407,11 @@ local function StyleRoleIcon(button, small)
     if not button.role then
         button.role = button.overlay:CreateTexture(nil, "OVERLAY")
         button.role:SetTexture(Media:Texture("monet_role_dps"))
-        button.role:SetSize(small and 8 or 9, small and 8 or 9)
         button.role:SetPoint("TOPRIGHT", button, "TOPRIGHT", 1, 1)
+        if button.role.SetDrawLayer then button.role:SetDrawLayer("OVERLAY", 3) end
     end
+    local size = small and 10 or 11
+    button.role:SetSize(size, size)
 end
 
 --- 队长王冠（monet_role_leader）：原来队长的信号只有颜色（RoleTint 把队长 / 助理 / 指挥染成同一档 highlight），形状上看不出身份。
@@ -606,11 +608,12 @@ local function UpdateRaidMark(button)
     if not tex then return end
     local unit = button.unit
     local index
-    if unit and UnitExists(unit) and type(_G.GetRaidTargetIndex) == "function" then
+    if unit and Secrets.Bool(UnitExists(unit), false) and type(_G.GetRaidTargetIndex) == "function" then
         local ok, i = pcall(_G.GetRaidTargetIndex, unit)
         if ok and i and not Secrets.IsSecret(i) then index = i end
     end
     if not index then
+        tex.index = nil
         if Secrets.Bool(tex:IsShown(), false) then pcall(tex.Hide, tex) end
         return
     end
@@ -832,7 +835,7 @@ local function UpdateState(button)
 
     -- 空槽 = 暗色织纹底（同 UnitFrames 的暗织纹，BarWeave 发丝线叠在其上）；不用 danger 红（那套留给目标框）。
     local lr, lg, lb = Color:GetSurface("lost")
-    button.lost:SetVertexColor(lr, lg, lb, 1)
+    button.lost:SetVertexColor(lr * 0.82, lg * 0.82, lb * 0.82, 1)
 end
 
 -- 血量文字（Pawprint modules/Frames.lua:349-399 的纪律）：秘密值不做算术。

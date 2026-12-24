@@ -1344,7 +1344,17 @@ local function UpdateText(plate)
         local okP, col = pcall(UnitHealthPercent, unit, true, healthCurve)
         if okP and col then
             local okR, r, g, b = pcall(col.GetRGB, col)
-            if okR and r then plate.name:SetTextColor(r, g, b) end
+            if okR and type(r) == "number" and type(g) == "number" and type(b) == "number"
+                and not Secrets.IsSecret(r) and not Secrets.IsSecret(g) and not Secrets.IsSecret(b) then
+                if plate.nameR ~= r or plate.nameG ~= g or plate.nameB ~= b then
+                    plate.nameR, plate.nameG, plate.nameB = r, g, b
+                    plate.name:SetTextColor(r, g, b)
+                end
+            elseif okR then
+                -- 不缓存机密/不可读色值；客户端可能在后续安全窗口给出可写的结果。
+                plate.nameR, plate.nameG, plate.nameB = nil, nil, nil
+                plate.name:SetTextColor(r, g, b)
+            end
         end
     end
 end
@@ -1362,7 +1372,7 @@ end
 --- UnitThreatSituation / UnitIsUnit can be secret, so each keeps its previous answer
 --- instead of flickering (AGENTS: 受限时保留上次状态).
 --- （赋值给文件前部前向声明的 local：CastTick 的红闪到期要调它恢复边框。）
-function UpdateBorder(plate)
+local function UpdateBorder(plate)
     local unit = plate.unit
     local r, g, b = Color:GetBorder()
 
@@ -1431,9 +1441,14 @@ function UpdateBorder(plate)
         r, g, b = TARGET_GOLD[1], TARGET_GOLD[2], TARGET_GOLD[3]
     end
 
-    Widget:BorderColor(plate, r, g, b, 1)
-    if plate.cast then Widget:BorderColor(plate.cast, r, g, b, 1) end
+    if plate.borderR ~= r or plate.borderG ~= g or plate.borderB ~= b then
+        plate.borderR, plate.borderG, plate.borderB = r, g, b
+        Widget:BorderColor(plate, r, g, b, 1)
+        if plate.cast then Widget:BorderColor(plate.cast, r, g, b, 1) end
+    end
 end
+
+M.UpdateBorder = UpdateBorder
 
 --- Blizzard can show its own UnitFrame again on any update; keep it faded (never hidden — the
 -- C++ nameplate hit test is anchored to its bars, see HideBlizzardPlate).
@@ -1493,9 +1508,7 @@ local function GuardTick(elapsed)
     local full = guardScanElapsed >= GUARD_SCAN_INTERVAL
     if full then guardScanElapsed = guardScanElapsed - GUARD_SCAN_INTERVAL end
     for _, plate in pairs(plates) do
-        if plate.blizzardHidden and plate.base then
-            KeepBlizzardHidden(plate, full)
-        end
+        if plate.blizzardHidden and plate.base then KeepBlizzardHidden(plate, full) end
     end
 end
 
@@ -1945,6 +1958,8 @@ local function Added(unit)
     plate.isTarget = nil
     plate.targetScale = nil
     plate.threatStatus = nil
+    plate.borderR, plate.borderG, plate.borderB = nil, nil, nil
+    plate.nameR, plate.nameG, plate.nameB = nil, nil, nil
     plate.hovering = false
     if plate.stateOverlay then plate.stateOverlay:Hide() end
     plate.threatKnown = nil

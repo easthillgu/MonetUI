@@ -3,7 +3,7 @@
 -- 为什么要它：聊天框只留最后十几行，多行结论一定被顶掉（HANDOFF 8.13.6①"结果只认账本"）,
 -- 而落盘比 /reload 晚 1–2 分钟 —— 这个脚本就是"过一会儿自己再看一次"的那条路。
 -- 用法：lua tools/read-report.lua "<WTF>/Account/<账号>/SavedVariables/MonetUI.lua" [报告名]
---   报告名默认全部（colorReport / compatReport 都印）；数据是纯表，所以 load 进一个空 env 就跑完了。
+--   报告名默认全部（colorReport / compatReport / perfReport 都印）；数据是纯表，所以 load 进一个空 env 就跑完了。
 
 local path = arg[1]
 if not path then
@@ -131,6 +131,34 @@ local function showCompat(r)
     end
 end
 
+local function showPerf(r)
+    local totals = type(r.totals) == "table" and r.totals or {}
+    local sampleCalls = tonumber(totals.calls) or 0
+    local sampleCost = tonumber(totals.cost) or 0
+    local backend = r.timingSource or (sampleCalls > 0 and "有样本（旧账本未记来源）" or "未知")
+    print(string.format("perfReport %s | 调度器 %s 路 | 调用 %s | 累计 %.4fs | 失败 %s | Lua %.0f KB | paused %s",
+        tostring(r.when or "?"), tostring(totals.running or "?"), tostring(totals.calls or "?"),
+        sampleCost, tostring(totals.failures or "?"), tonumber(r.luaKB) or -1,
+        tostring(r.stalledFrames or "?")))
+    print("  计时源：" .. backend .. (sampleCalls == 0 and "；0 调用样本，不能据此判定没有热点。" or ""))
+    local groups = { { "subs", "订阅" }, { "external", "外部驱动" } }
+    for _, group in ipairs(groups) do
+        local rows = type(r[group[1]]) == "table" and r[group[1]] or {}
+        table.sort(rows, function(a, b)
+            return (tonumber(a.cost) or 0) > (tonumber(b.cost) or 0)
+        end)
+        print("  " .. group[2] .. "：")
+        for i = 1, #rows do
+            local row = rows[i]
+            print(string.format("    %s · %s · 调用 %s · 累计 %.4fs · 峰值 %.6f s · 失败 %s",
+                tostring(row.tag or row.label or row.key or "?"),
+                row.everyFrame and "每帧" or string.format("%.3fs", tonumber(row.intervalSec) or 0),
+                tostring(row.calls or "?"), tonumber(row.cost) or 0,
+                tonumber(row.max) or 0, tostring(row.failures or 0)))
+        end
+    end
+end
+
 local printed = 0
 if (not wanted or wanted == "colorReport") and type(db.colorReport) == "table" then
     showColor(db.colorReport)
@@ -140,7 +168,11 @@ if (not wanted or wanted == "compatReport") and type(db.compatReport) == "table"
     showCompat(db.compatReport)
     printed = printed + 1
 end
+if (not wanted or wanted == "perfReport") and type(db.perfReport) == "table" then
+    showPerf(db.perfReport)
+    printed = printed + 1
+end
 if printed == 0 then
-    print("存档里没有" .. (wanted or "colorReport / compatReport") .. "：命令跑过吗？落盘要等 1–2 分钟。")
+    print("存档里没有" .. (wanted or "colorReport / compatReport / perfReport") .. "：命令跑过吗？落盘要等 1–2 分钟。")
     print("现有的顶层键： " .. sortedKeys(db, tostring, ", "))
 end

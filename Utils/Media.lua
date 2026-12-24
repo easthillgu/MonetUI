@@ -67,8 +67,10 @@ end
 
 -- 小字轨（<12px）与大字轨用同一批标志位；小字轨复用 Media.font.pixel，不再单独存一份路径（两处不许漂）。
 
--- 大字轨（≥12px）标志：OUTLINE = 1px 描边 + 灰度抗锯齿；MONOCHROME 会把楷体曲线打成锯齿。
+-- 大字轨（>14px）默认细描边；超大字号另由 FlagsFor 提升描边厚度，避免远看笔画融进背景。
 Media.fontFlags = "OUTLINE"
+Media.largeOutlineThreshold = 24
+Media.largeFontFlags = "THICKOUTLINE"
 
 -- 小字轨（<12px）标志：点阵苹方 + 硬边。
 Media.smallFlags = "OUTLINE, MONOCHROME"
@@ -341,8 +343,9 @@ function Media:FontFor(key, size)
 end
 
 --- 双轨漏斗②：按字号解析渲染标志（≤14px 非抗锯齿硬边，>14px 抗锯齿）。
-function Media:FlagsFor(size)
+function Media:FlagsFor(size, keepThin)
     size = tonumber(size) or 12
+    if not keepThin and size >= self.largeOutlineThreshold then return self.largeFontFlags end
     if size > self.sizeThreshold then return self.fontFlags end
     return self.smallFlags
 end

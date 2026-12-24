@@ -622,6 +622,36 @@ local function WatchTooltipStyle()
     tooltipStyleWatched = true
 
     -- 不 hooksecurefunc("SharedTooltip_SetBackdropStyle")（全局函数钩子 = 污染）：改成显示期间每 0.2 秒补染。
+    local function UpdateHeadline(tip)
+        local s = Marked(tip, "tooltipEdges")
+        local rule = s and s.headline
+        if not rule then return end
+        local okN, rawN = pcall(tip.NumLines, tip)
+        local count = okN and ns.Secrets.Number(rawN) or nil
+        local first = (tip == _G.GameTooltip and _G.GameTooltipTextLeft1)
+            or (tip == _G.ItemRefTooltip and _G.ItemRefTooltipTextLeft1)
+        local shown = count and count > 1 and first and type(first.IsShown) == "function"
+            and ns.Secrets.Bool(first:IsShown(), false)
+        if not shown then
+            if ns.Secrets.Bool(rule:IsShown(), false) then rule:Hide() end
+            return
+        end
+        local px = ns.Media:Mult() or 1
+        if not s.headlineAnchored then
+            rule:ClearAllPoints()
+            rule:SetPoint("TOPLEFT", first, "BOTTOMLEFT", 0, -2 * px)
+            rule:SetPoint("TOPRIGHT", first, "BOTTOMRIGHT", 0, -2 * px)
+            rule:SetHeight(px)
+            s.headlineAnchored = true
+        end
+        local r, g, b = ns.Color:GetHighlight()
+        if s.headlineR ~= r or s.headlineG ~= g or s.headlineB ~= b then
+            rule:SetColorTexture(r, g, b, 0.58)
+            s.headlineR, s.headlineG, s.headlineB = r, g, b
+        end
+        if not ns.Secrets.Bool(rule:IsShown(), false) then rule:Show() end
+    end
+
     local tip = Skin:Need("GameTooltip")
     if tip then
         ns.Widget:PollWatch(tip, function(self)
@@ -629,6 +659,14 @@ local function WatchTooltipStyle()
             if Marked(self, "nineTint") then TintNineSlice(self) end
             -- **背板也要补**：那个"刷回默认"是遍历 regions 染顶点色的，我们画的底和四条边会被一起刷成纯白。
             if Marked(self, "tooltipPlate") then PaintTooltipPlate(self, true) end
+            UpdateHeadline(self)
+        end)
+    end
+    local ref = Skin:Need("ItemRefTooltip")
+    if ref then
+        ns.Widget:PollWatch(ref, function(self)
+            if not self:IsShown() then return end
+            UpdateHeadline(self)
         end)
     end
 end
@@ -649,6 +687,7 @@ function PaintTooltipPlate(tip, colorsOnly)
     s.bg:SetColorTexture(ar * 0.35, ag * 0.35, ab * 0.35, 0.95)
 
     local top, bottom, left, right = s.top, s.bottom, s.left, s.right
+    local insetTop, insetBottom, insetLeft, insetRight = s.insetTop, s.insetBottom, s.insetLeft, s.insetRight
     if not colorsOnly then
         top:ClearAllPoints()
         top:SetPoint("TOPLEFT", tip, "TOPLEFT", 0, 0)
@@ -666,12 +705,35 @@ function PaintTooltipPlate(tip, colorsOnly)
         right:SetPoint("TOPRIGHT", tip, "TOPRIGHT", 0, 0)
         right:SetPoint("BOTTOMRIGHT", tip, "BOTTOMRIGHT", 0, 0)
         right:SetWidth(px)
+
+        -- 内侧第二道线只做轻层次：与外框留 1 个物理像素，不压文字区。
+        local inset = px * 2
+        insetTop:ClearAllPoints()
+        insetTop:SetPoint("TOPLEFT", tip, "TOPLEFT", inset, -inset)
+        insetTop:SetPoint("TOPRIGHT", tip, "TOPRIGHT", -inset, -inset)
+        insetTop:SetHeight(px)
+        insetBottom:ClearAllPoints()
+        insetBottom:SetPoint("BOTTOMLEFT", tip, "BOTTOMLEFT", inset, inset)
+        insetBottom:SetPoint("BOTTOMRIGHT", tip, "BOTTOMRIGHT", -inset, inset)
+        insetBottom:SetHeight(px)
+        insetLeft:ClearAllPoints()
+        insetLeft:SetPoint("TOPLEFT", tip, "TOPLEFT", inset, -inset)
+        insetLeft:SetPoint("BOTTOMLEFT", tip, "BOTTOMLEFT", inset, inset)
+        insetLeft:SetWidth(px)
+        insetRight:ClearAllPoints()
+        insetRight:SetPoint("TOPRIGHT", tip, "TOPRIGHT", -inset, -inset)
+        insetRight:SetPoint("BOTTOMRIGHT", tip, "BOTTOMRIGHT", -inset, inset)
+        insetRight:SetWidth(px)
     end
 
     top:SetColorTexture(r, g, b, 1)
     bottom:SetColorTexture(r, g, b, 1)
     left:SetColorTexture(r, g, b, 1)
     right:SetColorTexture(r, g, b, 1)
+    insetTop:SetColorTexture(ar, ag, ab, 0.62)
+    insetBottom:SetColorTexture(ar, ag, ab, 0.62)
+    insetLeft:SetColorTexture(ar, ag, ab, 0.62)
+    insetRight:SetColorTexture(ar, ag, ab, 0.62)
 end
 
 local function PlateTooltip(tip)
@@ -687,11 +749,19 @@ local function PlateTooltip(tip)
     s.bottom = tip:CreateTexture(nil, "BORDER")
     s.left   = tip:CreateTexture(nil, "BORDER")
     s.right  = tip:CreateTexture(nil, "BORDER")
+    s.insetTop    = tip:CreateTexture(nil, "BORDER", nil, 1)
+    s.insetBottom = tip:CreateTexture(nil, "BORDER", nil, 1)
+    s.insetLeft   = tip:CreateTexture(nil, "BORDER", nil, 1)
+    s.insetRight  = tip:CreateTexture(nil, "BORDER", nil, 1)
+    s.headline = tip:CreateTexture(nil, "BORDER", nil, 2)
+    s.headline:Hide()
     Mark(tip, "tooltipEdges", s)
 
     -- 关掉「鼠标提示边框」时收走（这些是我们自己的贴图，记录里只做 Hide）
     Skin:Record(function()
         s.bg:Hide(); s.top:Hide(); s.bottom:Hide(); s.left:Hide(); s.right:Hide()
+        s.insetTop:Hide(); s.insetBottom:Hide(); s.insetLeft:Hide(); s.insetRight:Hide()
+        s.headline:Hide()
         Mark(tip, "tooltipEdges", nil)
         Mark(tip, "tooltipPlate", nil)
         Skin:ClearTintersFor(tip)

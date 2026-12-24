@@ -237,7 +237,7 @@ local function FillColorFor(style, unit)
     elseif style == "class" then
         if UnitIsPlayer(unit) then
             local hr, hg, hb = Color:GetHighlight()
-            return hr * 0.8, hg * 0.8, hb * 0.8, 1
+            return hr * 0.88, hg * 0.88, hb * 0.88, 1
         end
 
         local ok, r, g, b = pcall(UnitSelectionColor, unit)
@@ -254,9 +254,9 @@ local function FillColorFor(style, unit)
         -- 反相风：填充近黑，剩下的血量靠"暗块面积"读；要配 lostColor 的 "light" / "theme25" 才有意义。
         return 0.10, 0.10, 0.10, 1
     end
-    -- highlight（player / pet）是 Monet 招牌奶油色，原色太接近白、铺满会发灰：压暗 20% 变成有分量的暖奶油。
+    -- highlight（player / pet）轻压暗，保留暖色并和空槽拉开亮度。
     local r, g, b = Color:GetHighlight()
-    return r * 0.8, g * 0.8, b * 0.8, 1
+    return r * 0.88, g * 0.88, b * 0.88, 1
 end
 
 local function FillColor(unit)
@@ -267,7 +267,7 @@ end
 local function LostColorFor(style)
     if style == "weave" then
         local r, g, b = Color:GetSurface("lost")
-        return r, g, b, 1
+        return r * 0.82, g * 0.82, b * 0.82, 1
     elseif style == "danger" then
         return Color:GetDanger()
     elseif style == "light" then

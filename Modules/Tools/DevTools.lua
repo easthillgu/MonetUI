@@ -298,6 +298,8 @@ function DevTools:Perf(arg)
 
     local report = {
         when = Stamp(),
+        timingEnabled = ns.dev == true,
+        timingSource = ns.dev and "Scheduler dev profiler" or "disabled (release mode)",
         totals = totals,
         subs = rows,
         external = ext,
@@ -315,6 +317,9 @@ function DevTools:Perf(arg)
             tostring(totals.calls), tostring(totals.cost), tostring(totals.failures)))
     else
         ns:Print("Scheduler:Count 读不出（数据面不在？）。")
+    end
+    if not ns.dev then
+        ns:Print("计时采样未启用：当前是发布模式；调用数为 0 不代表没有热点。")
     end
     ns:Print(("Lua 内存 %.0f KB · 轮询暂停中 %s"):format(
         (okKb and type(kb) == "number") and kb or -1, tostring(stalled)))

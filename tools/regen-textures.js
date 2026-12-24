@@ -1029,20 +1029,26 @@ function drawBarFillThin(ctx, w, h) {
   }
 }
 
-// 用户调的 64 行剖面（原始 TGA 是底部原点，所以这里是**下 → 上**）。
-const BARFILL_GRADIENT_BOTTOM_UP = [
-  141, 152, 163, 175, 189, 197, 205, 205, 206, 205, 205, 205, 203, 200, 200, 200,
-  198, 198, 198, 197, 195, 192, 192, 189, 189, 186, 186, 183, 181, 178, 178, 175,
-  173, 173, 170, 167, 167, 167, 161, 161, 157, 156, 156, 155, 152, 149, 149, 147,
-  144, 144, 141, 139, 139, 137, 134, 133, 132, 132, 131, 131, 129, 126, 126, 124,
-];
-
 function drawBarFillGradient(ctx, w, h) {
-  // 竖向剖面（顶暗 → 中下亮 → 底缘一条压暗的收边）。与 monet_barfill_thin 的区别：
-  // 这张是"从上方受光"的单向渐变，适合 12px 以上的条；细条用 thin 那版的对称剖面。
-  const rows = BARFILL_GRADIENT_BOTTOM_UP.slice().reverse();   // 顶 → 底
+  // 竖向剖面：顶部柔光 → 主体平顺过渡 → 底缘窄收暗。
+  // 旧剖面中段有明显亮带且整体过灰，染色后像塑料凸条；新剖面保持颜色通透，只留一条轻薄顶缘高光。
+  const stops = [
+    [0.00, 228], [0.045, 244], [0.11, 238], [0.34, 232],
+    [0.68, 224], [0.91, 216], [0.97, 198], [1.00, 184],
+  ];
   for (let y = 0; y < h; y++) {
-    const v = rows[Math.min(rows.length - 1, Math.round(y / Math.max(1, h - 1) * (rows.length - 1)))];
+    const t = y / Math.max(1, h - 1);
+    let v = stops[stops.length - 1][1];
+    for (let i = 1; i < stops.length; i++) {
+      const [t1, v1] = stops[i];
+      const [t0, v0] = stops[i - 1];
+      if (t <= t1) {
+        const u = (t - t0) / (t1 - t0);
+        const smooth = u * u * (3 - 2 * u);
+        v = Math.round(v0 + (v1 - v0) * smooth);
+        break;
+      }
+    }
     ctx.fillStyle = `rgb(${v},${v},${v})`;
     ctx.fillRect(0, y, w, 1);
   }

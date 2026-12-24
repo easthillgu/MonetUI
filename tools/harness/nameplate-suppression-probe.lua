@@ -137,6 +137,17 @@ assert(highlight.alpha == 0 and inherited.alpha == 0, "原生 region 未压制")
 assert(#plate.fastFaded == 3 and #plate.deepFaded == 2, "ignoreParentAlpha 节点没有进入逐帧列表")
 print("PASS 首次接管覆盖 UnitFrame、兄弟帧、深层 region 与 ignoreParentAlpha")
 
+local source = assert(io.open(root .. "/Modules/Nameplates/Nameplates.lua", "rb")):read("*a")
+assert(source:find("plate.nameR ~= r or plate.nameG ~= g or plate.nameB ~= b", 1, true),
+    "姓名板名称色没有按 RGB 变化短路 SetTextColor")
+assert(source:find("plate.borderR ~= r or plate.borderG ~= g or plate.borderB ~= b", 1, true),
+    "姓名板边框没有按 RGB 变化短路写入")
+assert(source:find("plate.nameR, plate.nameG, plate.nameB = nil, nil, nil", 1, true),
+    "单位池复用时未清名称色缓存")
+assert(source:find("plate.borderR, plate.borderG, plate.borderB = nil, nil, nil", 1, true),
+    "单位池复用时未清边框色缓存")
+print("PASS 姓名板同色不重复写名称色/边框色，池复用清缓存")
+
 uf.alpha, sibling.alpha, highlight.alpha = 1, 1, 0.8
 Tick(0.016)
 assert(uf.alpha == 0 and sibling.alpha == 0 and highlight.alpha == 0, "已知节点未在下一帧回压")
