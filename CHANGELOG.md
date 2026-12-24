@@ -3,6 +3,16 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## 0.16.0 (2026-12-24)
+
+- GroupFrames: party and raid frames now share one code path on our own buttons, with class-coloured bars, debuffs, ready check and raid marks. Blizzard group frames are parked by reparenting and their default-anchor funnel is intercepted, with a one-second geometry re-press and ghost-frame guard.
+- Tooltip: placement modes (follow cursor / near minimap / Blizzard default), unit tips anchored beside their owner frame rather than the cursor, Alt for IDs, ghost tooltips killed by owner provenance with an owner ledger, and `/mui tooltip which` to name visible tooltip frames. Double border and headline divider added in Skins.
+- Config: light configuration export / import (version header + whitelist, custom escaping, merge semantics) and an A6 animation category gate.
+- Utils: AuraKit canonical aura filter strings and shared scanning (A5), zero-cost module gate (A7), retired setting keys cleaned on login, watch driver stops when the last watch is removed, mover in-place ghost and undo.
+- Tweaks: terrain fog pulse (`volumeFogLevel`) and `RAIDweatherDensity` adoption; wuxian MCP lane rules removed in favour of offline gates + `/mui` probes.
+- Performance: QuestTracker two-pass rendering with line-count cache and region folding; nameplate border / name colour caching to avoid redundant writes; hit-cache for character-window art.
+- Skins / media: gradient bar fill texture regenerated, ItemRefTooltip gets the same tooltip plate treatment as GameTooltip.
+
 ## 0.15.2.3 (2026-12-20)
 
 - Tweaks: the "fewer spell particles" switch no longer writes `particleDensity=0` — on 1.60.1 that
