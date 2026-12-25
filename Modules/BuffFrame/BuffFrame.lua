@@ -21,7 +21,8 @@ local function InCombat()
     return type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown()
 end
 
-local ICON_GAP    = 4
+local ICON_GAP    = 6    -- Andromeda Aura.Margin: horizontal gap between icons
+local ROW_GAP     = 12   -- Andromeda Aura.Offset: vertical gap between wrapped rows
 local MAX_AURAS   = 32
 -- 折叠：与暴雪同一条 90 秒门槛（AuraUtil.BUFF_DURATION_WARNING_TIME），机密期只读暴雪自己
 -- 算好的 numHideableBuffs，不碰光环字段。战斗里引擎容器按这个上限收窄到短时 buff。
@@ -29,12 +30,17 @@ local COLLAPSE_THRESHOLD  = 90
 local COLLAPSE_VISIBLE_CAP = 4
 local COLLAPSE_GROUP_KEY  = "monetPlayerCombatBuffs"
 
--- A full buff row (10*32-4) and debuff row (8*40-4) both land on 316px so their right edges line up; per-row counts derive from that budget, never hardcoded.
-local BUFF_SIZE   = 28
-local DEBUFF_SIZE = 36
-local ROW_WIDTH   = 316
+-- Andromeda's default aura sizes (BuffSize 40 / DebuffSize 50, Margin 6, Offset 12). The 554px budget
+-- fits 12 buffs (12*46-6 = 546) and 10 debuffs (10*56-6 = 554) per row, so full rows still share a
+-- right edge within 8px; per-row counts derive from that budget, never hardcoded.
+local BUFF_SIZE   = 40
+local DEBUFF_SIZE = 50
+local ROW_WIDTH   = 554
 
 local AURA_GAP    = 33   -- Andromeda's UI_GAP, used for the top-left inset
+-- 组间距：buff → proc 属同一族，跟折行间距一致；proc → debuff / debuff → 附魔是分块，加倍拉开。
+local GROUP_GAP   = ROW_GAP
+local SECTION_GAP = ROW_GAP * 2
 
 --- How many icons of this size fit in one full row.
 local function PerRow(size)
@@ -47,13 +53,12 @@ local function FitContainer(container, count, size)
         container:SetSize(0, 0)
         return
     end
-    local stride = size + ICON_GAP
     local perRow = PerRow(size)
     local rows = math.ceil(count / perRow)
     local cols = math.min(count, perRow)
     container:SetSize(
-        cols * stride - ICON_GAP,
-        rows * stride - ICON_GAP)
+        cols * (size + ICON_GAP) - ICON_GAP,
+        rows * (size + ROW_GAP) - ROW_GAP)
 end
 
 local buffButtons, procButtons, debuffButtons = {}, {}, {}
@@ -101,10 +106,9 @@ local function UpdateCollapseButton(visible, hidden, foldable)
     local perRow = PerRow(BUFF_SIZE)
     local row = math.floor(visible / perRow)
     local col = visible % perRow
-    local stride = BUFF_SIZE + ICON_GAP
     collapseButton:ClearAllPoints()
     collapseButton:SetPoint("TOPLEFT", UIParent, "TOPLEFT",
-        AURA_GAP + col * stride, -(AURA_GAP + row * stride))
+        AURA_GAP + col * (BUFF_SIZE + ICON_GAP), -(AURA_GAP + row * (BUFF_SIZE + ROW_GAP)))
     collapseButton:Show()
 end
 
@@ -201,7 +205,7 @@ local function CreateIconButton(parent, size)
     -- 时长交给 Cooldown 模块渲染：自动缩放 + 变色，和动作条同一套；模块缺席时退回暴雪白字。
     local cooldowns = ns:GetModule("Cooldown")
     if cooldowns and cooldowns.StyleCooldown then
-        -- compact = true：28px 的图标放不下 "31:50"，用 "31m" 这种短格式；
+        -- compact = true：图标格用 "31m" 这种短格式，比完整的 "31:50" 更不容易压满图标；
         -- 颜色（分钟蓝 / 秒红）、临近到期放大等逻辑和动作条冷却是同一套。
         -- 字体用点阵苹方（pixel）：和正文同一套，12px 网格最清晰（其他点阵字体实测都不满意）。
         cooldowns:StyleCooldown(button.cooldown, 12, true, "pixel")
@@ -309,13 +313,12 @@ end
 local function ShowAura(button, aura, index, filter)
     local size = button.size
     local perRow = PerRow(size)
-    local stride = size + ICON_GAP
     local column = (index - 1) % perRow
     local row = math.floor((index - 1) / perRow)
 
     button:ClearAllPoints()
     button:SetPoint("TOPLEFT", button:GetParent(), "TOPLEFT",
-        column * stride, -row * stride)
+        column * (size + ICON_GAP), -row * (size + ROW_GAP))
 
     -- Show first: everything below must be allowed to fail without leaving the button stuck hidden.
     button:Show()
@@ -470,7 +473,7 @@ local function ApplyCombatFlow(container, size)
         pcall(container.SetFlowLayoutAxis, container, axes.Horizontal)
     end
     FlowCall(container, "SetFlowLayoutElementSpacing", "SetAuraLayoutElementSpacing", ICON_GAP)
-    FlowCall(container, "SetFlowLayoutLineSpacing", "SetAuraLayoutLineSpacing", ICON_GAP)
+    FlowCall(container, "SetFlowLayoutLineSpacing", "SetAuraLayoutLineSpacing", ROW_GAP)
     FlowCall(container, "SetFlowLayoutMaximumLineSize", "SetAuraLayoutRowWidth", lineSize)
 end
 
@@ -532,7 +535,7 @@ local function CreateCombatAura(frameName, key, filter, size, kind)
         candidateFilters = {},              -- 空表 = 不设白名单，引擎自己决定显示什么
         layout = {
             elementSpacing = ICON_GAP,
-            lineSpacing    = ICON_GAP,
+            lineSpacing    = ROW_GAP,
             elementWidth   = size,
             elementHeight  = size,
             layoutIndex    = 1,
@@ -576,7 +579,7 @@ local function CreateCombatAura(frameName, key, filter, size, kind)
             if type(container.SetItemEnchantmentLayout) == "function" then
                 pcall(container.SetItemEnchantmentLayout, container, {
                     elementWidth  = size, elementHeight = size,
-                    elementSpacing = ICON_GAP, lineSpacing = ICON_GAP,
+                    elementSpacing = ICON_GAP, lineSpacing = ROW_GAP,
                     layoutIndex = 1,
                 })
             end
@@ -698,7 +701,7 @@ end
 -- 战斗跟随 combatMode 隐藏（战斗中能否读该 API 未实测，A2 待实机另行拍板）。
 -- ============================================================================
 
-local ENCHANT_SIZE = BUFF_SIZE   -- 附魔属有益临时增强，沿用 buff/proc 行的 28px 规格
+local ENCHANT_SIZE = BUFF_SIZE   -- 附魔属有益临时增强，沿用 buff/proc 行的尺寸（BUFF_SIZE）
 -- 语义紫：临时附魔 = 紫。**固定语义色，不随主题变**（先例：debuff 红边走 Color:GetDanger，
 -- 也是语义优先于主题）；换主题后 Update 重涂时这里照旧染紫。
 local ENCHANT_PURPLE = { r = 0.67, g = 0.42, b = 0.98 }
@@ -797,13 +800,12 @@ end
 local function ShowEnchant(button, entry, index)
     local size = button.size
     local perRow = PerRow(size)
-    local stride = size + ICON_GAP
     local column = (index - 1) % perRow
     local row = math.floor((index - 1) / perRow)
 
     button:ClearAllPoints()
     button:SetPoint("TOPLEFT", button:GetParent(), "TOPLEFT",
-        column * stride, -row * stride)
+        column * (size + ICON_GAP), -row * (size + ROW_GAP))
     button:Show()
 
     local e = entry.enchant
@@ -862,14 +864,14 @@ local function ShowEnchant(button, entry, index)
     button.enchantTypeRaw = e.enchantType
 end
 
---- 附魔行落点：UIParent + 三行实际高度累加（buff 底 +4 proc、proc 底 +8 debuff、
---- debuff 底 +8 附魔），与 debuff 行同款"不锚空行"写法。
+--- 附魔行落点：UIParent + 三行实际高度累加（buff 底 +GROUP_GAP proc、proc 底 +SECTION_GAP debuff、
+--- debuff 底 +SECTION_GAP 附魔），与 debuff 行同款"不锚空行"写法。
 local function AnchorEnchantRow()
     if not enchantContainer then return end
     local h = lastRowHeights
     enchantContainer:ClearAllPoints()
     enchantContainer:SetPoint("TOPLEFT", UIParent, "TOPLEFT", AURA_GAP,
-        -(AURA_GAP + h.buff + 4 + h.proc + 8 + h.debuff + 8))
+        -(AURA_GAP + h.buff + GROUP_GAP + h.proc + SECTION_GAP + h.debuff + SECTION_GAP))
 end
 
 --- 附魔行刷新：1s 轮询与 M:Update（脱战路径）共用。战斗模式由 SetCombatMode 藏行，
@@ -1120,17 +1122,17 @@ function M:Update()
 
     -- debuff 行自己算落点，**不锚在 proc 行上**：proc 行空时被压成 0×0 + SetShown(false)，
     -- 锚上去整行拿不到矩形（GetLeft 返回 nil），表现为"debuff 明明在，屏幕上什么都没有"。
-    -- 间距：buff 底 +4 是 proc 行，proc 底 +8 是 debuff 行（proc 空时高度算 0）。
+    -- 间距：buff 底 +GROUP_GAP 是 proc 行，proc 底 +SECTION_GAP 是 debuff 行（proc 空时高度算 0）。
     local function RowHeight(count, size)
         if count <= 0 then return 0 end
-        return math.ceil(count / PerRow(size)) * (size + ICON_GAP) - ICON_GAP
+        return math.ceil(count / PerRow(size)) * (size + ROW_GAP) - ROW_GAP
     end
     lastRowHeights.buff   = RowHeight(#auras, BUFF_SIZE)
     lastRowHeights.proc   = RowHeight(#procs, BUFF_SIZE)
     lastRowHeights.debuff = RowHeight(#debuffs, DEBUFF_SIZE)
     debuffContainer:ClearAllPoints()
     debuffContainer:SetPoint("TOPLEFT", UIParent, "TOPLEFT", AURA_GAP,
-        -(AURA_GAP + lastRowHeights.buff + 4 + lastRowHeights.proc + 8))
+        -(AURA_GAP + lastRowHeights.buff + GROUP_GAP + lastRowHeights.proc + SECTION_GAP))
 
     -- buffContainer 常显（空的时候被 FitContainer 压成 0 高，什么都不画），只切换后两块。
     procContainer:SetShown(#procs > 0)
@@ -1194,14 +1196,14 @@ function M:Initialize()
     buffContainer = Widget:CreateFrame("MonetUIBuffFrame", UIParent, 1, 1)
     buffContainer:SetPoint("TOPLEFT", UIParent, "TOPLEFT", AURA_GAP, -AURA_GAP)
 
-    -- 触发类（proc / 临时 buff）单独一行，夹在光环类和 debuff 之间。行距给 4（同一类 buff
-    -- 的子分组，别拉太开）；到 debuff 那段仍是 8，借间距把"有益 / 有害"分开。
+    -- 触发类（proc / 临时 buff）单独一行，夹在光环类和 debuff 之间。行距给 GROUP_GAP（同一类 buff
+    -- 的子分组，跟折行间距一致）；到 debuff 那段用 SECTION_GAP，借间距把"有益 / 有害"分开。
     -- 空容器会被 FitContainer 压成 0 高，所以哪一组没内容都不会留下空隙。
     procContainer = Widget:CreateFrame("MonetUIBuffProcFrame", UIParent, 1, 1)
-    procContainer:SetPoint("TOPLEFT", buffContainer, "BOTTOMLEFT", 0, -4)
+    procContainer:SetPoint("TOPLEFT", buffContainer, "BOTTOMLEFT", 0, -GROUP_GAP)
 
     debuffContainer = Widget:CreateFrame("MonetUIDebuffFrame", UIParent, 1, 1)
-    debuffContainer:SetPoint("TOPLEFT", procContainer, "BOTTOMLEFT", 0, -8)
+    debuffContainer:SetPoint("TOPLEFT", procContainer, "BOTTOMLEFT", 0, -SECTION_GAP)
 
     -- A1 武器附魔行：排在 debuff 行之后。锚点走 AnchorEnchantRow（UIParent + 行高累加，
     -- 不锚可能为空的行）；无附魔时整行 Hide、不占高。1s 轮询驱动数据（见 UpdateEnchants）。

@@ -83,8 +83,8 @@ local HOTKEY_SIZE = 12
 local COUNT_SIZE  = 12
 local MACRO_SIZE  = 12
 
-local DEFAULT_SIZE    = 28
-local DEFAULT_SPACING = 2
+local DEFAULT_SIZE    = 34   -- matches Core DEFAULTS.actionBars.buttonSize (Andromeda Bar1-3)
+local DEFAULT_SPACING = 3    -- matches Core DEFAULTS.actionBars.spacing (Andromeda ButtonMargin)
 local DEFAULT_BARS    = 5
 
 local BUTTONS_PER_BAR = 12

@@ -90,8 +90,8 @@ local DEFAULTS = {
     numberFormat = "auto",
     -- Categorized bags & bank (Modules/Bags/Bags.lua): every slot is scanned once and claimed by the first matching category (垃圾 / 装备 / 消耗品 / 材料 / 任务 / 收藏 / 其他); each category gets its own framed, movable window tiled from `anchor`.  Reads only this client's C_Container / C_Bank APIs.
     bags = {
-        iconSize       = 34,
-        gap            = 4,
+        iconSize       = 44,   -- Andromeda Bag.SlotSize
+        gap            = 3,    -- Andromeda Bag.Spacing
         columns        = 10,
         windowsPerRow  = 1,
         showReagentBag = true,
@@ -249,8 +249,8 @@ local DEFAULTS = {
         hideBlizzard = true,
         hideBagBar   = true,
         barCount     = 3,
-        buttonSize   = 28,
-        spacing      = 2,
+        buttonSize   = 34,   -- Andromeda Bar1-3 ButtonSize
+        spacing      = 3,    -- Andromeda Bar1-3 ButtonMargin
         showHotkey   = true,
         showCount    = true,
         showMacro    = true,
@@ -500,7 +500,7 @@ local function StripDefaults(dst, src)
 end
 
 --- Database schema.  Bumping this re-applies the settings that changed their meaning in the shipped defaults (see Migrate).
-local SCHEMA = 10
+local SCHEMA = 11
 
 --- One-off adjustments to a database written by an older MonetUI: MergeDefaults only fills in *missing* keys, so a value whose number changed has to be pushed explicitly.  Stored positions are the player's and are never touched here.
 --- One entry per schema version, keyed by the version it migrates *to*; the loop below runs exactly the entries newer than the stored schema, in version order.  Adding a setting whose meaning changed = append MIGRATIONS[SCHEMA + 1] and bump SCHEMA -- never a new if-block inside a previous entry.
@@ -598,6 +598,20 @@ MIGRATIONS[10] = function(db)
         end
     end
     if db.unitFrames.frameSize == nil then db.unitFrames.frameSize = "large" end
+end
+
+-- v11: 动作条按钮与背包格对齐 Andromeda 默认（动作条 28→34、缝 2→3；背包 34→44、缝 4→3）。
+-- 只推仍是旧默认的库；动作条那档额外把 32 一起归位（旧尺寸偏小时最常被手调的一档）。
+MIGRATIONS[11] = function(db)
+    if type(db.actionBars) == "table" then
+        local size = db.actionBars.buttonSize
+        if size == 28 or size == 32 then db.actionBars.buttonSize = 34 end
+        if db.actionBars.spacing == 2 then db.actionBars.spacing = 3 end
+    end
+    if type(db.bags) == "table" then
+        if db.bags.iconSize == 34 then db.bags.iconSize = 44 end
+        if db.bags.gap == 4 then db.bags.gap = 3 end
+    end
 end
 
 --- 下次登录从原版本重试，而不是带着半迁移的库继续跑。

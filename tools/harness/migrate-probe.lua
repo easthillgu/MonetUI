@@ -55,6 +55,8 @@ local old = {
     nameplates = { nameSize = 12 },
     minimap    = { shape = "mask" },
     combatText = { damage = true, combat = true, area = true },
+    actionBars = { buttonSize = 32 },
+    bags       = { iconSize = 34, gap = 4 },
 }
 M.MergeDefaults(old, M.DEFAULTS)
 ok(Migrate(old) == true, "老库迁移成功")
@@ -66,6 +68,8 @@ ok(old.nameplates.nameSize == 10, "v8 名字 12 → 10")
 ok(old.minimap.shape == nil, "v5 shape 键删除")
 ok(old.combatText.damage == false and old.combatText.combat == nil and old.combatText.area == nil,
    "v6 / v7 战斗文字旧键清理")
+ok(old.actionBars.buttonSize == 34 and old.bags.iconSize == 44 and old.bags.gap == 3,
+   "v11 动作条按钮 / 背包格推到 Andromeda 尺寸")
 
 -- 3) 单步失败：不写 schema，下次登录从原版本重试
 local failing = { schema = 1 }

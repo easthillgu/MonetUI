@@ -46,12 +46,12 @@ SimpleConfig:AddPage({ key = "actionBars", title = "动作条", build = function
     Hint(content, row, "关闭 MonetUI 动作条时，请同时关闭“隐藏暴雪默认动作条”；战斗等受限期间，创建或收养会延后到限制解除。")
 
     local SIZE_ITEMS = {}
-    for _, size in ipairs({ 20, 24, 28, 32, 36 }) do
+    for _, size in ipairs({ 20, 24, 28, 32, 34, 36 }) do
         SIZE_ITEMS[#SIZE_ITEMS + 1] = { value = size, text = size .. " px" }
     end
 
     local SPACING_ITEMS = {}
-    for _, gap in ipairs({ 0, 2, 4, 6 }) do
+    for _, gap in ipairs({ 0, 2, 3, 4, 6 }) do
         SPACING_ITEMS[#SPACING_ITEMS + 1] = { value = gap, text = gap .. " px" }
     end
 
