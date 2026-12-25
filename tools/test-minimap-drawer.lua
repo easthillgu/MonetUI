@@ -93,7 +93,7 @@ function Frame:CreateTexture()
     tex._texture = "Interface\\Icons\\INV_Misc_Bag_08"
     tex.SetTexture = function(self, path) self._texture = path end
     tex.GetTexture = function(self) return self._texture end
-    tex.SetAtlas = function() end
+    tex.SetAtlas = function(self, name) self._atlas = name end
     return tex
 end
 function Frame:Click() self.clicked = (self.clicked or 0) + 1 end
@@ -117,6 +117,22 @@ Minimap = NewFrame("Minimap", container, { w = 140, h = 140 })
 
 -- ① 直接挂在小地图上（Questie 那类）
 local questie = Icon(Minimap, "QuestieMinimapButton")
+-- ①b 图标走 fileID（`SetTexture(134400)`）—— 1.60 主流写法，`GetTexture()` 回的是**数字**
+local fileIdButton = Icon(Minimap, "WoWBridgeMinimapButton")
+fileIdButton._regions[1]._texture = 134400
+-- ①c 图标走 atlas —— `GetTexture()` 回空串，必须看 `GetAtlas()`
+local atlasButton = Icon(Minimap, "HomePortalButton")
+atlasButton._regions[1]._texture = ""
+atlasButton._regions[1].GetAtlas = function() return "poi-portal" end
+-- ①d 图标画在**子框**的纹理上（外框只是热区）
+local childIcon = NewFrame("BagSyncButton", Minimap, { w = 30, h = 30 })
+childIcon:SetScript("OnClick", function() childIcon.triggered = (childIcon.triggered or 0) + 1 end)
+local childIconHolder = NewFrame(nil, childIcon, { w = 28, h = 28 })
+do
+    local t = NewFrame(nil, nil, { type = "Texture", w = 0, h = 0 })
+    t.GetTexture = function() return "Interface\\AddOns\\BagSync\\icon" end
+    childIconHolder._regions[#childIconHolder._regions + 1] = t
+end
 -- ② LibDBIcon 那批（名字前缀，该由库名单负责，这里不该重复收）
 local libdbi = Icon(Minimap, "LibDBIcon10_AtlasLoot")
 -- ③ 嵌在插件自己的容器里两层深、还是 Frame + OnMouseUp（老版漏第一类）
@@ -166,6 +182,13 @@ end
 _G.CreateFrame = function(kind, name, parent)
     return NewFrame(name, parent, { type = kind or "Frame" })
 end
+-- atlas 存在性查询（`SetEntryIcon` 用它决定走 SetAtlas 还是 SetTexture）。
+_G.C_Texture = {
+    GetAtlasInfo = function(name)
+        if name == "poi-portal" then return { width = 32, height = 32 } end
+        return nil
+    end,
+}
 
 -- ---------------------------------------------------------------------------
 -- ns 沙盒：只装 Drawer.lua 用到的那几件
@@ -230,6 +253,31 @@ check("我们自己的不收", scan:find("MonetUIThing", 1, true) == nil)
 check("超大面板不收", scan:find("SomeBigPanel", 1, true) == nil)
 check("没有贴图的不收", scan:find("NoTextureButton", 1, true) == nil)
 check("暴雪无名子件（挂在 IndicatorFrame 下）不收", scan:find("IndicatorFrame 的按钮", 1, true) == nil)
+check("fileID 图标的素材被认出来", scan:find("WoWBridgeMinimapButton", 1, true) ~= nil
+    and scan:find("有（fileID）", 1, true) ~= nil, scan)
+check("atlas 图标的素材被认出来", scan:find("HomePortalButton", 1, true) ~= nil
+    and scan:find("有（atlas）", 1, true) ~= nil, scan)
+check("图标画在子框纹理上的也收到", scan:find("BagSyncButton", 1, true) ~= nil, scan)
+
+-- ---------------------------------------------------------------------------
+-- 1b) 画到我们自己的纹理上：不许退回问号
+-- ---------------------------------------------------------------------------
+
+local beforeShow = #allFrames
+M:Show()
+local fallback, gotFileId, gotAtlas = 0, false, false
+for i = beforeShow + 1, #allFrames do
+    local f = allFrames[i]
+    if f._type == "Texture" then
+        if f._texture == "Interface\\Icons\\INV_Misc_QuestionMark" then fallback = fallback + 1 end
+        if f._texture == 134400 then gotFileId = true end
+        if f._atlas == "poi-portal" then gotAtlas = true end
+    end
+end
+check("抽屉里没有一颗退回问号", fallback == 0, fallback)
+check("fileID 图标真的画上去了", gotFileId)
+check("atlas 图标真的画上去了", gotAtlas)
+M:Hide()
 
 -- ---------------------------------------------------------------------------
 -- 2) deep：压 alpha + 关鼠标（真框不搬）
@@ -258,9 +306,12 @@ printed = {}
 local okClick = pcall(M.HandleCommand, M, "click 1")
 check("click 第 1 条不抛错", okClick)
 -- `Button` 走 C 侧 Click（桩里记在 clicked），`Frame` 走它自己的脚本槽（记在 triggered）。
-local anyTriggered = (questie.triggered or 0) + (questie.clicked or 0)
-    + (polestar.triggered or 0) + (polestar.clicked or 0)
-    + (anchored.triggered or 0) + (anchored.clicked or 0)
+-- 第 1 条按标签排序不一定是哪一颗，所以对所有候选求和。
+local anyTriggered = 0
+for i = 1, #allFrames do
+    local f = allFrames[i]
+    anyTriggered = anyTriggered + (f.triggered or 0) + (f.clicked or 0)
+end
 check("click 真的转调到了图标本身", anyTriggered > 0, anyTriggered)
 
 print(string.format("\n  %d 通过 / %d 失败", passed, failed))

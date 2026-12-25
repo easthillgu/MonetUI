@@ -98,19 +98,58 @@ local function CompartmentFrame()
     return frame
 end
 
---- 名字里带 Atles 的贴图当 atlas 处理（`SetTexture` 认不了 atlas 会把画面留空）。
+--- 素材是哪一档（诊断用：`fileID` / `atlas` / `路径` / `无`）。
+local function AssetKind(icon)
+    if type(icon) == "number" then return "fileID" end
+    if type(icon) == "string" and icon ~= "" then
+        if icon:match("^%d+$") then return "fileID（字符串）" end
+        if icon:find("[/\\]") or icon:find("%.blp$") or icon:find("%.tga$") then return "路径" end
+        return "atlas"
+    end
+    return "无"
+end
+
+--- 把一颗图标的素材画到我们自己的纹理上。三种形态都要吃：
+---   · **fileID（数字）**：1.60 里 `SetTexture(fileID)` 是主流写法，`GetTexture()` 就回这个数字；
+---   · **atlas 名**：`SetTexture` 认不了，必须 `SetAtlas`，而 `SetAtlas` 收到错名字**不报错只画空**，
+---     所以先用 `C_Texture.GetAtlasInfo` 问一句它在不在；
+---   · **文件路径**：`SetTexture` 直接吃。
+--- 都拿不到才退回问号图标（宁可看见一个问号，也不要一个空框）。
 local function SetEntryIcon(texture, icon)
+    if type(icon) == "number" then
+        local ok = pcall(texture.SetTexture, texture, icon)
+        if ok then return end
+        texture:SetTexture(FALLBACK_ICON)
+        return
+    end
     if type(icon) ~= "string" or icon == "" then
         texture:SetTexture(FALLBACK_ICON)
         return
     end
-    if icon:find("^%d+:%d+") or not icon:find("[/\\]") then
-        -- 不是文件路径 → 当 atlas 试一次；失败再退回问号图标（不留空框）。
-        local ok = pcall(texture.SetAtlas, texture, icon)
-        if not ok then texture:SetTexture(FALLBACK_ICON) end
+    if icon:match("^%d+$") then
+        -- 有些插件把 fileID 存成字符串（存档里读回来的就是这种），`SetTexture("134400")` 不吃。
+        return SetEntryIcon(texture, tonumber(icon) or icon)
+    end
+    if icon:find("[/\\]") or icon:find("%.blp$") or icon:find("%.tga$") then
+        local ok = pcall(texture.SetTexture, texture, icon)
+        if ok then return end
+        texture:SetTexture(FALLBACK_ICON)
         return
     end
-    texture:SetTexture(icon)
+    -- 其余一律当 atlas 名：先确认存在（`GetAtlasInfo` 拿不到就说明不是 atlas，别画空框）。
+    local api = _G.C_Texture
+    local exists = false
+    if type(api) == "table" and type(api.GetAtlasInfo) == "function" then
+        local okInfo, info = pcall(api.GetAtlasInfo, icon)
+        exists = okInfo and info ~= nil
+    end
+    if exists then
+        local ok = pcall(texture.SetAtlas, texture, icon)
+        if ok then return end
+    end
+    local ok = pcall(texture.SetTexture, texture, icon)
+    if ok then return end
+    texture:SetTexture(FALLBACK_ICON)
 end
 
 -- ------------------------------------------------- 散落按钮（不用 LibDBIcon 的插件）
@@ -220,7 +259,26 @@ local function ClickSlot(frame)
     return nil
 end
 
---- 框上第一张有贴图的纹理（图标按钮都是这么画的）。只取路径，不持有别人的纹理对象。
+--- 一张纹理"能画出来"的素材：atlas 名 / 贴图路径 / fileID（数字）。
+--- 2026-12-25 实机判例：1.60 的插件图标大量走 `SetTexture(fileID)` 或 `SetAtlas(...)`，
+--- 这两种情况下 `GetTexture()` 给的是**空串或 fileID 数字**，老代码按"必须是 string 且带路径"
+--- 判 ⇒ 一律退回问号图标。所以这里按 atlas → 数字 → 字符串 的顺序取，拿不到才算没有。
+local function TextureAsset(region)
+    if type(region) ~= "table" then return nil, nil end
+    local okA, atlas = pcall(region.GetAtlas, region)
+    if okA and type(atlas) == "string" and atlas ~= "" then return atlas, "atlas" end
+    local okT, tex = pcall(region.GetTexture, region)
+    if not okT then return nil, nil end
+    if type(tex) == "number" then return tex, "fileID" end
+    if type(tex) == "string" and tex ~= "" then
+        -- `GetTexture()` 对 atlas 贴图会给 atlas 名（跟路径长得不一样），这里按路径形态区分。
+        if tex:find("[/\\]") or tex:find("%.blp$") or tex:find("%.tga$") then return tex, "路径" end
+        return tex, "atlas"
+    end
+    return nil, nil
+end
+
+--- 框上第一张能画的纹理。只取素材本身，不持有别人的纹理对象。
 --- `GetRegions` 是**多返回值**：`pcall(frame.GetRegions, frame)` 只能接到第一张，`#` 一个 userdata
 --- 会抛或给 0 —— 必须先在闭包里收成表（`Widget:ChildrenOf` 是同一个坑的现成解）。
 local function FirstTexture(frame)
@@ -230,11 +288,26 @@ local function FirstTexture(frame)
     for i = 1, #regions do
         local region = regions[i]
         if IsObjectType(region, "Texture") then
-            local okG, tex = pcall(region.GetTexture, region)
-            if okG and tex ~= nil then return tex end
+            local asset = TextureAsset(region)
+            if asset ~= nil then return asset end
         end
     end
     return nil
+end
+
+--- 图标可能画在**子框**的纹理上（外框只是个热区）。往下一层找，最多看 8 个子框。
+--- 返回素材与来源（"自身" / "子框"），诊断里要能分清。
+local function IconAsset(frame)
+    local asset = FirstTexture(frame)
+    if asset ~= nil then return asset, "自身" end
+    if type(frame) ~= "table" or type(frame.GetChildren) ~= "function" then return nil, nil end
+    local ok, kids = pcall(function() return { frame:GetChildren() } end)
+    if not ok or type(kids) ~= "table" then return nil, nil end
+    for i = 1, math.min(#kids, 8) do
+        asset = FirstTexture(kids[i])
+        if asset ~= nil then return asset, "子框" end
+    end
+    return nil, nil
 end
 
 --- 宽高（机密数字交 `Secrets.Number` 折成 nil —— 这个客户端里尺寸会被标机密）。
@@ -264,7 +337,7 @@ local function LooksLikeIcon(frame, name, reasonOut)
     if not w or not h then return no("尺寸读不出") end
     if w < ICON_MIN or h < ICON_MIN then return no(("太小 %dx%d"):format(math.floor(w), math.floor(h))) end
     if w > ICON_MAX or h > ICON_MAX then return no(("太大 %dx%d"):format(math.floor(w), math.floor(h))) end
-    if not FirstTexture(frame) then return no("没有贴图") end
+    if IconAsset(frame) == nil then return no("没有贴图") end
     return true
 end
 
@@ -339,7 +412,7 @@ local function ScanTree(roots, out, seen)
                 local name = NameOf(frame)
                 if LooksLikeIcon(frame, name) then
                     out[#out + 1] = { frame = frame, label = LabelOf(frame, name),
-                        icon = FirstTexture(frame), slot = ClickSlot(frame) }
+                        icon = IconAsset(frame), slot = ClickSlot(frame) }
                 else
                     walk(frame, depth + 1)
                 end
@@ -381,7 +454,7 @@ local function ScanAllFrames(roots, out, seen)
                 if LooksLikeIcon(frame, name) then
                     seen[frame] = true
                     out[#out + 1] = { frame = frame, label = LabelOf(frame, name),
-                        icon = FirstTexture(frame), slot = ClickSlot(frame) }
+                        icon = IconAsset(frame), slot = ClickSlot(frame) }
                 end
             end
         end
@@ -1040,7 +1113,7 @@ function M:HandleCommand(rest)
                 width and tostring(math.floor(width + 0.5)) or "?",
                 height and tostring(math.floor(height + 0.5)) or "?",
                 okA and tostring(alpha) or "?",
-                item.icon and "有" or "无",
+                item.icon and ("有（" .. AssetKind(item.icon) .. "）") or "无",
                 tostring(item.slot),
                 tostring(suppressed[f] ~= nil)))
         end
