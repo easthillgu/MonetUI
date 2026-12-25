@@ -118,18 +118,78 @@ end
 -- 有一批插件（本机的 Questie / Polestar / DungeonMaster / WoWBridge / QuestChainTip / OpenMap …）
 -- 自己 `CreateFrame` 一颗按钮挂在小地图上，既不在 `LibDBIcon.objects` 里、也没进隔间注册表，
 -- 所以"按库名单收"永远收不到它们。这一路改成**看结构**：扫 `Minimap` / `MinimapCluster`
--- 的子框，凡是"有 OnClick 脚本、不是暴雪自己那几颗、也不是我们自己的"就算第三方图标。
+-- 的子树，凡是"能点、有贴图、尺寸像图标、不是暴雪自己那几颗、也不是我们自己的"就算第三方图标。
 -- 处理方式仍是"代理 + 压 alpha"：真框不搬、不 SetParent、不写它的字段（旁表记原值），
--- 只是 alpha 压到 0 + 关掉鼠标命中；点击由抽屉里的代理行转调 `frame:Click(鼠标键)`。
+-- 只是 alpha 压到 0 + 关掉鼠标命中；点击由抽屉里的代理行转调它自己的点击脚本。
+--
+-- 2026-12-25 报障「收纳里少了几个插件」，复核出原来那版的四个漏斗：
+--   ① 只看 `Minimap` / `MinimapCluster` 的**第一层直接子框**（`Walk` 不递归）——
+--      挂在 `MinimapBackdrop`、`MinimapContainer`、或者插件自己的小容器里的图标全漏；
+--   ② 必须是 `IsObjectType(frame,"Button")` 且脚本槽就叫 `OnClick` ——
+--      自绘成 `Frame` 里写 `OnMouseUp` 的那批（无障碍按钮/贴图式图标）全漏；
+--   ③ 只认"父级是小地图那两颗"的结构 —— 挂在 `UIParent` 上、只把锚点指到小地图的图标
+--      （不少插件这么写，因为不想被小地图的缩放/遮罩影响）一颗都扫不到；
+--   ④ 名字白名单只有 13 条，`QueueStatusButton` / `MicroMenu` 这类会被当成第三方收进来。
+-- 现在分成两趟：**近扫**（子树递归，够便宜，进 2 秒纠偏轮询）与**全扫**（`EnumerateFrames`
+-- 里按"锚点指向小地图"再捞一遍，贵，只在登录、开面板、`/mui minimapdrawer deep` 时跑）。
+--
+-- 收不到的判据一律给理由，`/mui minimapdrawer miss` 会逐颗印出来 —— 下次再报"少了插件"，
+-- 先看那行理由（没贴图 / 尺寸太大 / 没有点击脚本 / 认成暴雪），不用再猜。
 
 local BLIZZARD_MINIMAP = {
+    -- 缩放 / 罗盘 / 底图
     MinimapZoomIn = true, MinimapZoomOut = true, MinimapNorthTag = true,
+    Minimap = true, MinimapCluster = true, MinimapContainer = true,
+    MinimapBackdrop = true, MinimapBorder = true, MinimapBorderTop = true,
+    MinimapCompassTexture = true, MinimapCompassTextureUnderlay = true,
+    MinimapButtonFrame = true, MinimapIndicatorFrame = true,
+    -- 追踪 / 邮件 / 时钟 / 坐标 / 区域文字
     MiniMapTracking = true, MiniMapTrackingButton = true, MiniMapTrackingFrame = true,
-    MiniMapMailFrame = true, MiniMapMailIcon = true, GameTimeFrame = true,
+    MiniMapMailFrame = true, MiniMapMailIcon = true,
+    GameTimeFrame = true, TimeManagerClockButton = true,
+    ZoneTextButton = true, PlayerCoords = true, BorderTop = true,
+    -- 难度 / 制造订单 / 着陆页 / 活动链接 / 收纳
+    MiniMapInstanceDifficulty = true, GuildInstanceDifficulty = true,
+    MiniMapCraftingOrderFrame = true, MinimapInstanceDifficulty = true,
     ExpansionLandingPageMinimapButton = true, AddonCompartmentFrame = true,
-    MinimapBackdrop = true, MinimapBorder = true, MinimapCompassTexture = true,
-    MinimapButtonFrame = true, MinimapCluster = true, Minimap = true,
+    ExternalEventURLButton = true, StaticOverlayTexture = true,
+    -- 排队状态 / 微型菜单（这两颗我们自己画，别当第三方收）
+    QueueStatusButton = true, QueueStatusFrame = true, MicroMenu = true,
+    IndicatorFrame = true,
+    -- 1.60 实际框名（framexml-source/Blizzard_Minimap 里核出来的）
+    MinimapZoneText = true, MinimapMailFrame = true,
+    MiniMapCraftingOrderIcon = true,
 }
+
+--- "别收进来"的强判据（**不含**小地图那四棵根）：无名框挂在它们下面就算暴雪自带的子件。
+--- 根级不能进来 —— LibDBIcon / Questie 那批就是小地图的直接子框，排掉等于把整个功能废掉。
+local BLIZZARD_STRICT = {
+    AddonCompartmentFrame = true, GameTimeFrame = true, TimeManagerClockButton = true,
+    ExternalEventURLButton = true, StaticOverlayTexture = true,
+    MiniMapMailFrame = true, MiniMapMailIcon = true, MinimapMailFrame = true,
+    MiniMapCraftingOrderFrame = true, MiniMapCraftingOrderIcon = true,
+    MiniMapInstanceDifficulty = true, GuildInstanceDifficulty = true,
+    MinimapInstanceDifficulty = true, IndicatorFrame = true,
+    ExpansionLandingPageMinimapButton = true, QueueStatusButton = true,
+    MinimapZoneText = true, ZoneTextButton = true, PlayerCoords = true,
+    MinimapCompassTexture = true, MinimapCompassTextureUnderlay = true,
+    MinimapBorder = true, MinimapBorderTop = true, BorderTop = true,
+}
+
+--- 无名框往上两层的父框名（暴雪的子件很多没有名字，只能看它挂在谁身上）。
+--- 自带 `GetName` 的 pcall（不借 `NameOf`：它就定义在这张表下面，写在这里会变成全局 nil）。
+local function BlizzardParent(frame)
+    local node = frame
+    for _ = 1, 2 do
+        if type(node) ~= "table" or type(node.GetParent) ~= "function" then return false end
+        local ok, parent = pcall(node.GetParent, node)
+        if not ok or type(parent) ~= "table" then return false end
+        local okN, name = pcall(parent.GetName, parent)
+        if okN and type(name) == "string" and BLIZZARD_STRICT[name] then return true end
+        node = parent
+    end
+    return false
+end
 
 local function NameOf(frame)
     if type(frame) ~= "table" or type(frame.GetName) ~= "function" then return nil end
@@ -145,16 +205,27 @@ local function IsObjectType(frame, kind)
     return Secrets.Bool(value, false)
 end
 
-local function HasOnClick(frame)
-    if type(frame) ~= "table" or type(frame.GetScript) ~= "function" then return false end
-    local ok, fn = pcall(frame.GetScript, frame, "OnClick")
-    return ok and type(fn) == "function"
+--- 这颗框上"能点"的脚本槽。`Button` 用 `OnClick`，自绘成 `Frame` 的图标常写 `OnMouseUp`。
+--- 返回槽名，取不到返回 nil。
+local function ClickSlot(frame)
+    if type(frame) ~= "table" or type(frame.GetScript) ~= "function" then return nil end
+    local _, fn
+    local ok
+    ok, fn = pcall(frame.GetScript, frame, "OnClick")
+    if ok and type(fn) == "function" then return "OnClick" end
+    ok, fn = pcall(frame.GetScript, frame, "OnMouseUp")
+    if ok and type(fn) == "function" then return "OnMouseUp" end
+    ok, fn = pcall(frame.GetScript, frame, "OnMouseDown")
+    if ok and type(fn) == "function" then return "OnMouseDown" end
+    return nil
 end
 
 --- 框上第一张有贴图的纹理（图标按钮都是这么画的）。只取路径，不持有别人的纹理对象。
+--- `GetRegions` 是**多返回值**：`pcall(frame.GetRegions, frame)` 只能接到第一张，`#` 一个 userdata
+--- 会抛或给 0 —— 必须先在闭包里收成表（`Widget:ChildrenOf` 是同一个坑的现成解）。
 local function FirstTexture(frame)
     if type(frame) ~= "table" or type(frame.GetRegions) ~= "function" then return nil end
-    local ok, regions = pcall(frame.GetRegions, frame)
+    local ok, regions = pcall(function() return { frame:GetRegions() } end)
     if not ok or type(regions) ~= "table" then return nil end
     for i = 1, #regions do
         local region = regions[i]
@@ -164,6 +235,176 @@ local function FirstTexture(frame)
         end
     end
     return nil
+end
+
+--- 宽高（机密数字交 `Secrets.Number` 折成 nil —— 这个客户端里尺寸会被标机密）。
+local function SizeOf(frame)
+    local okW, w = pcall(frame.GetWidth, frame)
+    local okH, h = pcall(frame.GetHeight, frame)
+    return okW and Secrets.Number(w) or nil, okH and Secrets.Number(h) or nil
+end
+
+local ICON_MIN, ICON_MAX = 6, 96
+
+--- 判"这颗像不像第三方小地图图标"。返回 ok, 理由（理由是给 `miss` 诊断用的）。
+local function LooksLikeIcon(frame, name, reasonOut)
+    local function no(why)
+        if reasonOut then reasonOut.why = why end
+        return false
+    end
+    if type(frame) ~= "table" then return no("不是框") end
+    if name then
+        if BLIZZARD_MINIMAP[name] then return no("暴雪自带") end
+        if name:find("^LibDBIcon") or name:find("^MonetUI") then return no("我们自己/库") end
+    elseif BlizzardParent(frame) then
+        return no("暴雪自带的子件")
+    end
+    if not ClickSlot(frame) then return no("没有点击脚本") end
+    local w, h = SizeOf(frame)
+    if not w or not h then return no("尺寸读不出") end
+    if w < ICON_MIN or h < ICON_MIN then return no(("太小 %dx%d"):format(math.floor(w), math.floor(h))) end
+    if w > ICON_MAX or h > ICON_MAX then return no(("太大 %dx%d"):format(math.floor(w), math.floor(h))) end
+    if not FirstTexture(frame) then return no("没有贴图") end
+    return true
+end
+
+--- 名字取不到时给个能认出来的标签：父框名 + 按钮。
+local function LabelOf(frame, name)
+    if name then return name end
+    local ok, parent = pcall(frame.GetParent, frame)
+    if ok and type(parent) == "table" then
+        local pname = NameOf(parent)
+        if pname then return pname .. " 的按钮" end
+    end
+    return "插件按钮"
+end
+
+--- 替我们点一下别人的图标。`Button` 走 C 侧 `Click`（会跑完整 OnClick + 自身状态机）；
+--- 自绘成 `Frame` 的没有 `Click`，按它自己挂的脚本槽直接调 `OnMouseUp(frame, 鼠标键)`。
+--- 两条都是"代点"，不搬框、不写别人的字段。
+local function InvokeIcon(frame, slot, mouseButton)
+    mouseButton = mouseButton or "LeftButton"
+    if type(frame.Click) == "function" then
+        local ok = pcall(frame.Click, frame, mouseButton)
+        if ok then return true end
+    end
+    if type(frame.GetScript) == "function" then
+        local slots = { slot, "OnMouseUp", "OnClick" }
+        for i = 1, #slots do
+            local name = slots[i]
+            if name then
+                local ok, fn = pcall(frame.GetScript, frame, name)
+                if ok and type(fn) == "function" then
+                    local okCall, err = pcall(fn, frame, mouseButton)
+                    if okCall then return true end
+                    return false, err
+                end
+            end
+        end
+    end
+    return false, "这颗图标没有可用的点击脚本"
+end
+
+--- 小地图那几棵根：近扫从这里下去。
+local function MapRoots()
+    local t = {}
+    local minimap = _G.Minimap
+    if minimap then t[#t + 1] = minimap end
+    local cluster = _G.MinimapCluster
+    if cluster then t[#t + 1] = cluster end
+    -- 老的 `MinimapBackdrop` / 容器级按钮：拿得到就一起走（拿不到不影响）。
+    local backdrop = _G.MinimapBackdrop
+    if backdrop then t[#t + 1] = backdrop end
+    local container = cluster and cluster.MinimapContainer
+    if container then t[#t + 1] = container end
+    return t
+end
+
+local SCAN_DEPTH = 4
+local SCAN_NODES = 800
+
+--- 近扫：小地图子树里递归找（不靠名字，靠"能点 + 有贴图 + 尺寸像图标"）。
+--- 命中一颗就不再往下钻它的子树（避免"外框 + 内按钮"算两条）。
+local function ScanTree(roots, out, seen)
+    local nodes = 0
+    local function walk(node, depth)
+        if depth > SCAN_DEPTH or nodes > SCAN_NODES then return end
+        local ok, kids = Widget:ChildrenOf(node)
+        if not ok or type(kids) ~= "table" then return end
+        for i = 1, #kids do
+            local frame = kids[i]
+            if type(frame) == "table" and not seen[frame] then
+                seen[frame] = true
+                nodes = nodes + 1
+                local name = NameOf(frame)
+                if LooksLikeIcon(frame, name) then
+                    out[#out + 1] = { frame = frame, label = LabelOf(frame, name),
+                        icon = FirstTexture(frame), slot = ClickSlot(frame) }
+                else
+                    walk(frame, depth + 1)
+                end
+            end
+        end
+    end
+    for i = 1, #roots do walk(roots[i], 1) end
+end
+
+--- 这颗框的锚点是不是指着小地图那几棵根（对象比较，不靠名字）。
+local function AnchoredToMap(frame, roots)
+    if type(frame) ~= "table" or type(frame.GetNumPoints) ~= "function" then return false end
+    local okN, count = pcall(frame.GetNumPoints, frame)
+    if not okN then return false end
+    count = Secrets.Number(count) or 0
+    if count <= 0 then return false end
+    for i = 1, math.min(count, 4) do
+        local ok, _, relTo = pcall(frame.GetPoint, frame, i)
+        if ok and type(relTo) == "table" then
+            for j = 1, #roots do
+                if roots[j] == relTo then return true end
+            end
+        end
+    end
+    return false
+end
+
+--- 全扫：`EnumerateFrames` 里再捞一遍"父级不是小地图、锚点却指着小地图"的图标。
+--- 比近扫贵一个数量级（本客户端约 1.5 万个框），所以只在登录 / 开面板 / 手工 `deep` 时跑。
+local function ScanAllFrames(roots, out, seen)
+    if type(_G.EnumerateFrames) ~= "function" then return end
+    local frame = _G.EnumerateFrames()
+    local guard = 0
+    while frame and guard < 60000 do
+        guard = guard + 1
+        if type(frame) == "table" and not seen[frame] and Widget:Readable(frame) then
+            if AnchoredToMap(frame, roots) then
+                local name = NameOf(frame)
+                if LooksLikeIcon(frame, name) then
+                    seen[frame] = true
+                    out[#out + 1] = { frame = frame, label = LabelOf(frame, name),
+                        icon = FirstTexture(frame), slot = ClickSlot(frame) }
+                end
+            end
+        end
+        frame = _G.EnumerateFrames(frame)
+    end
+end
+
+--- 扫小地图上的第三方按钮。`visibleOnly` 为真时只收"当前显示着"的（代理列表要这些）；
+--- `deep` 为真时补一遍全界面（按锚点判定）。
+local function ScanScattered(visibleOnly, deep)
+    local out = {}
+    local seen = {}
+    local roots = MapRoots()
+    ScanTree(roots, out, seen)
+    if deep then ScanAllFrames(roots, out, seen) end
+    if not visibleOnly then return out end
+    local shown = {}
+    for i = 1, #out do
+        local frame = out[i].frame
+        local okS, value = pcall(frame.IsShown, frame)
+        if okS and Secrets.Bool(value, false) then shown[#shown + 1] = out[i] end
+    end
+    return shown
 end
 
 -- 以框为弱键的旁表：不往别人的框上写字段（本仓硬规矩），也不让这张表拦住它们被回收。
@@ -196,59 +437,81 @@ local function RestoreScattered()
 end
 
 --- 扫小地图上的第三方按钮。`visibleOnly` 为真时只收"当前显示着"的（代理列表要这些）。
-local function ScanScattered(visibleOnly)
-    local out = {}
-    local seen = {}
-    local function Walk(parent)
-        if type(parent) ~= "table" or type(parent.GetChildren) ~= "function" then return end
-        local ok, kids = pcall(parent.GetChildren, parent)
-        if not ok or type(kids) ~= "table" then return end
+--- 诊断用：把"看着像小地图图标"的框全捞出来，连同"收没收 / 为什么没收"。
+--- 判据与 `ScanScattered` 同一套（近扫子树 + 全界面按锚点），只多记拒绝理由。
+local function ScanReport()
+    local rows, seen = {}, {}
+    local roots = MapRoots()
+    local function consider(frame, fromTree)
+        if type(frame) ~= "table" or seen[frame] then return end
+        seen[frame] = true
+        local name = NameOf(frame)
+        local why = {}
+        local ok = LooksLikeIcon(frame, name, why)
+        local slot = ClickSlot(frame)
+        -- 连点击脚本都没有的（纯贴图 / 文字）不进报告，否则全是噪声。
+        if not ok and not slot then return end
+        rows[#rows + 1] = {
+            frame = frame,
+            name = name or LabelOf(frame, nil),
+            ok = ok,
+            why = why.why,
+            fromTree = fromTree,
+            anchored = AnchoredToMap(frame, roots),
+            slot = slot,
+        }
+    end
+    local function walk(node, depth)
+        if depth > SCAN_DEPTH + 1 then return end
+        local okKids, kids = Widget:ChildrenOf(node)
+        if not okKids or type(kids) ~= "table" then return end
         for i = 1, #kids do
             local frame = kids[i]
             if type(frame) == "table" and not seen[frame] then
-                seen[frame] = true
-                local name = NameOf(frame)
-                local ours = name and name:find("^MonetUI") ~= nil
-                if not ours and not (name and BLIZZARD_MINIMAP[name])
-                    and IsObjectType(frame, "Button") and HasOnClick(frame) then
-                    local shown = true
-                    if visibleOnly then
-                        local okS, value = pcall(frame.IsShown, frame)
-                        shown = okS and Secrets.Bool(value, false) or false
-                    end
-                    if shown then
-                        out[#out + 1] = {
-                            frame = frame,
-                            label = name or "插件按钮",
-                            icon = FirstTexture(frame),
-                        }
-                    end
-                end
+                consider(frame, true)
+                walk(frame, depth + 1)
             end
         end
     end
-    Walk(_G.Minimap)
-    Walk(_G.MinimapCluster)
-    return out
+    for i = 1, #roots do walk(roots[i], 1) end
+    if type(_G.EnumerateFrames) == "function" then
+        local frame = _G.EnumerateFrames()
+        local guard = 0
+        while frame and guard < 60000 do
+            guard = guard + 1
+            if type(frame) == "table" and not seen[frame] and Widget:Readable(frame)
+                and AnchoredToMap(frame, roots) then
+                consider(frame, false)
+            end
+            frame = _G.EnumerateFrames(frame)
+        end
+    end
+    return rows
 end
 
 local suppressSubId
+local deepTick = 0
 
 local function ScatterOn()
     return DB().drawerScatter ~= false
 end
 
-local function SuppressTick()
+local function SuppressTick(deep)
     if not On() then return end
     -- 入口（把自己盖到暴雪收纳按钮上）也要在这里纠一次：那个框可能被换对象/搬位置。
     if AnchorTick then AnchorTick() end
     if not ScatterOn() then return end
-    local list = ScanScattered(false)
+    -- 全扫贵一个数量级：登录那次跑一遍，之后每 15 拍（约 30 秒）补一遍。
+    deepTick = deepTick + 1
+    if deep == nil and deepTick % 15 == 0 then deep = true end
+    -- 战斗中不跑全扫（`EnumerateFrames` 一万多个框，宁可等脱战那一拍再补）。
+    if deep and type(InCombatLockdown) == "function" and InCombatLockdown() then deep = false end
+    local list = ScanScattered(false, deep)
     for i = 1, #list do SuppressScattered(list[i].frame) end
 end
 
 local function StartSuppress()
-    SuppressTick()
+    SuppressTick(true)
     if not suppressSubId then
         -- 插件迟建按钮、或者它自己 Refresh 又把图标亮回来，都靠这条低频轮询纠回（只遍历子框，很便宜）。
         suppressSubId = Scheduler:Every(2000, SuppressTick, "小地图:抽屉散落图标")
@@ -256,6 +519,7 @@ local function StartSuppress()
 end
 
 local function StopSuppress()
+    deepTick = 0
     if suppressSubId then
         Scheduler:Unregister(suppressSubId)
         suppressSubId = nil
@@ -317,24 +581,27 @@ local function Collect()
         end
     end
 
-    -- 散落在小地图上的第三方按钮：标签就是框名（无名时给个序号），图标取它自己的贴图。
-    local scatter = ScanScattered(false)
+    -- 散落在小地图上的第三方按钮：标签取框名（无名时用父框名），图标取它自己的贴图。
+    -- 开面板时走全扫 —— 挂在 UIParent / 插件自有容器上、只用锚点指着小地图的那批才收得到。
+    local scatter = ScanScattered(false, true)
     for i = 1, #scatter do
         local item = scatter[i]
         local label = item.label
-        if seen[label] then label = label .. " #" .. i end
-        if not seen[label] then
-            seen[label] = true
-            out[#out + 1] = {
-                label = label,
-                icon = item.icon,
-                tip = nil,
-                call = function(_, mouseButton)
-                    -- 真按钮是别人的框：不搬它，只让客户端替我们点一下（C 侧 Click 会走它自己的 OnClick）。
-                    return item.frame:Click(mouseButton)
-                end,
-            }
+        local n = 2
+        while seen[label] do
+            label = item.label .. " #" .. n
+            n = n + 1
         end
+        seen[label] = true
+        out[#out + 1] = {
+            label = label,
+            icon = item.icon,
+            tip = nil,
+            call = function(_, mouseButton)
+                -- 真按钮是别人的框：不搬它，只让客户端替我们点一下。
+                return InvokeIcon(item.frame, item.slot, mouseButton)
+            end,
+        }
     end
 
     table.sort(out, function(a, b) return tostring(a.label) < tostring(b.label) end)
@@ -667,6 +934,49 @@ function M:HandleCommand(rest)
         ns:Print(("触发 #%d %s：%s"):format(index, tostring(entry.label), ok and "已调用" or tostring(err)))
         return true
     end
+    -- `deep`：立刻跑一遍全扫 + 压制（不用重登就能把挂在 UIParent 上的图标收进来）。
+    if sub == "deep" then
+        deepTick = 14   -- 让下一拍也顺带全扫
+        local list = ScanScattered(false, true)
+        for i = 1, #list do SuppressScattered(list[i].frame) end
+        ns:Print(("全扫完成：小地图周围共 %d 颗第三方图标，已全部压掉。"):format(#list))
+        return true
+    end
+    -- `miss`：诊断"为什么那颗插件没被收进来"。两档分开印：
+    --   · 疑似漏收 = 按**名字**判掉的那几条（暴雪 / 我们自己）—— 名字判据才会错；
+    --   · 已排除   = 按尺寸 / 贴图 / 子件判掉的（判据明确，只是想让你看见它被看见了）。
+    if sub == "miss" then
+        local rows = ScanReport()
+        local okCount, suspect, excluded, shownExcluded = 0, 0, 0, 0
+        local function nameBased(why)
+            return why == "暴雪自带" or why == "我们自己/库" or why == "暴雪自带的子件"
+        end
+        for i = 1, #rows do
+            local r = rows[i]
+            if r.ok then
+                okCount = okCount + 1
+            elseif nameBased(r.why) then
+                suspect = suspect + 1
+                ns:Print(("  ✗ %s · 按名字判掉了（%s）· 来源=%s · 槽=%s —— 如果它其实是你的插件图标，报这一行"):format(
+                    tostring(r.name), tostring(r.why),
+                    r.fromTree and "小地图子树" or "全界面", tostring(r.slot)))
+            else
+                excluded = excluded + 1
+                if shownExcluded < 20 then
+                    shownExcluded = shownExcluded + 1
+                    ns:Print(("  · %s · 已排除：%s · 来源=%s"):format(
+                        tostring(r.name), tostring(r.why),
+                        r.fromTree and "小地图子树" or "全界面"))
+                end
+            end
+        end
+        ns:Print(("诊断：小地图周围共 %d 颗像图标的框 —— 收进来 %d 颗，按名字判掉 %d 颗，按尺寸/贴图排除 %d 颗。"):format(
+            #rows, okCount, suspect, excluded))
+        if suspect == 0 then
+            ns:Print("  没有疑似漏收：按名字判掉的 0 颗。")
+        end
+        return true
+    end
     if sub ~= "" and sub ~= "probe" and sub ~= "diag" and sub ~= "scan" then return false end
     local lib = LibDBIcon()
     local count = 0
@@ -676,7 +986,7 @@ function M:HandleCommand(rest)
     local frame = CompartmentFrame()
     local regs = frame and frame.registeredAddons
     local regCount = type(regs) == "table" and #regs or 0
-    local scatter = ScanScattered(false)
+    local scatter = ScanScattered(false, true)
     local entryState
     if overlay and overlay:IsShown() then
         entryState = "收纳按钮上（合并）"
@@ -716,22 +1026,22 @@ function M:HandleCommand(rest)
     -- `scan`：把扫到的散落按钮逐颗印出来（判据：我们是否会把它压掉 + 它现在的可见性）。
     if sub == "scan" then
         if #scatter == 0 then
-            ns:Print("  散落按钮：一颗都没扫到（Minimap / MinimapCluster 的子框里没有带 OnClick 的第三方按钮）。")
+            ns:Print("  散落按钮：一颗都没扫到（小地图子树 + 全界面锚点都没找到能点的图标）。")
         end
         for i = 1, #scatter do
             local item = scatter[i]
             local f = item.frame
             local okS, shown = pcall(f.IsShown, f)
-            local okZ, width = pcall(f.GetWidth, f)
-            local okZ2, height = pcall(f.GetHeight, f)
+            local width, height = SizeOf(f)
             local okA, alpha = pcall(f.GetAlpha, f)
-            ns:Print(("  %d. %s · 显示=%s · 尺寸=%sx%s · alpha=%s · 图标=%s · 已压=%s"):format(
+            ns:Print(("  %d. %s · 显示=%s · 尺寸=%sx%s · alpha=%s · 图标=%s · 槽=%s · 已压=%s"):format(
                 i, item.label,
                 okS and tostring(Secrets.Bool(shown, false)) or "读不出",
-                okZ and tostring(math.floor(width + 0.5)) or "?",
-                okZ2 and tostring(math.floor(height + 0.5)) or "?",
+                width and tostring(math.floor(width + 0.5)) or "?",
+                height and tostring(math.floor(height + 0.5)) or "?",
                 okA and tostring(alpha) or "?",
                 item.icon and "有" or "无",
+                tostring(item.slot),
                 tostring(suppressed[f] ~= nil)))
         end
     end

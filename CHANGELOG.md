@@ -3,6 +3,10 @@
 This file is used verbatim as the CurseForge release changelog (see `.pkgmeta`).
 Update the top section before tagging a new release.
 
+## Unreleased
+
+- Minimap drawer: the scattered-icon collector now walks the whole minimap subtree (four levels, `MinimapBackdrop` / `MinimapContainer` included) and adds a full-screen pass that catches icons parented to `UIParent` or to their own holder and only anchored to the minimap — that pass runs at login, on opening the panel and every ~30 s (never in combat), so addons that build their button late are picked up too. `Frame` icons that only carry `OnMouseUp` are accepted, and clicking them invokes their own script slot instead of assuming `Button:Click`. The Blizzard skip list covers the real 1.60 frame names (`MinimapZoneText`, `QueueStatusButton`, `MicroMenu`, unnamed children of Blizzard parents), and `GetRegions` is now captured as a table — the previous `pcall(frame.GetRegions, frame)` only ever saw the first region, so every scattered entry fell back to the question-mark icon. New probes: `/mui minimapdrawer miss` (why a given icon was not collected) and `/mui minimapdrawer deep` (force a full pass without relogging), with `tools/test-minimap-drawer.lua` covering the four cases that used to be dropped.
+
 ## 0.16.0 (2026-12-24)
 
 - GroupFrames: party and raid frames now share one code path on our own buttons, with class-coloured bars, debuffs, ready check and raid marks. Blizzard group frames are parked by reparenting and their default-anchor funnel is intercepted, with a one-second geometry re-press and ghost-frame guard.
