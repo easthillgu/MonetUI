@@ -48,14 +48,22 @@ local DEFAULTS = {
     -- 模块默认开关由 Utils/ModuleDefs.lua 在加载期投影进来（唯一来源）；
     -- 不要再在这里手写第二份名单，漏一项就会回到 "nil 当开" 的隐式默认。
     modules = {},
-    -- 聊天刷屏过滤（Modules/Chat/Chat.lua）：总开关 + 三类过滤器 + 玩家自定义屏蔽词（/mui chat spam add <词>）。
+    -- 聊天（Modules/Chat/Chat.lua）：刷屏过滤（总开关 + 分类开关 + 自定义词/白名单）
+    -- 与 Andromeda 对齐的聊天增强（网址链接 / 角色图标 / Tab 切频道 / Alt 邀请 / 拾取过滤）。
     chat = {
         positions = {},
         spamFilter = true,
         filterSystem = true,
         filterRepeat = true,
         filterKeywords = true,
+        filterAddonSpam = true,
+        filterLoot = true,
         spamWords = {},
+        spamWhite = {},
+        linkUrl = true,
+        roleIcon = true,
+        tabSwitch = true,
+        altInvite = true,
     },
     -- 小地图插件收纳（Modules/Minimap/Buttons.lua）：我们往 `AddonCompartmentFrame` 里
     -- **替插件补登记**的那些名字。`AddButtonToCompartment` 会把 `showInCompartment` 写进

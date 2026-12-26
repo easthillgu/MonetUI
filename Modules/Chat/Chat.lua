@@ -11,6 +11,7 @@ local ADDON_NAME, ns = ...
 
 local M = {}
 local EventBus, Secrets, Scheduler = ns.EventBus, ns.Secrets, ns.Scheduler
+local Color, Media = ns.Color, ns.Media
 
 local HOME = _G.LE_PARTY_CATEGORY_HOME or 1
 local INSTANCE = _G.LE_PARTY_CATEGORY_INSTANCE or 2
@@ -19,9 +20,18 @@ local INSTANCE = _G.LE_PARTY_CATEGORY_INSTANCE or 2
 -- 会把所有自定义频道判掉、这本名单一直是空的（而且零报错）；真正的取值在 `Enum.ChatChannelType.Custom = 1`。
 local CUSTOM_CHANNEL = _G.Enum and _G.Enum.ChatChannelType and _G.Enum.ChatChannelType.Custom or 1
 
+--- 聊天模块的存档子表（`MonetUIDB.chat`）。放最前面：下面几段（细条 / 过滤 / 增强 / 样式）都读它。
+local function ChatDB()
+    local db = ns:DB()
+    if type(db) ~= "table" then return {} end
+    if type(db.chat) ~= "table" then db.chat = {} end
+    return db.chat
+end
+
 local EVENTS = {
     "CHANNEL_UI_UPDATE", "CHANNEL_FLAGS_UPDATED", "GROUP_ROSTER_UPDATE",
     "RAID_ROSTER_UPDATE", "PLAYER_GUILD_UPDATE", "PLAYER_ENTERING_WORLD",
+    "UPDATE_CHAT_WINDOWS",
 }
 
 local frame = nil
@@ -30,6 +40,13 @@ local active = false
 -- 前向声明：`Render()`（在本文件靠前处）也要调它；直接写成后面的 `local function`
 -- 会让 Render 里的名字解析成全局 nil（AGENTS「静态闸门抓不到」那条）。
 local FollowWidth
+
+--- 模块内增强开关：默认开启，只有显式写成 false 才关。
+--- ⚠ 必须放在 `local active` 之后：写在前面的话 `active` 会解析成全局 nil，开关永远读成"关"。
+local function ChatOn(key)
+    if not active then return false end
+    return ChatDB()[key] ~= false
+end
 
 local function ReadText(value)
     if type(value) ~= "string" or not Secrets.CanRead(value) then return nil end
@@ -163,14 +180,32 @@ local function NativeAttr(name)
     return ReadText(value)
 end
 
+--- 输入框的频道号（`channelTarget` 属性：可能是数字 localID，也可能是频道名 —— 见 1.60
+--- ChatFrameEditBox.lua `GetChannelTarget`）。`channel` 是旧版写错的键（暴雪只认 `channelTarget`）。
+local function NativeChannelID()
+    local eb = NativeEditBox()
+    if not eb then return nil end
+    local ok, value = pcall(eb.GetAttribute, eb, "channelTarget")
+    if not ok or value == nil then return nil end
+    local okNum, id = pcall(tonumber, value)
+    if okNum and type(id) == "number" and id > 0 then return id end
+    local name = ReadText(value)
+    if not name then return nil end
+    local resolve = _G.GetChannelName
+    if type(resolve) ~= "function" then return nil end
+    local ok2, resolved = pcall(resolve, name)
+    if ok2 and type(resolved) == "number" and resolved > 0 then return resolved end
+    return nil
+end
+
 --- 客户端输入框此刻的目标；读不到就按「说」。细条高亮照它画，玩家用 Tab 换频道、`/p` 之类也能跟上。
 local function NativeTarget()
     local chatType = NativeAttr("chatType")
     if not chatType then return BY_KEY.SAY end
     if chatType == "CHANNEL" then
-        local name = NativeAttr("channel")
+        local id = NativeChannelID()
         for _, channel in ipairs(customChannels) do
-            if name and channel.name == name then return channel end
+            if id and channel.localID == id then return channel end
         end
         return BY_KEY.SAY
     end
@@ -269,19 +304,31 @@ local function Render()
     FollowWidth()
 end
 
+--- 重画输入框左侧那枚频道抬头（`[说]/[队]…`）。只是显示刷新，pcall 兜住；不碰任何安全状态。
+local function RefreshHeader(eb)
+    eb = eb or NativeEditBox()
+    if not eb then return end
+    local fn = _G.ChatEdit_UpdateHeader
+    if type(fn) == "function" then pcall(fn, eb); return end
+    if type(eb.UpdateHeader) == "function" then pcall(eb.UpdateHeader, eb) end
+end
+
 --- 点格子 = 把客户端输入框切到这一格并聚焦（只写属性，不调暴雪的 Lua）。
 local function ApplySlot(slot)
     local eb = NativeEditBox()
     local target = SlotTarget(slot)
     if not eb or not target then return end
     pcall(eb.SetAttribute, eb, "chatType", target.chatType)
+    pcall(eb.SetAttribute, eb, "channel", nil) -- 旧版写错的键（暴雪只认 channelTarget），清掉
     if target.chatType == "CHANNEL" then
-        pcall(eb.SetAttribute, eb, "channel", target.name)
+        -- 1.60 ChatFrameEditBox.lua：`channelTarget` 可以是频道号或频道名，按 localID 写最稳。
+        pcall(eb.SetAttribute, eb, "channelTarget", target.localID or target.name)
     else
-        pcall(eb.SetAttribute, eb, "channel", nil)
+        pcall(eb.SetAttribute, eb, "channelTarget", nil)
     end
     pcall(eb.Show, eb)
     pcall(eb.SetFocus, eb)
+    RefreshHeader(eb)
     if target.chatType == "WHISPER" then
         local ok, text = pcall(eb.GetText, eb)
         if ok and (ReadText(text) or "") == "" then
@@ -355,14 +402,13 @@ local SPAM_URL_HINTS = { "http://", "https://", "www.", ".com", ".cn" }
 local REPEAT_WINDOW = 60          -- 同一发送者同频道重复同一句的判重窗口（秒）
 local repeatSeen = {}             -- "sender\0channel" -> { text, at }
 local repeatCount = 0
+local ECF_WINDOW = 30             -- 近似判重每个发送者保留的最近行数（对齐 Andromeda ECF 的 30 行）
+local ECF_RATIO = 0.1             -- 归一化编辑距离阈值：diff / 长度 <= 0.1 视为同一句刷屏
+local ECF_MIN_LEN = 10            -- 太短的句子不做近似比较（"1""哈哈" 之间容易被误判）
+local ECF_MAX_LEN = 240           -- 超长文本直接跳近似比较（不值得花 CPU）
+local ecfSeen = {}                -- "sender\0channel" -> { {text, at}, ... }
+local ecfCount = 0
 local filtersBound = false
-
-local function ChatDB()
-    local db = ns:DB()
-    if type(db) ~= "table" then return {} end
-    if type(db.chat) ~= "table" then db.chat = {} end
-    return db.chat
-end
 
 --- 刷屏过滤总开关 + 分类开关（默认全开：只有显式写成 false 才关）。
 local function FilterOn(key)
@@ -396,6 +442,69 @@ local function IsOwnSender(sender)
     return false
 end
 
+--- 去掉文本里的贴图 / 着色 / 超链接包装，只留"看得见的字"（供判重、近似比较、白名单匹配用）。
+--- 刷屏机器人常靠「换个颜色码 / 加点空格符号」躲判重，归一化之后才比得出来。
+local function PlainText(text)
+    local s = text
+    s = string.gsub(s, "|A.-|a", "")
+    s = string.gsub(s, "|T.-|t", "")
+    s = string.gsub(s, "|H.-|h(.-)|h", "%1")
+    s = string.gsub(s, "|c%x%x%x%x%x%x%x%x", "")
+    s = string.gsub(s, "|r", "")
+    s = string.gsub(s, "|n", " ")
+    s = string.gsub(s, "%s+", "")
+    s = string.gsub(s, "[%p%c]", "")
+    return s
+end
+
+-- 编辑距离用的两行缓冲（模块级复用，避免每条消息都新建 O(n*m) 的表）。
+local ECF_ROW_A, ECF_ROW_B = {}, {}
+
+--- 带上限的 Levenshtein 距离：超过 limit 或超长就返回 nil（省得把整张矩阵算完）。
+local function EditDistanceBounded(a, b, limit)
+    local la, lb = #a, #b
+    if la == 0 then return lb <= limit and lb or nil end
+    if lb == 0 then return la <= limit and la or nil end
+    if la > ECF_MAX_LEN or lb > ECF_MAX_LEN then return nil end
+    local prev, cur = ECF_ROW_A, ECF_ROW_B
+    for j = 0, lb do prev[j] = j end
+    for i = 1, la do
+        cur[0] = i
+        local ca = string.byte(a, i)
+        local rowMin = i
+        for j = 1, lb do
+            local cost = (ca == string.byte(b, j)) and 0 or 1
+            local v = prev[j] + 1
+            local ins = cur[j - 1] + 1
+            if ins < v then v = ins end
+            local sub = prev[j - 1] + cost
+            if sub < v then v = sub end
+            cur[j] = v
+            if v < rowMin then rowMin = v end
+        end
+        if rowMin > limit then return nil end
+        for j = 0, lb do prev[j] = cur[j] end
+    end
+    return prev[lb] <= limit and prev[lb] or nil
+end
+
+--- 白名单：文本（原样或归一化后）含其中任意词就当正常发言，跳过关键词 / 近似判重。
+local function IsWhitelisted(lowered, plain)
+    local white = ChatDB().spamWhite
+    if type(white) ~= "table" then return false end
+    for i = 1, #white do
+        local word = white[i]
+        if type(word) == "string" and word ~= "" then
+            local lw = string.lower(word)
+            if string.find(lowered, lw, 1, true)
+                or (plain ~= "" and string.find(plain, lw, 1, true)) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 --- CHAT_MSG_CHANNEL / CHAT_MSG_YELL 共用：(chatFrame, event, text, sender, language, channel)
 local function PlayerSpamFilter(_, event, text, sender, _, channel)
     if not active then return end
@@ -404,24 +513,70 @@ local function PlayerSpamFilter(_, event, text, sender, _, channel)
     if IsOwnSender(sender) then return end
 
     local lowered = string.lower(text)
+    local plain = PlainText(lowered)
+    local whitelisted = IsWhitelisted(lowered, plain)
+    local key = sender .. "\0" .. tostring(channel or event)
+    local now = (type(_G.GetTime) == "function" and _G.GetTime()) or 0
 
     if FilterOn("filterRepeat") then
         if repeatCount > 200 then
             repeatSeen = {}
             repeatCount = 0
         end
-        local key = sender .. "\0" .. tostring(channel or event)
+        if ecfCount > 300 then
+            ecfSeen = {}
+            ecfCount = 0
+        end
         local prev = repeatSeen[key]
-        local now = (type(_G.GetTime) == "function" and _G.GetTime()) or 0
         if prev and prev.text == lowered and (now - prev.at) <= REPEAT_WINDOW then
             prev.at = now
             return true
+        end
+        -- 近似判重（Andromeda ECF 口径）：同发送者、同频道、最近 30 行里跟哪行太像就当重复刷屏。
+        if not whitelisted and #plain >= ECF_MIN_LEN then
+            local list = ecfSeen[key]
+            if not list then
+                list = {}
+                ecfSeen[key] = list
+                ecfCount = ecfCount + 1
+            end
+            local fresh, kept = {}, 0
+            for i = 1, #list do
+                if now - list[i].at <= REPEAT_WINDOW then
+                    kept = kept + 1
+                    fresh[kept] = list[i]
+                end
+            end
+            list = fresh
+            ecfSeen[key] = list
+            local limit = math.floor(ECF_RATIO * #plain + 0.5)
+            local hit = false
+            for i = 1, #list do
+                local other = list[i].text
+                if math.abs(#other - #plain) <= limit then
+                    if EditDistanceBounded(plain, other, limit) then
+                        hit = true
+                        break
+                    end
+                end
+            end
+            if hit then
+                for j = #list, 1, -1 do
+                    if list[j].text == plain then table.remove(list, j) end
+                end
+                list[#list + 1] = { text = plain, at = now }
+                if #list > ECF_WINDOW then table.remove(list, 1) end
+                repeatSeen[key] = { text = lowered, at = now }
+                return true
+            end
+            list[#list + 1] = { text = plain, at = now }
+            if #list > ECF_WINDOW then table.remove(list, 1) end
         end
         if not prev then repeatCount = repeatCount + 1 end
         repeatSeen[key] = { text = lowered, at = now }
     end
 
-    if FilterOn("filterKeywords") then
+    if FilterOn("filterKeywords") and not whitelisted then
         for i = 1, #BUILTIN_SPAM_WORDS do
             if string.find(lowered, BUILTIN_SPAM_WORDS[i], 1, true) then return true end
         end
@@ -483,6 +638,602 @@ local function RemoveFilters()
     repeatCount = 0
 end
 
+-- ------------------------------------------------------------------ 聊天增强（对齐 Andromeda / EUI 的可用部分）
+-- 2026-12-26 定案：跟 taint 规则冲突的照搬一律换成官方入口或带守卫的 post-hook ——
+--   · 过滤      → ChatFrameUtil.AddMessageEventFilter / AddSenderNameFilter（暴雪自己 securecall、自己判机密）
+--   · 链接点击  → hooksecurefunc("SetItemRef", …)（EUI 同款；点击后暴雪没有别的后续，taint 不外溢）
+--   · Tab 切频道 → hooksecurefunc("ChatEdit_CustomTabPressed", …)（1.60 FrameXML 专门留给插件的空全局）
+-- 按 taint / 版本规则**明确不做**的 Andromeda 功能：
+--   · 快捷滚动（Ctrl/Shift+滚轮）：1.60 的滚轮是 ChatFrameOverrides 装在匿名闭包里的，全局
+--     `FloatingChatFrame_OnMouseScroll` 没绑到聊天框，且 MonetUI 绝不往暴雪框 HookScript → 不做。
+--   · 频道名缩写（改 `CHAT_*_GET` 全局）/ 替换 CHAT_FONT_HEIGHTS / hook FCF_* / hook AddMessage：
+--     规范里全是污染源（EUI doctrine 同样警告），不做。
+--   · 密语 sticky 默认值、战斗隐藏聊天窗、自动切换聊天泡泡、关脏话过滤、斜杠命令拼写记忆 → 不做。
+
+local PLAYER_CHAT_EVENTS = {
+    "CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_GUILD", "CHAT_MSG_OFFICER",
+    "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER",
+    "CHAT_MSG_INSTANCE_CHAT", "CHAT_MSG_INSTANCE_CHAT_LEADER",
+    "CHAT_MSG_WHISPER", "CHAT_MSG_WHISPER_INFORM",
+    "CHAT_MSG_BN_WHISPER", "CHAT_MSG_BN_WHISPER_INFORM", "CHAT_MSG_CHANNEL",
+}
+local ADDON_SPAM_EVENTS = {
+    "CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_WHISPER", "CHAT_MSG_EMOTE",
+    "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER",
+    "CHAT_MSG_INSTANCE_CHAT", "CHAT_MSG_INSTANCE_CHAT_LEADER", "CHAT_MSG_CHANNEL",
+}
+local ROLE_EVENTS = {
+    CHAT_MSG_SAY = true, CHAT_MSG_YELL = true, CHAT_MSG_WHISPER = true,
+    CHAT_MSG_WHISPER_INFORM = true,
+    CHAT_MSG_PARTY = true, CHAT_MSG_PARTY_LEADER = true,
+    CHAT_MSG_INSTANCE_CHAT = true, CHAT_MSG_INSTANCE_CHAT_LEADER = true,
+    CHAT_MSG_RAID = true, CHAT_MSG_RAID_LEADER = true, CHAT_MSG_RAID_WARNING = true,
+}
+
+-- ---------------------------- 插件播报屏蔽（Andromeda addonBlockList 原表）
+local ADDON_BLOCK_LIST = {
+    "任务进度提示", "%[接受任务%]", "%(任务完成%)", "<大脚", "【爱不易】", "EUI[:_]",
+    "打断:.+|Hspell", "PS 死亡: .+>", "%*%*.+%*%*", "<iLvl>", string.rep("%-", 20),
+    "<小队物品等级:.+>", "<LFG>", "进度:", "属性通报", "汐寒", "wow.+兑换码",
+    "wow.+验证码", "【有爱插件】", "：.+>", "|Hspell.+=>", "<EH>",
+}
+
+local function AddonSpamFilter(_, _, text, sender)
+    if not FilterOn("filterAddonSpam") then return end
+    if type(text) ~= "string" or not Secrets.CanRead(text) then return end
+    if type(sender) ~= "string" or not Secrets.CanRead(sender) or sender == "" then return end
+    if IsOwnSender(sender) then return end
+    for i = 1, #ADDON_BLOCK_LIST do
+        if string.find(text, ADDON_BLOCK_LIST[i]) then return true end
+    end
+end
+
+-- ---------------------------- 拾取提示过滤（Andromeda CheckLoot：低于「优秀」且不是自己捡的就丢）
+local LOOT_MIN_RARITY = 2 -- 0 粗糙 / 1 普通 / 2 优秀 / 3 精良 / 4 史诗 …
+
+local function LootFilter(_, _, text, looter)
+    if not ChatOn("filterLoot") then return end
+    if type(text) ~= "string" or not Secrets.CanRead(text) then return end
+    if type(looter) ~= "string" or not Secrets.CanRead(looter) then return end
+    local itemID = string.match(text, "item:(%d+):")
+    if not itemID then return end
+    local getInfo = _G.GetItemInfo
+    if type(getInfo) ~= "function" and _G.C_Item and type(_G.C_Item.GetItemInfo) == "function" then
+        getInfo = _G.C_Item.GetItemInfo
+    end
+    if type(getInfo) ~= "function" then return end
+    local okId, id = pcall(tonumber, itemID)
+    if not okId or type(id) ~= "number" then return end
+    local ok, _, _, rarity = pcall(getInfo, id)
+    local quality = ok and Secrets.Number(rarity) or nil
+    if not quality or quality >= LOOT_MIN_RARITY then return end
+    if IsOwnSender(looter) then return end
+    return true
+end
+
+-- ---------------------------- 网址可点击（Andromeda url.lua → EUI 形态：只走事件过滤器 + SetItemRef hook）
+local URL_SCHEME_PATTERN = "[Hh][Tt][Tt][Pp][Ss]?://[%w%-%._~:/?#%[%]@!$&'()*+,;=%%]+"
+local URL_WWW_PATTERN = "www%.[%w%-%._~:/?#%[%]@!$&'()*+,;=%%]+"
+local LINK_RANGE_PATTERN = "|H.-|h.-|h"
+local URL_TAILS = {
+    ".", ",", ";", ":", "!", "?", "'", "\"", ")", "]", "}", ">",
+    "。", "，", "；", "：", "！", "？", "）", "》", "】", "」", "』", "、",
+}
+
+--- 找从 `from` 起最早出现的一个网址（`http(s)://…` 或 `www.…`），返回起止下标。
+local function MatchUrl(text, from)
+    local s1, e1 = string.find(text, URL_SCHEME_PATTERN, from)
+    local s2, e2 = string.find(text, URL_WWW_PATTERN, from)
+    if s1 and (not s2 or s1 <= s2) then return s1, e1 end
+    return s2, e2
+end
+
+--- 网址尾部常粘着句号 / 右括号之类（句读），把尾巴剥掉单独还回去。
+local function SplitUrlTail(raw)
+    local url, tail = raw, ""
+    local trimmed = true
+    while trimmed and #url > 0 do
+        trimmed = false
+        for i = 1, #URL_TAILS do
+            local p = URL_TAILS[i]
+            if #url > #p and string.sub(url, -#p) == p then
+                url = string.sub(url, 1, #url - #p)
+                tail = p .. tail
+                trimmed = true
+                break
+            end
+        end
+    end
+    return url, tail
+end
+
+--- 网址的链接色：取主题 highlight（`Color:GetHighlight()` 返回 r,g,b,a 四值，只用前三个）。
+local function UrlColorCode()
+    local r, g, b = 0.85, 0.78, 0.45
+    if Color and type(Color.GetHighlight) == "function" then
+        local ok, cr, cg, cb = pcall(Color.GetHighlight, Color)
+        local nr, ng, nb = Secrets.Number(cr), Secrets.Number(cg), Secrets.Number(cb)
+        if ok and nr and ng and nb then r, g, b = nr, ng, nb end
+    end
+    return string.format("|cff%02x%02x%02x",
+        math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
+end
+
+--- 把一行聊天文本里的裸网址包成 `|Hmoneturl:<url>|h<url>|h`；已有超链接（|H…|h）原样跳过。
+local function LinkifyUrls(text)
+    if string.find(text, "|Hmoneturl:", 1, true) then return nil end
+    if not string.find(text, "://", 1, true) and not string.find(text, "www.", 1, true) then return nil end
+    local color = UrlColorCode()
+    local out, pos, changed = {}, 1, false
+    local n = #text
+    while pos <= n do
+        local ls, le = string.find(text, LINK_RANGE_PATTERN, pos)
+        local us, ue = MatchUrl(text, pos)
+        if us and (not ls or us < ls) then
+            local url, tail = SplitUrlTail(string.sub(text, us, ue))
+            -- 至少 8 个字符且带点（"http://a" 这种半截地址不当链接）
+            if #url >= 8 and string.find(url, ".", 1, true) and not string.find(url, "|", 1, true) then
+                out[#out + 1] = string.sub(text, pos, us - 1)
+                out[#out + 1] = color .. "|Hmoneturl:" .. url .. "|h" .. url .. "|h|r"
+                out[#out + 1] = tail
+                pos = ue + 1
+                changed = true
+            else
+                out[#out + 1] = string.sub(text, pos, us)
+                pos = us + 1
+            end
+        elseif ls then
+            out[#out + 1] = string.sub(text, pos, le)
+            pos = le + 1
+        else
+            out[#out + 1] = string.sub(text, pos)
+            pos = n + 1
+        end
+    end
+    if not changed then return nil end
+    return table.concat(out)
+end
+
+local function UrlLinkFilter(_, _, text, sender, ...)
+    if not ChatOn("linkUrl") then return end
+    if type(text) ~= "string" or not Secrets.CanRead(text) then return end
+    if type(sender) ~= "string" or not Secrets.CanRead(sender) then return end
+    local out = LinkifyUrls(text)
+    if out then return false, out, sender, ... end -- results[2..] 会整体顶替原参数表，sender 之后必须原样带上
+end
+
+--- 点网址：把地址填进客户端输入框（自己再按回车打开 / 复制），不弹 ItemRef 面板。
+local function PutUrlInEditBox(url)
+    local eb = NativeEditBox()
+    if not eb or type(eb.SetText) ~= "function" then return false end
+    pcall(eb.Show, eb)
+    local ok = pcall(eb.SetText, eb, url)
+    if not ok then return false end
+    pcall(eb.SetFocus, eb)
+    if type(eb.HighlightText) == "function" then pcall(eb.HighlightText, eb) end
+    return true
+end
+
+-- ---------------------------- 角色职责图标（官方 AddSenderNameFilter，代替 Andromeda 覆盖 GetColoredName）
+local ROLE_TEX = { TANK = "monet_role_tank", HEALER = "monet_role_heal", DAMAGER = "monet_role_dps" }
+
+local function RoleIconString(role)
+    local key = ROLE_TEX[role]
+    if not key or not Media or type(Media.Texture) ~= "function" then return nil end
+    local ok, path = pcall(Media.Texture, Media, key)
+    if not ok or type(path) ~= "string" or not Secrets.CanRead(path) then return nil end
+    return "|T" .. path .. ":14:14:0:0|t "
+end
+
+--- ChatFrameUtil.AddSenderNameFilter 回调：(event, decoratedPlayerName, text, sender, ...)
+local function SenderNameFilter(event, decoratedName, text, sender)
+    if not ChatOn("roleIcon") then return end
+    if not ROLE_EVENTS[event] then return end
+    if type(decoratedName) ~= "string" or not Secrets.CanRead(decoratedName) then return end
+    if type(sender) ~= "string" or not Secrets.CanRead(sender) then return end
+    local fn = _G.UnitGroupRolesAssigned
+    if type(fn) ~= "function" then return end
+    local ok, role = pcall(fn, sender)
+    local roleText = ok and ReadText(role) or nil
+    if not roleText or roleText == "NONE" then
+        -- 跨服名字（"名字-服务器"）先剥服务器再问一次（Andromeda 同款做法）
+        local short = string.match(sender, "^(.-)%s*%-")
+        if short and short ~= "" and short ~= sender then
+            local ok2, role2 = pcall(fn, short)
+            roleText = ok2 and ReadText(role2) or nil
+        end
+    end
+    if not roleText or roleText == "NONE" then return end
+    local icon = RoleIconString(roleText)
+    if not icon then return end
+    return icon .. decoratedName
+end
+
+-- ---------------------------- Tab / Shift+Tab 循环切频道（hook ChatEdit_CustomTabPressed）
+local TAB_CYCLE_ORDER = { "SAY", "PARTY", "RAID", "INSTANCE_CHAT", "GUILD", "OFFICER", "CHANNEL" }
+
+local function TabTargets()
+    local list = {}
+    for i = 1, #TAB_CYCLE_ORDER do
+        local chatType = TAB_CYCLE_ORDER[i]
+        local entry
+        if chatType == "SAY" then
+            entry = { chatType = "SAY" }
+        elseif chatType == "PARTY" then
+            if InGroup(HOME) then entry = { chatType = "PARTY" } end
+        elseif chatType == "RAID" then
+            if InRaid(HOME) then entry = { chatType = "RAID" } end
+        elseif chatType == "INSTANCE_CHAT" then
+            if InGroup(INSTANCE) then entry = { chatType = "INSTANCE_CHAT" } end
+        elseif chatType == "GUILD" then
+            if InGuild() then entry = { chatType = "GUILD" } end
+        elseif chatType == "OFFICER" then
+            if InGuild() and IsOfficer() then entry = { chatType = "OFFICER" } end
+        elseif chatType == "CHANNEL" then
+            local world = WorldChannel()
+            if world then entry = { chatType = "CHANNEL", channelTarget = world.localID } end
+        end
+        if entry then list[#list + 1] = entry end
+    end
+    return list
+end
+
+local function SwitchChatType(eb, entry)
+    pcall(eb.SetAttribute, eb, "chatType", entry.chatType)
+    pcall(eb.SetAttribute, eb, "channel", nil)
+    if entry.chatType == "CHANNEL" and entry.channelTarget then
+        pcall(eb.SetAttribute, eb, "channelTarget", entry.channelTarget)
+    else
+        pcall(eb.SetAttribute, eb, "channelTarget", nil)
+    end
+    RefreshHeader(eb)
+end
+
+local function OnCustomTabPressed(eb)
+    if not ChatOn("tabSwitch") then return end
+    if type(eb) ~= "table" then eb = NativeEditBox() end
+    if not eb then return end
+    local ok, text = pcall(eb.GetText, eb)
+    if ok and type(text) == "string" and Secrets.CanRead(text)
+        and string.sub(text, 1, 1) == "/" then
+        return -- 斜杠命令的补全留给暴雪自己的 SecureTabPressed
+    end
+    local shift = false
+    if type(_G.IsShiftKeyDown) == "function" then
+        local okS, value = pcall(_G.IsShiftKeyDown)
+        shift = okS and ReadBool(value, false) or false
+    end
+    local current = NativeAttr("chatType") or "SAY"
+    if shift and (current == "WHISPER" or current == "BN_WHISPER") then
+        SwitchChatType(eb, { chatType = "SAY" })
+        Render()
+        return
+    end
+    local list = TabTargets()
+    local index
+    for i = 1, #list do
+        local entry = list[i]
+        if entry.chatType == current then
+            if entry.chatType ~= "CHANNEL" or entry.channelTarget == NativeChannelID() then
+                index = i
+                break
+            end
+        end
+    end
+    local nextIndex
+    if not index then
+        nextIndex = 1
+    elseif shift then
+        nextIndex = index - 1
+        if nextIndex < 1 then nextIndex = #list end
+    else
+        nextIndex = index + 1
+        if nextIndex > #list then nextIndex = 1 end
+    end
+    local target = list[nextIndex]
+    if not target then return end
+    SwitchChatType(eb, target)
+    Render()
+end
+
+-- ---------------------------- Alt+点击玩家名字邀请（hook SetItemRef post）
+local function TryInviteFromLink(link)
+    local player = string.match(link, "^player:([^:]+)")
+    if player and player ~= "" then
+        local api = _G.C_PartyInfo
+        if api and type(api.InviteUnit) == "function" then pcall(api.InviteUnit, player) end
+        return true
+    end
+    local _, bnID = string.match(link, "^BNplayer:([^:]*):([^:]+):")
+    if not bnID then return false end
+    local okId, id = pcall(tonumber, bnID)
+    local bn = _G.C_BattleNet
+    local getInfo = bn and bn.GetAccountInfoByID
+    if not okId or type(id) ~= "number" or type(getInfo) ~= "function" then return true end
+    local ok, accountInfo = pcall(getInfo, id)
+    if not ok or type(accountInfo) ~= "table" then return true end
+    local game = accountInfo.gameAccountInfo
+    if type(game) ~= "table" then return true end
+    if game.clientProgram ~= _G.BNET_CLIENT_WOW then return true end
+    local canCooperate = _G.CanCooperateWithGameAccount
+    if type(canCooperate) == "function" then
+        local okC, allowed = pcall(canCooperate, accountInfo)
+        if not okC or allowed ~= true then return true end
+    end
+    local gameID = game.gameAccountID
+    local inviteFriend = _G.BNInviteFriend
+    if gameID and type(inviteFriend) == "function" then pcall(inviteFriend, gameID) end
+    return true
+end
+
+local function OnSetItemRef(link, _, button)
+    if not active then return end
+    if type(link) ~= "string" or not Secrets.CanRead(link) then return end
+    local url = string.match(link, "^moneturl:(.+)$")
+    if url then
+        if ChatDB().linkUrl ~= false then
+            if PutUrlInEditBox(url) then
+                local tip = _G.ItemRefTooltip
+                if type(tip) == "table" and type(tip.Hide) == "function" then pcall(tip.Hide, tip) end
+            end
+        end
+        return
+    end
+    if not ChatOn("altInvite") then return end
+    if button ~= nil and button ~= "LeftButton" then return end
+    if type(_G.IsAltKeyDown) ~= "function" then return end
+    local ok, alt = pcall(_G.IsAltKeyDown)
+    if not ok or not ReadBool(alt, false) then return end
+    TryInviteFromLink(link)
+end
+
+-- ---------------------------- 消息外观：停留时长 / 淡出 / 行数（Andromeda updateTextFading；不去动 SetFading）
+local CHAT_STYLE_TIME = 120
+local CHAT_STYLE_FADE = 6
+local CHAT_STYLE_LINES = 1024
+local styleMarked = setmetatable({}, { __mode = "k" })
+
+local function ApplyChatStyle()
+    if not active then return end
+    local windows = _G.NUM_CHAT_WINDOWS
+    if type(windows) ~= "number" then windows = 10 end
+    for i = 1, windows do
+        local win = _G["ChatFrame" .. i]
+        if type(win) == "table" then
+            local marked = styleMarked[win]
+            -- 行数：MessageFrame 只有 SetMaxLines 没有 Getter ⇒ 每窗只写一次
+            if not marked and type(win.SetMaxLines) == "function" then
+                pcall(win.SetMaxLines, win, CHAT_STYLE_LINES)
+            end
+            -- 停留时长：能读就按差值写（暴雪默认 120，本来相等就不写）
+            local tv
+            if type(win.GetTimeVisible) == "function" then
+                local okT, value = pcall(win.GetTimeVisible, win)
+                tv = okT and Secrets.Number(value) or nil
+            end
+            if tv then
+                if math.abs(tv - CHAT_STYLE_TIME) > 0.01 then
+                    pcall(win.SetTimeVisible, win, CHAT_STYLE_TIME)
+                end
+            elseif not marked then
+                pcall(win.SetTimeVisible, win, CHAT_STYLE_TIME)
+            end
+            -- 淡出时长：暴雪默认 3 秒，对齐 Andromeda 的 6 秒
+            local fd
+            if type(win.GetFadeDuration) == "function" then
+                local okF, value = pcall(win.GetFadeDuration, win)
+                fd = okF and Secrets.Number(value) or nil
+            end
+            if fd then
+                if math.abs(fd - CHAT_STYLE_FADE) > 0.01 then
+                    pcall(win.SetFadeDuration, win, CHAT_STYLE_FADE)
+                end
+            elseif not marked then
+                pcall(win.SetFadeDuration, win, CHAT_STYLE_FADE)
+            end
+            styleMarked[win] = true
+        end
+    end
+end
+
+-- ---------------------------- 复制聊天内容（EUI ShowCopyPopup 的精简版；/mui chat copy）
+local copyPopup
+local copyText = "" -- 只读文本放模块旁表（不往任何框体上写字段）
+
+local function CleanCopiedLine(text)
+    local s = text
+    s = string.gsub(s, "|T.-|t", "")
+    s = string.gsub(s, "|A.-|a", "")
+    s = string.gsub(s, "|K.-|k", "")
+    s = string.gsub(s, "|H.-|h(.-)|h", "%1")
+    s = string.gsub(s, "|c%x%x%x%x%x%x%x%x", "")
+    s = string.gsub(s, "|r", "")
+    s = string.gsub(s, "||", "|")
+    return s
+end
+
+local function CopyTextFromChat(win)
+    if type(win) ~= "table" or type(win.GetNumMessages) ~= "function"
+        or type(win.GetMessageInfo) ~= "function" then
+        return nil
+    end
+    local okN, count = pcall(win.GetNumMessages, win)
+    count = okN and Secrets.Number(count) or nil
+    if not count then return nil end
+    local lines = {}
+    for index = 1, count do
+        local ok, text = pcall(win.GetMessageInfo, win, index)
+        if ok and type(text) == "string" and Secrets.CanRead(text) then
+            lines[#lines + 1] = CleanCopiedLine(text)
+        end
+    end
+    return table.concat(lines, "\n")
+end
+
+local function BuildCopyPopup()
+    if copyPopup then return copyPopup end
+    local Widget = ns.Widget
+    if type(Widget) ~= "table" or type(Widget.CreateFrame) ~= "function" then return nil end
+    local win = Widget:CreateFrame("MonetUIChatCopy", _G.UIParent, 560, 360)
+    if not win then return nil end
+    if type(Widget.Theme) == "function" then
+        pcall(Widget.Theme, win, { thickness = 1, bgAlpha = 0.94, borderAlpha = 1 })
+    end
+    win:SetFrameStrata("DIALOG")
+    win:SetClampedToScreen(true)
+    win:EnableMouse(true)
+    win:EnableMouseWheel(true)
+    win:SetMovable(true)
+    win:RegisterForDrag("LeftButton")
+    win:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    win:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+
+    local title
+    if type(Widget.Font) == "function" then
+        title = Widget:Font(win, 12, "pixel", "bright", "LEFT")
+        if title and ns.Skin then
+            pcall(ns.Skin.TextTier, ns.Skin, title, "section")
+            pcall(ns.Skin.ColorText, title, "bright")
+        end
+    end
+    if not title then
+        title = win:CreateFontString(nil, "OVERLAY")
+        if _G.GameFontNormal then pcall(title.SetFontObject, title, _G.GameFontNormal) end
+    end
+    title:SetPoint("TOPLEFT", win, "TOPLEFT", 12, -8)
+    title:SetText("聊天内容（只读 · 拖选后 Ctrl+C）")
+
+    if type(Widget.CloseButton) == "function" then
+        local close = Widget:CloseButton(win, 20)
+        if close then
+            close:SetPoint("TOPRIGHT", win, "TOPRIGHT", 3, 3)
+            close:SetScript("OnClick", function() win:Hide() end)
+        end
+    end
+
+    local textBox = CreateFrame("Frame", nil, win, "ScrollingEditBoxTemplate")
+    textBox:SetPoint("TOPLEFT", win, "TOPLEFT", 12, -28)
+    textBox:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -12, 12)
+    local editBox = textBox:GetEditBox()
+    if editBox then
+        if type(textBox.SetFontObject) == "function" and _G.ChatFontNormal then
+            pcall(textBox.SetFontObject, textBox, _G.ChatFontNormal)
+        end
+        if type(editBox.SetTextColor) == "function" then pcall(editBox.SetTextColor, editBox, 1, 1, 1) end
+        editBox:SetScript("OnEscapePressed", function(self)
+            if type(self.ClearFocus) == "function" then pcall(self.ClearFocus, self) end
+            win:Hide()
+        end)
+        -- 只读：任何输入都把文本顶回原样（同 EUI）；Ctrl+C 走暴雪 EditBox 自己的复制
+        editBox:SetScript("OnChar", function(self)
+            if copyText ~= "" then
+                self:SetText(copyText)
+                if type(self.HighlightText) == "function" then self:HighlightText() end
+            end
+        end)
+    end
+    win.textBox = textBox
+    win.editBox = editBox
+
+    win:SetScript("OnMouseWheel", function(_, delta)
+        local scrollBox = textBox.GetScrollBox and textBox:GetScrollBox()
+        if not scrollBox or type(scrollBox.GetScrollPercentage) ~= "function" then return end
+        local ok, pct = pcall(scrollBox.GetScrollPercentage, scrollBox)
+        pct = ok and Secrets.Number(pct) or nil
+        if not pct then return end
+        pct = math.max(0, math.min(1, pct - (delta or 0) * 0.08))
+        if type(scrollBox.SetScrollPercentage) == "function" then
+            pcall(scrollBox.SetScrollPercentage, scrollBox, pct)
+        end
+    end)
+
+    copyPopup = win
+    return win
+end
+
+local function ShowChatCopy()
+    local text = CopyTextFromChat(_G.ChatFrame1)
+    if not text then
+        ns:Print("复制聊天：ChatFrame1 的 GetMessageInfo 不可用，读不到消息。")
+        return false
+    end
+    if text == "" then
+        ns:Print("复制聊天：没有可复制的内容。")
+        return false
+    end
+    local win = BuildCopyPopup()
+    if not win then
+        ns:Print("复制聊天：弹窗建不出来（Widget 未就绪）。")
+        return false
+    end
+    local editBox = win.editBox
+    copyText = text
+    if win.textBox and type(win.textBox.SetText) == "function" then
+        pcall(win.textBox.SetText, win.textBox, text)
+    elseif editBox then
+        editBox:SetText(text)
+    end
+    win:Show()
+    if editBox then
+        pcall(editBox.SetFocus, editBox)
+        if type(editBox.HighlightText) == "function" then pcall(editBox.HighlightText, editBox) end
+        if type(editBox.SetCursorPosition) == "function" then
+            pcall(editBox.SetCursorPosition, editBox, 0)
+        end
+    end
+    return true
+end
+
+-- ---------------------------- 安装 / 卸载
+local enhanceBound = false
+local hooksBound = false
+local senderFilterBound = false
+local styleId = nil
+
+local function InstallHooks()
+    if hooksBound then return end
+    hooksBound = true
+    if type(_G.SetItemRef) == "function" then
+        hooksecurefunc("SetItemRef", OnSetItemRef) -- TAINT-OK: 受控 post-hook（EUI 同款）：只处理 moneturl 链接与 Alt+点击邀请，回调首行守 active、机密链接放行；点击后暴雪无后续逻辑
+    end
+    if type(_G.ChatEdit_CustomTabPressed) == "function" then
+        hooksecurefunc("ChatEdit_CustomTabPressed", OnCustomTabPressed) -- TAINT-OK: 1.60 专门留给插件的空全局钩子（ChatFrameEditBox.lua 注释原文），只写非安全属性并重画抬头
+    end
+end
+
+local function InstallEnhance()
+    if enhanceBound then return end
+    enhanceBound = true
+    for _, event in ipairs(PLAYER_CHAT_EVENTS) do
+        AddMessageEventFilter(event, UrlLinkFilter)
+    end
+    for _, event in ipairs(ADDON_SPAM_EVENTS) do
+        AddMessageEventFilter(event, AddonSpamFilter)
+    end
+    AddMessageEventFilter("CHAT_MSG_LOOT", LootFilter)
+    local api = _G.ChatFrameUtil
+    if not senderFilterBound and type(api) == "table" and type(api.AddSenderNameFilter) == "function" then
+        senderFilterBound = pcall(api.AddSenderNameFilter, SenderNameFilter)
+    end
+end
+
+local function RemoveEnhance()
+    if not enhanceBound then return end
+    enhanceBound = false
+    for _, event in ipairs(PLAYER_CHAT_EVENTS) do
+        RemoveMessageEventFilter(event, UrlLinkFilter)
+    end
+    for _, event in ipairs(ADDON_SPAM_EVENTS) do
+        RemoveMessageEventFilter(event, AddonSpamFilter)
+    end
+    RemoveMessageEventFilter("CHAT_MSG_LOOT", LootFilter)
+    local api = _G.ChatFrameUtil
+    if senderFilterBound and type(api) == "table" and type(api.RemoveSenderNameFilter) == "function" then
+        pcall(api.RemoveSenderNameFilter, SenderNameFilter)
+    end
+    senderFilterBound = false
+end
+
 function M:Refresh()
     if active then RefreshChannels() end
 end
@@ -513,7 +1264,12 @@ end
 
 local function OnEvent(_, event)
     if not active then return end
-    if event == "MONETUI_THEME_CHANGED" then Render() else RefreshChannels() end
+    if event == "MONETUI_THEME_CHANGED" then
+        Render()
+    else
+        if event == "UPDATE_CHAT_WINDOWS" then ApplyChatStyle() end
+        RefreshChannels()
+    end
 end
 
 local function RegisterEvents()
@@ -567,15 +1323,22 @@ function M:Initialize()
     if not frame then Build() end
     active = true
     InstallFilters()
+    InstallEnhance()
+    InstallHooks()
     RegisterEvents()
     RefreshChannels()
     ReleaseInput()
+    ApplyChatStyle()
     if not followId then
         followId = Scheduler:Every(1000, FollowWidth, "聊天:细条宽度")
     end
     if not highlightId then
         -- 玩家用 Tab / `/p` 换频道时，细条的高亮也要跟上（属性是客户端那边改的，我们只能读）。
         highlightId = Scheduler:Every(300, Render, "聊天:细条高亮")
+    end
+    if not styleId then
+        -- 新建聊天窗（临时窗 / 换布局）默认又是 128 行，低频兜底补一遍样式。
+        styleId = Scheduler:Every(5000, ApplyChatStyle, "聊天:消息样式")
     end
     frame:Show()
     return true
@@ -592,6 +1355,8 @@ function M:SetEnabled(value)
     else
         frame:Hide()
         RemoveFilters()
+        RemoveEnhance()
+        if copyPopup then copyPopup:Hide() end
         if followId then
             Scheduler:Unregister(followId)
             followId = nil
@@ -599,6 +1364,10 @@ function M:SetEnabled(value)
         if highlightId then
             Scheduler:Unregister(highlightId)
             highlightId = nil
+        end
+        if styleId then
+            Scheduler:Unregister(styleId)
+            styleId = nil
         end
     end
 end
@@ -614,12 +1383,47 @@ function M:HandleCommand(rest)
         return true
     end
     local sub, arg = string.match(rest or "", "^%s*(%S+)%s*(.-)%s*$")
+    if sub == "copy" then
+        ShowChatCopy()
+        return true
+    end
     if sub == "spam" then
         local cmd, word = string.match(arg or "", "^(%S+)%s*(.-)$")
         word = word and string.match(word, "^%s*(.-)%s*$") or ""
         local db = ChatDB()
         if type(db.spamWords) ~= "table" then db.spamWords = {} end
         local words = db.spamWords
+        if cmd == "white" then
+            local wcmd, wword = string.match(word or "", "^(%S+)%s*(.-)$")
+            wword = wword and string.match(wword, "^%s*(.-)%s*$") or ""
+            if type(db.spamWhite) ~= "table" then db.spamWhite = {} end
+            local white = db.spamWhite
+            if wcmd == "add" and wword ~= "" then
+                local dup = false
+                for i = 1, #white do if white[i] == wword then dup = true end end
+                if dup then
+                    ns:Print("已在白名单：" .. wword)
+                else
+                    white[#white + 1] = wword
+                    ns:Print("已添加免过滤白名单词：" .. wword)
+                end
+            elseif wcmd == "remove" or wcmd == "del" then
+                local removed = false
+                for i = #white, 1, -1 do
+                    if white[i] == wword then table.remove(white, i); removed = true end
+                end
+                ns:Print(removed and ("已移除白名单词：" .. wword) or ("白名单里没有：" .. wword))
+            elseif wcmd == "list" then
+                if #white == 0 then
+                    ns:Print("白名单为空（命中白名单的发言跳过关键词与近似判重）。")
+                else
+                    ns:Print("免过滤白名单：" .. table.concat(white, "、"))
+                end
+            else
+                ns:Print("用法：/mui chat spam white add|remove <词> · /mui chat spam white list")
+            end
+            return true
+        end
         if cmd == "add" and word ~= "" then
             local dup = false
             for i = 1, #words do if words[i] == word then dup = true end end
@@ -642,12 +1446,15 @@ function M:HandleCommand(rest)
                 ns:Print("自定义屏蔽关键词：" .. table.concat(words, "、"))
             end
         else
-            ns:Print(("刷屏过滤：总开关=%s · 系统=%s · 重复=%s · 关键词=%s · 自定义词=%d"):format(
+            local whiteCount = type(db.spamWhite) == "table" and #db.spamWhite or 0
+            ns:Print(("刷屏过滤：总开关=%s · 系统=%s · 重复=%s · 关键词=%s · 插件播报=%s · 拾取=%s · 自定义词=%d · 白名单=%d"):format(
                 db.spamFilter == false and "关" or "开",
                 db.filterSystem == false and "关" or "开",
                 db.filterRepeat == false and "关" or "开",
-                db.filterKeywords == false and "关" or "开", #words))
-            ns:Print("用法：/mui chat spam add|remove <词> · /mui chat spam list")
+                db.filterKeywords == false and "关" or "开",
+                db.filterAddonSpam == false and "关" or "开",
+                db.filterLoot == false and "关" or "开", #words, whiteCount))
+            ns:Print("用法：/mui chat spam add|remove <词> · /mui chat spam white add|remove <词> · /mui chat spam list")
         end
         return true
     end
@@ -667,6 +1474,21 @@ function M:HandleCommand(rest)
     ns:Print(("聊天细条：启用=%s，客户端输入框当前=%s，宽度=%d，自定义频道=%d，发送锁定=%s"):format(
         active and "是" or "否", current and current.label or "无",
         frame and math.floor(frame:GetWidth()) or -1, #customChannels, lockdown))
+    local db = ChatDB()
+    local function State(key) return db[key] == false and "关" or "开" end
+    ns:Print(("聊天增强：网址链接=%s · 角色图标=%s · Tab切频道=%s · Alt邀请=%s · 拾取过滤=%s"):format(
+        State("linkUrl"), State("roleIcon"), State("tabSwitch"), State("altInvite"), State("filterLoot")))
+    local cf = _G.ChatFrame1
+    if type(cf) == "table" then
+        local fd
+        if type(cf.GetFadeDuration) == "function" then
+            local okF, value = pcall(cf.GetFadeDuration, cf)
+            fd = okF and Secrets.Number(value) or nil
+        end
+        ns:Print(("消息样式：淡出=%s（目标 %ds）· 停留 %ds · 行数目标 %d"):format(
+            fd and (string.format("%.1fs", fd)) or "读不到",
+            CHAT_STYLE_FADE, CHAT_STYLE_TIME, CHAT_STYLE_LINES))
+    end
     return true
 end
 

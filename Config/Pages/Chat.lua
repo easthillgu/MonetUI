@@ -16,8 +16,14 @@ SimpleConfig:SetKeywords("chat", {
     ["页签色·未读"] = "页签 颜色 未读 新消息",
     ["启用刷屏过滤"] = "聊天 刷屏 过滤 屏蔽 垃圾 广告 开关",
     ["过滤系统刷屏（进出频道 / 暂离）"] = "聊天 系统 刷屏 进出频道 暂离 离开",
-    ["过滤重复发言"] = "聊天 重复 刷屏 复读",
+    ["过滤重复发言"] = "聊天 重复 刷屏 复读 相似 近似",
     ["过滤关键词 / 金币广告"] = "聊天 关键词 金币 广告 代练 工作室 屏蔽",
+    ["过滤插件播报（大脚 / 爱不易等）"] = "聊天 插件 播报 大脚 爱不易 EUI 屏蔽",
+    ["可点击网址"] = "聊天 网址 链接 URL 可点击 增强",
+    ["角色职责图标"] = "聊天 角色 职责 图标 坦克 治疗 输出 增强",
+    ["Tab / Shift+Tab 切频道"] = "聊天 Tab 切换 频道 增强",
+    ["Alt+点击玩家名字邀请"] = "聊天 Alt 邀请 组队 名字 增强",
+    ["过滤低品质拾取提示"] = "聊天 拾取 过滤 绿装 白装 灰装 增强",
 })
 
 SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
@@ -36,7 +42,7 @@ SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
     sec, content, row = BeginPage("chat", "聊天")
 
     -- 两段：聊天条本体 / 页签与输入框外观。以前后者挤在「界面美化」里，改一次要跨页找。
-    local tabs = ctx.SubTabs(content, row, { { label = "聊天条" }, { label = "页签与输入框" }, { label = "刷屏过滤" } })
+    local tabs = ctx.SubTabs(content, row, { { label = "聊天条" }, { label = "页签与输入框" }, { label = "刷屏过滤" }, { label = "聊天增强" } })
 
     content, row = tabs:Enter(1)
 
@@ -46,9 +52,9 @@ SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
             set = function(value) ns:SetModuleEnabled("Chat", value) end,
         }))
 
-    Hint(content, row, "点击频道只切换目标；Tab / Shift+Tab 正向或反向切换，Enter 发送，Escape 清空并退出输入。")
-    Hint(content, row, "密语可输入「名字 内容」，也可用 /w 名字 内容；自定义频道会列出已加入的频道。")
-    Hint(content, row, "聊天条可拖动；先用 /mui unlock 解锁，摆好后用 /mui lock 重新锁定。")
+    Hint(content, row, "点频道格只切换客户端输入框的目标；聊天模块启用时 Tab / Shift+Tab 正向或反向轮换可用频道，Enter 发送，Escape 退出输入。")
+    Hint(content, row, "「世界」格 = 名字里带「世界」的自定义频道；其余自定义频道按客户端已加入列表匹配。")
+    Hint(content, row, "细条宽度自动跟随聊天框；/mui chat status 看状态，/mui chat copy 打开聊天内容复制窗。")
 
     content, row = tabs:Enter(2)
 
@@ -141,8 +147,26 @@ SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
             return not (db and db.chat and db.chat.spamFilter == false)
         end,
     }))
+    MakeCheckbox(content, "过滤插件播报（大脚 / 爱不易等）", row(T.rowH), Bind("chat.filterAddonSpam", {
+        depends = function()
+            local db = ns:DB()
+            return not (db and db.chat and db.chat.spamFilter == false)
+        end,
+    }))
     Hint(content, row, "过滤器只通过官方消息事件过滤器丢弃消息，不改客户端聊天框的收发逻辑；关闭本模块即全部卸载。")
     Hint(content, row, "自定义屏蔽词：/mui chat spam add 词 · /mui chat spam remove 词 · /mui chat spam list。")
+    Hint(content, row, "白名单（命中后跳过关键词与近似判重）：/mui chat spam white add 词 · remove 词 · list。")
+
+    content, row = tabs:Enter(4)
+
+    MakeCheckbox(content, "可点击网址", row(T.rowH), Bind("chat.linkUrl"))
+    MakeCheckbox(content, "角色职责图标", row(T.rowH), Bind("chat.roleIcon"))
+    MakeCheckbox(content, "Tab / Shift+Tab 切频道", row(T.rowH), Bind("chat.tabSwitch"))
+    MakeCheckbox(content, "Alt+点击玩家名字邀请", row(T.rowH), Bind("chat.altInvite"))
+    MakeCheckbox(content, "过滤低品质拾取提示", row(T.rowH), Bind("chat.filterLoot"))
+    Hint(content, row, "网址：聊天里的 http(s) / www 链接可点，点一下把地址填进输入框（回车可开浏览器或复制）。")
+    Hint(content, row, "职责图标：在小队 / 团队 / 说 / 喊 / 密语的行首给队友加坦克 / 治疗 / 输出图标（官方发送者名过滤器）。")
+    Hint(content, row, "Alt+邀请：Alt+左键点聊天里的玩家名字 = 邀请入队；战网好友按可协作游戏账号邀请。")
 
     tabs:Done()
     EndPage()

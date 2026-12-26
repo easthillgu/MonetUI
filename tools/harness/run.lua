@@ -489,11 +489,16 @@ function Run.Main(opts)
             rep:Add("A0", "red", "A0:quest:" .. tag .. ":" .. key, { msg = msg })
         end
         -- 当前世界里某个文本的框体状态（可能多份：池里的旧串也在）。shown 任一即算"在屏上"。
+        -- 文本里允许带 |cffRRGGBB...|r 富文本色码（进度数字按进度渐变，见 QuestTracker 的 ProgressRGB）：
+        -- 比对前先剥掉色码，断言的仍是玩家读到的字面文字。
+        local function plainText(s)
+            return (tostring(s):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+        end
         local function textState(want)
             local any, shown = false, false
             for _, obj in ipairs(api.allObjects) do
                 local st = api.stateOf(obj)
-                if st and st.text == want then
+                if st and st.text and plainText(st.text) == want then
                     any = true
                     if st.shown then shown = true end
                 end
@@ -549,14 +554,12 @@ function Run.Main(opts)
         -- 区域分组：Z 钮的公开入口，开 → 读标题 → 点标题收起 → 读任务行
         pcall(M.HandleCommand, M, "zone on")
         api:Pump(2, 0.2)
-        local headerText = "- 测试区域 (3)"
+        -- 区域标题现在拆成两颗字体串：名字在左（"- 测试区域"）、任务计数右对齐单独一颗（"(3)"）——
+        -- 对应 Andromeda 式分区头（名字干净 + 数量另置）。桩里 870 / 871 同名时会合并成一个 4 条
+        -- 的桶，计数串就是 "(4)"。
+        local headerText = "- 测试区域"
         local hAny, hShown = textState(headerText)
-        if not hAny then
-            -- 桩里 870 / 871 两区的名字都来自 C_Map.GetMapInfo（"测试区域"），
-            -- 若两区同名，标题会合并成 4 条的一个桶 —— 这时按 4 计数。
-            headerText = "- 测试区域 (4)"
-            hAny, hShown = textState(headerText)
-        end
+        local countShown = select(2, textState("(3)")) or select(2, textState("(4)"))
         -- 文本画在标题按钮的子字体串上，脚本挂在父按钮上：从文本对象往上找带 OnClick 的那一层。
         local function clickWhere(pred)
             for _, obj in ipairs(api.allObjects) do
@@ -581,6 +584,9 @@ function Run.Main(opts)
         if not (hAny and hShown) then
             fail("zone-header", "区域标题没画出来（期望 " .. headerText .. "）")
         else
+            if not countShown then
+                fail("zone-count", "区域标题的任务计数没画出来（期望 (3) 或 (4)）")
+            end
             local clicked, okc, errc = clickText(headerText)
             if not clicked then
                 fail("zone-click", "区域标题没有 OnClick（折叠入口不存在）")

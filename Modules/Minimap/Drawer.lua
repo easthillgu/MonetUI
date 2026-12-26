@@ -90,6 +90,62 @@ end
 
 local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 
+--- `Interface\Minimap\` 是暴雪罗盘 / 遮罩 / 边框 / 追踪装饰的专属目录，
+--- 插件图标不会住在这里；扫到这种素材基本可断定是暴雪自带子件，不是第三方图标。
+--- 1.60 实机采样（2026-12-26）：暴雪小地图按钮模板把圆形底图 / 边框 / WHITE8X8
+--- 白块画成**数字 fileID**，`GetTexture()` 不回路径，只靠字符串前缀完全认不出来
+--- ⇒ 原先 `FirstTexture` 总把第一张模板底图当插件图标，抽屉里一排白块 / 黑块 / 黄加号。
+--- 这些 ID 跨版本会变，所以已知的由 `GetFileIDFromPath` 运行时补齐，另三条是本机实测常驻。
+local blizzardFileIDs = nil
+local function IsBlizzardFileID(id)
+    if type(id) ~= "number" then return false end
+    if not blizzardFileIDs then
+        blizzardFileIDs = {
+            [136467] = true,  -- 圆形底图/遮罩（Lycheepedia / ProfCraftProfit / QuMiWu 等共用）
+            [136477] = true,  -- 圆形边框/高亮
+            [136106] = true,  -- MinimapBackdrop 子件底图
+        }
+        if type(_G.GetFileIDFromPath) == "function" then
+            local paths = {
+                "Interface\\Buttons\\WHITE8X8",
+                "Interface\\Minimap\\MiniMap-TrackingBorder",
+                "Interface\\Icons\\INV_Misc_QuestionMark",
+            }
+            for i = 1, #paths do
+                local ok, fid = pcall(_G.GetFileIDFromPath, paths[i])
+                if ok and type(fid) == "number" then blizzardFileIDs[fid] = true end
+            end
+        end
+    end
+    return blizzardFileIDs[id] == true
+end
+
+local function IsBlizzardMinimapAsset(asset)
+    if type(asset) == "number" then return IsBlizzardFileID(asset) end
+    if type(asset) ~= "string" then return false end
+    if asset == FALLBACK_ICON then return true end
+    return asset:find("^Interface\\Minimap\\") ~= nil
+        or asset:find("^Interface\\Glues\\") ~= nil
+        or asset:find("^UI%-HUD%-Minimap") ~= nil
+end
+
+--- 拿不到素材时不画问号：问号会让"读不到图标"看起来像"插件图标坏了"。
+--- 改成主题色半透明方块，配合 `scan` 的「图标=无」一眼能分清是哪一条。
+local function SetPlaceholderIcon(texture)
+    local r, g, b = 0.55, 0.60, 0.68
+    local color = ns.Color
+    if type(color) == "table" and type(color.GetEdge) == "function" then
+        local ok, cr, cg, cb = pcall(color.GetEdge, color)
+        local nr, ng, nb = Secrets.Number(cr), Secrets.Number(cg), Secrets.Number(cb)
+        if ok and nr and ng and nb then r, g, b = nr, ng, nb end
+    end
+    if type(texture.SetColorTexture) == "function" then
+        pcall(texture.SetColorTexture, texture, r, g, b, 0.35)
+    else
+        pcall(texture.SetTexture, texture, nil)
+    end
+end
+
 --- 客户端隔间注册表。条目字段按客户端实际给的取（`text / icon / func` 是文档口径，
 --- 另外几个名字当兜底 —— 同一个字段在不同客户端版本换过名，取到哪个算哪个）。
 local function CompartmentFrame()
@@ -119,11 +175,11 @@ local function SetEntryIcon(texture, icon)
     if type(icon) == "number" then
         local ok = pcall(texture.SetTexture, texture, icon)
         if ok then return end
-        texture:SetTexture(FALLBACK_ICON)
+        SetPlaceholderIcon(texture)
         return
     end
     if type(icon) ~= "string" or icon == "" then
-        texture:SetTexture(FALLBACK_ICON)
+        SetPlaceholderIcon(texture)
         return
     end
     if icon:match("^%d+$") then
@@ -133,7 +189,7 @@ local function SetEntryIcon(texture, icon)
     if icon:find("[/\\]") or icon:find("%.blp$") or icon:find("%.tga$") then
         local ok = pcall(texture.SetTexture, texture, icon)
         if ok then return end
-        texture:SetTexture(FALLBACK_ICON)
+        SetPlaceholderIcon(texture)
         return
     end
     -- 其余一律当 atlas 名：先确认存在（`GetAtlasInfo` 拿不到就说明不是 atlas，别画空框）。
@@ -149,7 +205,7 @@ local function SetEntryIcon(texture, icon)
     end
     local ok = pcall(texture.SetTexture, texture, icon)
     if ok then return end
-    texture:SetTexture(FALLBACK_ICON)
+    SetPlaceholderIcon(texture)
 end
 
 -- ------------------------------------------------- 散落按钮（不用 LibDBIcon 的插件）
@@ -215,16 +271,41 @@ local BLIZZARD_STRICT = {
     MinimapBorder = true, MinimapBorderTop = true, BorderTop = true,
 }
 
---- 无名框往上两层的父框名（暴雪的子件很多没有名字，只能看它挂在谁身上）。
+--- 小地图那四棵根：插件图标就挂在它们下面，绝不能当"暴雪祖先"把整棵子树排掉。
+local MAP_ROOT_NAMES = {
+    Minimap = true, MinimapCluster = true, MinimapContainer = true, MinimapBackdrop = true,
+}
+
+--- 暴雪控件的命名模式（1.60 小地图子树里还有大量没进白名单的内置件）。
+--- 只用于**排除**，不用于收录：插件按钮极少以这些前缀命名。
+local BLIZZARD_NAME_PATTERNS = {
+    "^Mini[mM]ap", "^GameTime", "^TimeManager", "^AddonCompartment", "^QueueStatus",
+    "^ExpansionLanding", "^ExternalEventURL", "^StaticOverlay", "^IndicatorFrame",
+    "^GuildInstance", "^ZoneText", "^SubZoneText", "^ObjectiveTracker", "^BNToast",
+    "^WorldMap", "^MicroMenu", "^MinimapButtonCollect",
+}
+
+local function BlizzardNamePattern(name)
+    if type(name) ~= "string" or MAP_ROOT_NAMES[name] then return false end
+    for i = 1, #BLIZZARD_NAME_PATTERNS do
+        if name:find(BLIZZARD_NAME_PATTERNS[i]) then return true end
+    end
+    return false
+end
+
+--- 往上六层的父框名（暴雪子件很多没有名字，只能看它挂在谁身上；原来只看两层漏掉深层的）。
+--- 四棵小地图根不算暴雪祖先，否则挂在 Minimap 下的插件图标会被整棵排掉。
 --- 自带 `GetName` 的 pcall（不借 `NameOf`：它就定义在这张表下面，写在这里会变成全局 nil）。
 local function BlizzardParent(frame)
     local node = frame
-    for _ = 1, 2 do
+    for _ = 1, 6 do
         if type(node) ~= "table" or type(node.GetParent) ~= "function" then return false end
         local ok, parent = pcall(node.GetParent, node)
         if not ok or type(parent) ~= "table" then return false end
         local okN, name = pcall(parent.GetName, parent)
-        if okN and type(name) == "string" and BLIZZARD_STRICT[name] then return true end
+        if okN and type(name) == "string" and name ~= "" then
+            if BLIZZARD_STRICT[name] or BlizzardNamePattern(name) then return true end
+        end
         node = parent
     end
     return false
@@ -245,6 +326,7 @@ local function IsObjectType(frame, kind)
 end
 
 --- 这颗框上"能点"的脚本槽。`Button` 用 `OnClick`，自绘成 `Frame` 的图标常写 `OnMouseUp`。
+--- 不再认单独的 `OnMouseDown`：暴雪的拖拽 / 按下态控件大量只挂这一个槽，误收率极高。
 --- 返回槽名，取不到返回 nil。
 local function ClickSlot(frame)
     if type(frame) ~= "table" or type(frame.GetScript) ~= "function" then return nil end
@@ -254,8 +336,6 @@ local function ClickSlot(frame)
     if ok and type(fn) == "function" then return "OnClick" end
     ok, fn = pcall(frame.GetScript, frame, "OnMouseUp")
     if ok and type(fn) == "function" then return "OnMouseUp" end
-    ok, fn = pcall(frame.GetScript, frame, "OnMouseDown")
-    if ok and type(fn) == "function" then return "OnMouseDown" end
     return nil
 end
 
@@ -266,9 +346,11 @@ end
 local function TextureAsset(region)
     if type(region) ~= "table" then return nil, nil end
     local okA, atlas = pcall(region.GetAtlas, region)
-    if okA and type(atlas) == "string" and atlas ~= "" then return atlas, "atlas" end
+    if okA and type(atlas) == "string" and atlas ~= "" and Secrets.CanRead(atlas) then
+        return atlas, "atlas"
+    end
     local okT, tex = pcall(region.GetTexture, region)
-    if not okT then return nil, nil end
+    if not okT or not Secrets.CanRead(tex) then return nil, nil end
     if type(tex) == "number" then return tex, "fileID" end
     if type(tex) == "string" and tex ~= "" then
         -- `GetTexture()` 对 atlas 贴图会给 atlas 名（跟路径长得不一样），这里按路径形态区分。
@@ -281,21 +363,32 @@ end
 --- 框上第一张能画的纹理。只取素材本身，不持有别人的纹理对象。
 --- `GetRegions` 是**多返回值**：`pcall(frame.GetRegions, frame)` 只能接到第一张，`#` 一个 userdata
 --- 会抛或给 0 —— 必须先在闭包里收成表（`Widget:ChildrenOf` 是同一个坑的现成解）。
+--- 2026-12-26：不再盲目取第一张（可能是高亮 / 边框 / 暴雪罗盘装饰）。
+--- 先跳过 `Interface\Minimap\` 暴雪装饰与问号占位，全找完再退回问号（如实反映插件自带占位图）。
 local function FirstTexture(frame)
     if type(frame) ~= "table" or type(frame.GetRegions) ~= "function" then return nil end
     local ok, regions = pcall(function() return { frame:GetRegions() } end)
     if not ok or type(regions) ~= "table" then return nil end
+    local question = nil
     for i = 1, #regions do
         local region = regions[i]
         if IsObjectType(region, "Texture") then
-            local asset = TextureAsset(region)
-            if asset ~= nil then return asset end
+            -- 1px 发丝线（WHITE8X8 画的方框边）不是图标
+            local okW, w = pcall(region.GetWidth, region)
+            local okH, h = pcall(region.GetHeight, region)
+            w, h = okW and Secrets.Number(w) or nil, okH and Secrets.Number(h) or nil
+            local hairline = w and h and w > 0 and h > 0 and (w <= 1.5 or h <= 1.5)
+            local asset = not hairline and TextureAsset(region) or nil
+            if asset ~= nil and not IsBlizzardMinimapAsset(asset) then
+                if asset ~= FALLBACK_ICON then return asset end
+                question = question or asset
+            end
         end
     end
-    return nil
+    return question
 end
 
---- 图标可能画在**子框**的纹理上（外框只是个热区）。往下一层找，最多看 8 个子框。
+--- 图标可能画在**子框**的纹理上（外框只是个热区）。往下一层找，不限子框数量。
 --- 返回素材与来源（"自身" / "子框"），诊断里要能分清。
 local function IconAsset(frame)
     local asset = FirstTexture(frame)
@@ -303,10 +396,15 @@ local function IconAsset(frame)
     if type(frame) ~= "table" or type(frame.GetChildren) ~= "function" then return nil, nil end
     local ok, kids = pcall(function() return { frame:GetChildren() } end)
     if not ok or type(kids) ~= "table" then return nil, nil end
-    for i = 1, math.min(#kids, 8) do
+    local question = nil
+    for i = 1, #kids do
         asset = FirstTexture(kids[i])
-        if asset ~= nil then return asset, "子框" end
+        if asset ~= nil then
+            if asset ~= FALLBACK_ICON then return asset, "子框" end
+            question = question or asset
+        end
     end
+    if question ~= nil then return question, "子框" end
     return nil, nil
 end
 
@@ -317,7 +415,8 @@ local function SizeOf(frame)
     return okW and Secrets.Number(w) or nil, okH and Secrets.Number(h) or nil
 end
 
-local ICON_MIN, ICON_MAX = 6, 96
+-- 第三方小地图图标的常见尺寸是 20–36px；6–96 太宽，会把暴雪的装饰条 / 小面板 / 提示框都捞进来。
+local ICON_MIN, ICON_MAX = 12, 48
 
 --- 判"这颗像不像第三方小地图图标"。返回 ok, 理由（理由是给 `miss` 诊断用的）。
 local function LooksLikeIcon(frame, name, reasonOut)
@@ -327,17 +426,18 @@ local function LooksLikeIcon(frame, name, reasonOut)
     end
     if type(frame) ~= "table" then return no("不是框") end
     if name then
-        if BLIZZARD_MINIMAP[name] then return no("暴雪自带") end
+        if BLIZZARD_MINIMAP[name] or BlizzardNamePattern(name) then return no("暴雪自带") end
         if name:find("^LibDBIcon") or name:find("^MonetUI") then return no("我们自己/库") end
-    elseif BlizzardParent(frame) then
-        return no("暴雪自带的子件")
     end
+    if BlizzardParent(frame) then return no("暴雪自带的子件") end
     if not ClickSlot(frame) then return no("没有点击脚本") end
     local w, h = SizeOf(frame)
     if not w or not h then return no("尺寸读不出") end
     if w < ICON_MIN or h < ICON_MIN then return no(("太小 %dx%d"):format(math.floor(w), math.floor(h))) end
     if w > ICON_MAX or h > ICON_MAX then return no(("太大 %dx%d"):format(math.floor(w), math.floor(h))) end
-    if IconAsset(frame) == nil then return no("没有贴图") end
+    local asset = IconAsset(frame)
+    if asset == nil then return no("没有贴图") end
+    if IsBlizzardMinimapAsset(asset) then return no("暴雪装饰贴图") end
     return true
 end
 
@@ -412,7 +512,8 @@ local function ScanTree(roots, out, seen)
                 local name = NameOf(frame)
                 if LooksLikeIcon(frame, name) then
                     out[#out + 1] = { frame = frame, label = LabelOf(frame, name),
-                        icon = IconAsset(frame), slot = ClickSlot(frame) }
+                        icon = IconAsset(frame), source = select(2, IconAsset(frame)),
+                        slot = ClickSlot(frame) }
                 else
                     walk(frame, depth + 1)
                 end
@@ -423,6 +524,9 @@ local function ScanTree(roots, out, seen)
 end
 
 --- 这颗框的锚点是不是指着小地图那几棵根（对象比较，不靠名字）。
+--- 2026-12-26：补一条距离门——全界面扫会把"锚到小地图但飘到屏幕另一头"的暴雪 UI 也捞进来，
+--- 图标只可能贴在小地图一圈（偏移 ≤ 240px）；偏移是机密值时保守放行，不误杀。
+local ANCHOR_RANGE = 240
 local function AnchoredToMap(frame, roots)
     if type(frame) ~= "table" or type(frame.GetNumPoints) ~= "function" then return false end
     local okN, count = pcall(frame.GetNumPoints, frame)
@@ -430,10 +534,15 @@ local function AnchoredToMap(frame, roots)
     count = Secrets.Number(count) or 0
     if count <= 0 then return false end
     for i = 1, math.min(count, 4) do
-        local ok, _, relTo = pcall(frame.GetPoint, frame, i)
+        local ok, _, relTo, _, x, y = pcall(frame.GetPoint, frame, i)
         if ok and type(relTo) == "table" then
             for j = 1, #roots do
-                if roots[j] == relTo then return true end
+                if roots[j] == relTo then
+                    local dx, dy = Secrets.Number(x), Secrets.Number(y)
+                    if dx == nil or dy == nil or (math.abs(dx) <= ANCHOR_RANGE and math.abs(dy) <= ANCHOR_RANGE) then
+                        return true
+                    end
+                end
             end
         end
     end
@@ -454,7 +563,8 @@ local function ScanAllFrames(roots, out, seen)
                 if LooksLikeIcon(frame, name) then
                     seen[frame] = true
                     out[#out + 1] = { frame = frame, label = LabelOf(frame, name),
-                        icon = IconAsset(frame), slot = ClickSlot(frame) }
+                        icon = IconAsset(frame), source = select(2, IconAsset(frame)),
+                        slot = ClickSlot(frame) }
                 end
             end
         end
@@ -496,6 +606,9 @@ local function Remember(frame)
 end
 
 local function SuppressScattered(frame)
+    -- 最后一道保险：就算收录判据将来放宽，也不许把暴雪自己的 UI 压成透明。
+    local name = NameOf(frame)
+    if BlizzardParent(frame) or BlizzardNamePattern(name) then return end
     Remember(frame)
     pcall(frame.SetAlpha, frame, 0)
     if pcall(frame.IsMouseEnabled, frame) then pcall(frame.EnableMouse, frame, false) end
@@ -637,7 +750,7 @@ local function Collect()
                     or (type(entry.name) == "string" and entry.name)
                     or nil
                 local fn = entry.func or entry.click or entry.OnClick or entry.onClick
-                local icon = entry.icon or entry.texture or entry.atlas
+                local icon = entry.icon or entry.iconTexture or entry.texture or entry.atlas or entry.iconAtlas
                 if label and type(fn) == "function" and not seen[label] then
                     seen[label] = true
                     out[#out + 1] = {
@@ -1113,7 +1226,7 @@ function M:HandleCommand(rest)
                 width and tostring(math.floor(width + 0.5)) or "?",
                 height and tostring(math.floor(height + 0.5)) or "?",
                 okA and tostring(alpha) or "?",
-                item.icon and ("有（" .. AssetKind(item.icon) .. "）") or "无",
+                item.icon and ("有（" .. AssetKind(item.icon) .. "）·" .. tostring(item.source or "自身")) or "无",
                 tostring(item.slot),
                 tostring(suppressed[f] ~= nil)))
         end

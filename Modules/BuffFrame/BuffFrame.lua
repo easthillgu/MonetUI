@@ -36,6 +36,8 @@ local COLLAPSE_GROUP_KEY  = "monetPlayerCombatBuffs"
 local BUFF_SIZE   = 40
 local DEBUFF_SIZE = 50
 local ROW_WIDTH   = 554
+-- 折叠/展开按钮：只画大号粗描边 "+N" / "-"，不加底板或边框；点击热区略大于一格图标
+local COLLAPSE_BTN_SIZE = 56
 
 local AURA_GAP    = 33   -- Andromeda's UI_GAP, used for the top-left inset
 -- 组间距：buff → proc 属同一族，跟折行间距一致；proc → debuff / debuff → 附魔是分块，加倍拉开。
@@ -90,7 +92,8 @@ local function ApplyCombatCap(cap)
 end
 
 --- "+N" / "-" 按钮：收起时显示 "+N"（点击展开），展开且存在可折叠 buff 时显示 "-"（点击收回）。
---- 位置按**当前显示的格数**推算（不锚引擎容器，它的矩形在机密期读不出来）。
+--- 位置按**当前显示的格数**推算（不锚引擎容器，它的矩形在机密期读不出来）；
+--- 按钮比一格大，按差值居中到那个格位，避免压到相邻格。
 local function UpdateCollapseButton(visible, hidden, foldable)
     if not collapseButton then return end
     -- 没有任何可折叠的 buff（永久 / 长时 / 读不出）就整颗藏起来：展开态下没东西可收。
@@ -100,23 +103,37 @@ local function UpdateCollapseButton(visible, hidden, foldable)
     end
     if hidden > 0 then
         collapseButton.text:SetText("+" .. tostring(hidden))
+        collapseButton.text:ClearAllPoints()
+        collapseButton.text:SetPoint("CENTER", collapseButton, "CENTER", 0, 0)
     else
         collapseButton.text:SetText("-")
+        -- 40px 像素字体的减号字形落在文字框中线下方约 19 UI，上抬对齐图标行中心
+        collapseButton.text:ClearAllPoints()
+        collapseButton.text:SetPoint("CENTER", collapseButton, "CENTER", 0, -19)
     end
     local perRow = PerRow(BUFF_SIZE)
     local row = math.floor(visible / perRow)
     local col = visible % perRow
+    local offset = (COLLAPSE_BTN_SIZE - BUFF_SIZE) / 2
     collapseButton:ClearAllPoints()
+    -- 56 热区居中到 40 格位：左上角 x 减 offset，y 也减 offset（即少向下 8 UI）。
+    -- 原先 y 写 +offset 令热区整体比格位低 16 UI，是「按钮偏下」的几何根因。
     collapseButton:SetPoint("TOPLEFT", UIParent, "TOPLEFT",
-        AURA_GAP + col * (BUFF_SIZE + ICON_GAP), -(AURA_GAP + row * (BUFF_SIZE + ROW_GAP)))
+        AURA_GAP + col * (BUFF_SIZE + ICON_GAP) - offset,
+        -(AURA_GAP + row * (BUFF_SIZE + ROW_GAP) - offset))
     collapseButton:Show()
 end
 
 local function CreateCollapseButton()
     -- kind 必须是 "Button"：Frame 不支持 OnClick 脚本（会中断整个模块初始化）。
-    local b = Widget:CreateFrame("MonetUICollapseButton", UIParent, BUFF_SIZE, BUFF_SIZE, nil, "Button")
-    b.text = Widget:Font(b, 12, "pixel", "white", "CENTER")
-    b.text:SetAllPoints()
+    local b = Widget:CreateFrame("MonetUICollapseButton", UIParent, COLLAPSE_BTN_SIZE, COLLAPSE_BTN_SIZE, nil, "Button")
+    -- 纯文字：border 走 Color:GetBorder()（RGB 无 alpha，主题互补色，alpha=1），
+    -- 比 highlight（自带 a=0.50）醒目；40px + THICKOUTLINE 让减号笔画够粗，一眼能认出是按钮。
+    -- 随主题自动重涂（Widget:Font 已登记 themed）。
+    b.text = Widget:Font(b, 40, "pixel", "border", "CENTER", "OVERLAY", "THICKOUTLINE")
+    -- exact=true 绕开 SnapSize 的 12px 档（否则 40 会被吸到 36）
+    Widget:SetFont(b.text, 40, "pixel", "THICKOUTLINE", true)
+    b.text:SetPoint("CENTER", b, "CENTER", 0, -19)
     b:EnableMouse(true)
     b:RegisterForClicks("AnyUp")
     b:SetScript("OnClick", function()

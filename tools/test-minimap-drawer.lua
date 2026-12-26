@@ -91,9 +91,10 @@ function Frame:RegisterForClicks() end
 function Frame:CreateTexture()
     local tex = NewFrame(nil, nil, { type = "Texture", w = 0, h = 0 })
     tex._texture = "Interface\\Icons\\INV_Misc_Bag_08"
-    tex.SetTexture = function(self, path) self._texture = path end
+    tex.SetTexture = function(self, path) self._texture = path; self._atlas = nil end
     tex.GetTexture = function(self) return self._texture end
-    tex.SetAtlas = function(self, name) self._atlas = name end
+    tex.SetAtlas = function(self, name) self._atlas = name; self._texture = "" end
+    tex.SetColorTexture = function(self, r, g, b, a) self._color = { r, g, b, a }; self._texture = nil; self._atlas = nil end
     return tex
 end
 function Frame:Click() self.clicked = (self.clicked or 0) + 1 end
@@ -167,6 +168,44 @@ mailButton._regions[#mailButton._regions + 1] = (function()
     return t
 end)()
 mailButton:SetScript("OnClick", function() end)
+-- ⑦ 深层暴雪无名子件（挂在 MiniMapTracking 下四层，老版只上溯两层会漏进来）
+local tracking = NewFrame("MiniMapTracking", MinimapCluster, { w = 24, h = 24 })
+local deepA = NewFrame(nil, tracking, { w = 24, h = 24 })
+local deepB = NewFrame(nil, deepA, { w = 24, h = 24 })
+local deepBlizz = NewFrame(nil, deepB, { w = 22, h = 22 })
+deepBlizz._regions[#deepBlizz._regions + 1] = (function()
+    local t = NewFrame(nil, nil, { type = "Texture", w = 0, h = 0 })
+    t.GetTexture = function() return "Interface\\Icons\\INV_Letter_15" end
+    return t
+end)()
+deepBlizz:SetScript("OnClick", function() end)
+-- ⑧ 暴雪小地图装饰贴图（Interface\Minimap\ 专属目录）
+local compassDecor = Icon(Minimap, "SomeCompassDecor")
+compassDecor._regions[1]._texture = "Interface\\Minimap\\MinimapCompassTexture"
+-- ⑨ 只有 OnMouseDown 的控件（暴雪拖拽 / 按下态）
+local downOnly = NewFrame("MouseDownOnlyButton", Minimap, { w = 24, h = 24 })
+downOnly._regions[#downOnly._regions + 1] = (function()
+    local t = NewFrame(nil, nil, { type = "Texture", w = 0, h = 0 })
+    t.GetTexture = function() return "Interface\\AddOns\\Fake\\icon" end
+    return t
+end)()
+downOnly:SetScript("OnMouseDown", function() end)
+-- ⑩ 尺寸越界（8px / 64px，老版 6–96 会误收）
+local tinyButton = Icon(Minimap, "TinyButton", { w = 8, h = 8 })
+local wideButton = Icon(Minimap, "WideButton", { w = 64, h = 64 })
+-- ⑪ 锚点指向小地图但飘到远处（全界面锚点扫的误收来源）
+local farAnchored = Icon(UIParent, "FarAnchoredButton")
+farAnchored:SetPoint("TOPLEFT", Minimap, "TOPLEFT", -400, -400)
+-- ⑫ 第一张纹理是问号占位、第二张才是真图标
+local questionFirst = NewFrame("RealIconAfterQuestion", Minimap, { w = 28, h = 28 })
+questionFirst:SetScript("OnClick", function() end)
+do
+    local q = NewFrame(nil, nil, { type = "Texture", w = 0, h = 0 })
+    q.GetTexture = function() return "Interface\\Icons\\INV_Misc_QuestionMark" end
+    local real = NewFrame(nil, nil, { type = "Texture", w = 0, h = 0 })
+    real.GetTexture = function() return "Interface\\AddOns\\Real\\icon" end
+    questionFirst._regions = { q, real }
+end
 
 _G.UIParent = UIParent
 _G.Minimap = Minimap
@@ -313,6 +352,108 @@ for i = 1, #allFrames do
     anyTriggered = anyTriggered + (f.triggered or 0) + (f.clicked or 0)
 end
 check("click 真的转调到了图标本身", anyTriggered > 0, anyTriggered)
+
+-- ---------------------------------------------------------------------------
+-- 5) 误收防线与问号兜底（2026-12-26 报障「混进非插件图标 + 插件图标多是问号」）
+-- ---------------------------------------------------------------------------
+
+check("暴雪深层无名子件不收", scan:find("deepB 的按钮", 1, true) == nil)
+check("暴雪小地图装饰贴图不收", scan:find("SomeCompassDecor", 1, true) == nil)
+check("只有 OnMouseDown 的控件不收", scan:find("MouseDownOnlyButton", 1, true) == nil)
+check("8px / 64px 越界尺寸不收", scan:find("TinyButton", 1, true) == nil
+    and scan:find("WideButton", 1, true) == nil)
+check("锚点指向小地图但飘远的不收", scan:find("FarAnchoredButton", 1, true) == nil)
+check("误收的暴雪件没被压掉", deepBlizz:GetAlpha() == 1 and compassDecor:GetAlpha() == 1
+    and downOnly:GetAlpha() == 1 and farAnchored:GetAlpha() == 1)
+
+-- 行按钮是复用的，第二次 Show 不会新建纹理：先清零再扫全部，才能读到本次写入。
+local function resetTextures()
+    for i = 1, #allFrames do
+        local f = allFrames[i]
+        if f._type == "Texture" then f._texture, f._atlas, f._color = nil, nil, nil end
+    end
+end
+resetTextures()
+M:Show()
+local gotRealAfterQuestion, questionFallback = false, 0
+for i = 1, #allFrames do
+    local f = allFrames[i]
+    if f._type == "Texture" then
+        if f._texture == "Interface\\AddOns\\Real\\icon" then gotRealAfterQuestion = true end
+        if f._texture == "Interface\\Icons\\INV_Misc_QuestionMark" then questionFallback = questionFallback + 1 end
+    end
+end
+check("问号占位纹理之后能取到真图标", gotRealAfterQuestion)
+check("这一轮没有退回问号", questionFallback == 0, questionFallback)
+M:Hide()
+
+-- 隔间条目没有有效 icon 时，画主题色占位块而不是问号
+local compartment = NewFrame("AddonCompartmentFrame", MinimapCluster, { w = 32, h = 32 })
+compartment.registeredAddons = {
+    { text = "NoIconAddon", icon = nil, func = function() end },
+}
+_G.AddonCompartmentFrame = compartment
+M:SetEnabled(true)
+resetTextures()
+M:Show()
+local placeholder, question3 = false, 0
+for i = 1, #allFrames do
+    local f = allFrames[i]
+    if f._type == "Texture" then
+        if f._color then placeholder = true end
+        if f._texture == "Interface\\Icons\\INV_Misc_QuestionMark" then question3 = question3 + 1 end
+    end
+end
+check("无素材隔间条目画占位块而非问号", placeholder and question3 == 0, question3)
+M:Hide()
+_G.AddonCompartmentFrame = nil
+
+-- ---------------------------------------------------------------------------
+-- 6) 1.60 实机二次判例（2026-12-26 截图）：模板底图是数字 fileID，不是路径
+-- ---------------------------------------------------------------------------
+
+local function AddRegion(frame, asset, w, h, kind)
+    local tex = frame:CreateTexture()
+    tex._w, tex._h = w, h
+    if kind == "atlas" then tex:SetAtlas(asset) else tex:SetTexture(asset) end
+    frame._regions[#frame._regions + 1] = tex
+    return tex
+end
+
+-- 暴雪 MinimapButton 模板：第一张是圆形底图 136467，第二张才是插件真图标，
+-- 末张是 WHITE8X8 画的 1px 发丝线。老判据只取第一张 ⇒ 抽屉里全是白块/黑块。
+local fidBtn = NewFrame("FileIdTplButton", Minimap, { w = 32, h = 32, type = "Button" })
+fidBtn:SetScript("OnClick", function() end)
+AddRegion(fidBtn, 136467, 32, 32)
+AddRegion(fidBtn, -4427, 24, 24)
+AddRegion(fidBtn, 130871, 20, 1)
+
+-- 暴雪小地图放大按钮：atlas 名带 UI-HUD-Minimap 前缀，不该被当插件收进来
+local zoomBtn = NewFrame("UIHudZoomButton", Minimap, { w = 17, h = 17, type = "Button" })
+zoomBtn:SetScript("OnClick", function() end)
+AddRegion(zoomBtn, "UI-HUD-Minimap-Zoom-In", 17, 17, "atlas")
+
+M:SetEnabled(true)
+local scan6 = Run("scan")
+local fidLine = ""
+for line in (scan6 .. "\n"):gmatch("([^\n]*)\n") do
+    if line:find("FileIdTplButton", 1, true) then fidLine = line end
+end
+check("模板 fileID 底图之后能取到真图标", fidLine:find("图标=有（fileID）·自身", 1, true) ~= nil, fidLine)
+check("UI-HUD-Minimap atlas 不算插件图标", scan6:find("UIHudZoomButton", 1, true) == nil)
+-- 这里不能 resetTextures()：它会连夹具按钮自己的图标纹理一起清掉，散落扫描就认不出图标了
+M:Show()
+local drewTrueIcon, drewBlizzardId = false, false
+for i = 1, #allFrames do
+    local f = allFrames[i]
+    if f.entry and f.icon then
+        if f.icon._texture == -4427 then drewTrueIcon = true end
+        if f.icon._texture == 136467 or f.icon._texture == 130871 then drewBlizzardId = true end
+    end
+end
+check("抽屉画的是真图标而不是模板底图", drewTrueIcon and not drewBlizzardId,
+    "trueIcon=" .. tostring(drewTrueIcon) .. " blizzard=" .. tostring(drewBlizzardId))
+M:Hide()
 
 print(string.format("\n  %d 通过 / %d 失败", passed, failed))
 os.exit(failed == 0 and 0 or 1)

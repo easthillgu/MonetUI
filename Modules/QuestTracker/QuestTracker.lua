@@ -35,17 +35,37 @@ local PAD       = 8
 local TEXT_W    = WIDTH - PAD * 2
 local HEADER_H  = 18
 local LINE_GAP  = 2
+local TITLE_GAP = 2        -- 标题与第一条目标之间多留 2px（Andromeda 的标题行 +2 高）
 local ENTRY_GAP = 8
+local HEADER_RULE_GAP = 6  -- 区域标题下的 1px 线 + 它与下一条任务之间的留白
 local FOLD_W    = 16
 local MAX_LINES = 3
 local BIG       = 999      -- "unlimited" for SetMaxLines (0's meaning varies)
 
 -- Content colours: the difficulty ramp is quest data, not a theme slot.
-local GREEN   = { r = 0.35, g = 0.80, b = 0.40 }
+-- 2026-12-26（对齐 Andromeda 的任务追踪配色）：标题金 #D8C588（其 Header 改写的 216,197,136）、
+-- 完成绿 (0.18,0.835,0.451)；进度数字另走 Andromeda 的 ColorfulProgression —— 0% 橙 → 100% 绿。
+local GREEN   = { r = 0.18, g = 0.835, b = 0.451 }
 local RED     = { r = 0.85, g = 0.35, b = 0.30 }
 local ORANGE  = { r = 0.90, g = 0.55, b = 0.25 }
-local YELLOW  = { r = 0.85, g = 0.75, b = 0.35 }
+local YELLOW  = { r = 0.847, g = 0.773, b = 0.533 }
 local GREY    = { r = 0.72, g = 0.70, b = 0.66 }  -- 提亮：原 0.55 在深底上对比度不够
+local PROGRESS_START = { r = 1.000, g = 0.647, b = 0.008 }   -- Andromeda progressColors.start
+
+--- 进度色：0% 橙 → 100% 绿（线性插值，完成时正好收在 GREEN）。
+local function ProgressRGB(progress)
+    local t = tonumber(progress) or 0
+    if t < 0 then t = 0 elseif t > 1 then t = 1 end
+    return PROGRESS_START.r + (GREEN.r - PROGRESS_START.r) * t,
+           PROGRESS_START.g + (GREEN.g - PROGRESS_START.g) * t,
+           PROGRESS_START.b + (GREEN.b - PROGRESS_START.b) * t
+end
+
+--- `|cffRRGGBB` 色码：进度数字与同一 FontString 里的正文用两种颜色，只能靠富文本转义。
+local function HexColor(r, g, b)
+    return string.format("|cff%02x%02x%02x",
+        math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
+end
 
 local enabled = true       -- Core only calls SetEnabled on runtime toggles
 local tracker, scrollFrame, content, scrollBar
@@ -306,9 +326,10 @@ local function ToggleZone(name)
     Render(false)
 end
 
---- 区域标题的行文字：`-` 展开 / `+` 收起 + 区域名 + 该区域的任务数。
-local function HeaderLabel(name, count, folded)
-    return (folded and "+ " or "- ") .. tostring(name) .. " (" .. tostring(count) .. ")"
+--- 区域标题的行文字：`-` 展开 / `+` 收起 + 区域名；任务数拆到右对齐的计数串（Andromeda 分区头那种
+--- 干净标题 + 底下一条发丝线，不把 "(3)" 挤在名字后面）。
+local function HeaderLabel(name, folded)
+    return (folded and "+ " or "- ") .. tostring(name)
 end
 
 local function AcquireHeader(name, count, folded)
@@ -321,15 +342,28 @@ local function AcquireHeader(name, count, folded)
         btn.text:SetMaxLines(1)
         btn.text:SetPoint("LEFT", btn, "LEFT", 0, 0)
         btn.text:SetAlpha(0.8)
+        btn.count = Widget:Font(btn, 12, "pixel", "edge", "RIGHT", nil, Media.outlineFlags)
+        btn.count:SetWordWrap(false)
+        btn.count:SetMaxLines(1)
+        btn.count:SetPoint("RIGHT", btn, "RIGHT", 0, 0)
+        -- Andromeda 的分区头下面有一条线；我们按本仓"点缀只有发丝线"的纪律画 1px（不用暴雪 atlas）。
+        btn.rule = btn:CreateTexture(nil, "ARTWORK")
+        btn.rule:SetColorTexture(1, 1, 1, 1)
+        btn.rule:SetHeight(Media:SnapUnit(1))
+        btn.rule:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -1)
+        btn.rule:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", 0, -1)
         Widget:Highlight(btn, 0.9)
         Widget:HoverWatch(btn, function(self) self.text:SetAlpha(1) end,
                                function(self) self.text:SetAlpha(0.8) end)
     end
     btn:SetParent(content or tracker)
     btn:SetScript("OnClick", function() ToggleZone(name) end)
-    btn.text:SetText(HeaderLabel(name, count, folded))
+    btn.text:SetText(HeaderLabel(name, folded))
+    btn.count:SetText("(" .. tostring(count) .. ")")
     local r, g, b = Color:GetEdge()
     btn.text:SetTextColor(r, g, b, 1)
+    btn.count:SetTextColor(r, g, b, 0.55)
+    btn.rule:SetVertexColor(r, g, b, 0.35)
     btn:Show()
     return btn
 end
@@ -412,7 +446,7 @@ local function LayoutDisplay(measure)
             btn:ClearAllPoints()
             btn:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, y - 4)
             btn:SetWidth(TEXT_W)
-            y = y - 4 - LINE_H - 2
+            y = y - 4 - LINE_H - HEADER_RULE_GAP
         else
             local e = it.entry
             local fullRows = RowsOf(e.title, e.titleText, measure)
@@ -448,7 +482,7 @@ local function LayoutDisplay(measure)
                 return r
             end
 
-            y = y - place(e.title, e.titleText) * LINE_H
+            y = y - place(e.title, e.titleText) * LINE_H - TITLE_GAP
             for j = 1, #e.objs do
                 local o = e.objs[j]
                 y = y - place(o.fs, o.text) * LINE_H - LINE_GAP
@@ -529,7 +563,10 @@ local function ReadObjectives(questID)
                 local need = o.numRequired or o.needed or 0
                 local done = o.isFinished or (need > 0 and have >= need) or false
                 if need > 1 and not done then
-                    text = text .. " (" .. tostring(have) .. "/" .. tostring(need) .. ")"
+                    -- Andromeda 的 ColorfulProgression：数字按进度从橙渐变到绿（文字本体仍是正文灰）。
+                    local pr, pg, pb = ProgressRGB(have / need)
+                    text = text .. " (" .. HexColor(pr, pg, pb)
+                        .. tostring(have) .. "/" .. tostring(need) .. "|r)"
                 end
                 texts[#texts + 1] = { text = text, done = done }
             end
