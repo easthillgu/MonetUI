@@ -44,6 +44,35 @@ function Math:SafeDiv(a, b, fallback)
     return a / b
 end
 
+--- 官方高精度时钟（1.60 文档全局 `GetTimePreciseSec`，osdocumentation.lua）。
+--- 取代散在 Async / Scheduler / Core / SimpleConfig 的 `debugprofilestop` 私有计时：
+--- `GetTime()` 是「本帧开始时刻」，同一帧内读两次恒等、量不到帧内差值；
+--- `GetTimePreciseSec()` 是单调高精度秒，官方 API 一份收口，老客户端再退 debugprofilestop / GetTime。
+--- 三个都读不到返回 nil（仪表绝不因此抛错）。
+local HAVE_PRECISE_SEC = type(_G.GetTimePreciseSec) == "function"
+local HAVE_PROFILE_STOP = type(_G.debugprofilestop) == "function"
+
+function Math:NowSec()
+    if HAVE_PRECISE_SEC then
+        local ok, v = pcall(_G.GetTimePreciseSec)
+        if ok and type(v) == "number" then return v end
+    end
+    if HAVE_PROFILE_STOP then
+        local ok, v = pcall(_G.debugprofilestop)
+        if ok and type(v) == "number" then return v / 1000 end
+    end
+    if type(_G.GetTime) == "function" then
+        local ok, v = pcall(_G.GetTime)
+        if ok and type(v) == "number" then return v end
+    end
+    return nil
+end
+
+function Math:NowMs()
+    local sec = self:NowSec()
+    return sec and sec * 1000 or nil
+end
+
 -- Convert HSL to RGB (h: 0-360, s/l: 0-1)
 function Math:HSLToRGB(h, s, l)
     h = ((h or 0) % 360 + 360) % 360

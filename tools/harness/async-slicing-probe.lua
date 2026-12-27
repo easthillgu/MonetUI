@@ -11,6 +11,19 @@ local function world()
     env._G = env
     local clock = 0
     env.debugprofilestop = function() return clock end
+    -- Async 的时钟已收口到官方 GetTimePreciseSec（Utils/Math.lua:NowMs）；
+    -- 探针里没有该官方全局，Math 自动退回 debugprofilestop 的受控时钟。
+    local mathSource = root .. "/Utils/Math.lua"
+    local mathChunk
+    if _VERSION == "Lua 5.1" then
+        mathChunk = assert(loadfile(mathSource))
+        setfenv(mathChunk, env)
+    else
+        mathChunk = assert(loadfile(mathSource, "t", env))
+    end
+    local mathNs = {}
+    mathChunk("MonetUI", mathNs)
+    local Math = mathNs.Math
 
     -- WoW 是 Lua 5.1：主线程 running() 只返回 nil，且没有 isyieldable。
     -- 在 5.4 上保留真实协程实现，只把 running 的返回值收窄成 5.1 形状。
@@ -47,7 +60,7 @@ local function world()
     else
         chunk = assert(loadfile(source, "t", env))
     end
-    local Async = chunk("MonetUI", { Scheduler = scheduler })
+    local Async = chunk("MonetUI", { Scheduler = scheduler, Math = Math })
 
     local function advance(ms) clock = clock + ms end
     local function tick()

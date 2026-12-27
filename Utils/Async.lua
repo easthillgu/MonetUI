@@ -1,6 +1,6 @@
 -- Utils/Async.lua
 -- 按帧预算的协程任务器：万次扫描切成「每帧最多 BUDGET_MS 毫秒，超了 yield 到下一帧」，空闲时摘掉驱动（复用 Scheduler 主帧）。
--- 三条纪律：perItem 里碰游戏来的值先过 Secrets（任务器不替你判）；计时用 debugprofilestop（毫秒，GetTime 量不到帧内小差值）；协程里 pcall 包住每一项。
+-- 三条纪律：perItem 里碰游戏来的值先过 Secrets（任务器不替你判）；计时走官方 GetTimePreciseSec（ns.Math:NowMs，GetTime 量不到帧内小差值）；协程里 pcall 包住每一项。
 local ADDON_NAME, ns = ...
 
 local Scheduler = ns.Scheduler
@@ -13,15 +13,7 @@ local driverId = nil          -- Scheduler:EveryFrame 的订阅号
 local frameDeadline = 0       -- 本帧允许的耗时上限（毫秒），驱动每拍刷新
 
 local function NowMs()
-    if type(_G.debugprofilestop) == "function" then
-        local ok, v = pcall(_G.debugprofilestop)
-        if ok and type(v) == "number" then return v end
-    end
-    if type(_G.GetTime) == "function" then
-        local ok, v = pcall(_G.GetTime)
-        if ok and type(v) == "number" then return v * 1000 end
-    end
-    return 0
+    return (ns.Math and ns.Math:NowMs()) or 0
 end
 
 --- 任务体里调它：预算用完就 yield 到下一帧（下一拍驱动会再 resume 回来）。

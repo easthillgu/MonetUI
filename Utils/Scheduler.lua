@@ -67,21 +67,12 @@ local function ReportFailure(id, err, dead)
     end
 end
 
---- 计时源：`GetTime()` 的粒度量不到一帧里的微小差值（1.60 上每一路都是 累计 0.000s / 峰值 0.000s，18083 次调用全归零），
---- 「找最贵的一路」整个失效。这台客户端有 `debugprofilestop`（type=function、返回**毫秒**且带四位小数）⇒ 优先用它，没有才退 GetTime。
---- 两者都读不到就不计时：一个回调都不许因为仪表而抛。
-local HaveProfileStop = type(_G.debugprofilestop) == "function"
-
+--- 计时源走官方 `GetTimePreciseSec()`（`ns.Math:NowSec()` 收口）：`GetTime()` 的粒度量不到
+--- 一帧里的微小差值（1.60 上每一路都是 累计 0.000s / 峰值 0.000s，18083 次调用全归零），
+--- 「找最贵的一路」整个失效；官方高精度时钟之后依次退 debugprofilestop / GetTime。
+--- 都读不到就不计时：一个回调都不许因为仪表而抛。
 local function Now()
-    if HaveProfileStop then
-        local ok, v = pcall(_G.debugprofilestop)
-        if ok and type(v) == "number" then return v / 1000 end
-    end
-    if type(GetTime) == "function" then
-        local ok, v = pcall(GetTime)
-        if ok and type(v) == "number" then return v end
-    end
-    return nil
+    return ns.Math and ns.Math:NowSec() or nil
 end
 
 --- 单路耗时。换源之后绝对值终于可信，但**排序找最贵的那一路**仍是主要用途。

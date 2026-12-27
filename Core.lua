@@ -1119,20 +1119,11 @@ function ns:SetModuleEnabled(name, value)
 end
 
 -- 启动耗时账本（`/mui init status` 打的那张表）。
--- 计时源用 `debugprofilestop`：返回**毫秒**且带四位小数。`GetTime()` 在这台客户端的粒度量不到
--- 单次模块初始化的差值（判例见 Utils/Scheduler.lua:68，18083 次调用全归零），所以只当兜底乘 1000。
--- 两个都读不到就整段不记 —— 仪表绝不能让启动抛错。
-local HaveProfileStop = type(_G.debugprofilestop) == "function"
+-- 计时源走官方 `GetTimePreciseSec()`（`ns.Math:NowMs()` 收口，毫秒）。`GetTime()` 在这台客户端
+-- 的粒度量不到单次模块初始化的差值（判例见 Utils/Scheduler.lua，18083 次调用全归零），只当兜底。
+-- 都读不到就整段不记 —— 仪表绝不能让启动抛错。
 local function BootMs()
-    if HaveProfileStop then
-        local ok, v = pcall(_G.debugprofilestop)
-        if ok and type(v) == "number" then return v end
-    end
-    if type(GetTime) == "function" then
-        local ok, v = pcall(GetTime)
-        if ok and type(v) == "number" then return v * 1000 end
-    end
-    return nil
+    return ns.Math and ns.Math:NowMs() or nil
 end
 
 function ns:StartModules()

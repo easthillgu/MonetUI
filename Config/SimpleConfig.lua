@@ -635,10 +635,9 @@ end
 function SimpleConfig:Build()
     if panel then return panel end
 
-    -- 首开耗时必须用 debugprofilestop：客户端 GetTime() 是「本帧开始时刻」，同一帧内
-    -- 两次读值恒等 —— 用它算出来永远是 0.0 ms（2026-12-09 实机判例，/mui config stats 一直 0.0）。
-    local profiler = _G.debugprofilestop
-    local buildStart = profiler and profiler() or GetTime() * 1000
+    -- 首开耗时必须用官方高精度时钟 GetTimePreciseSec（ns.Math:NowMs）：客户端 GetTime() 是
+    -- 「本帧开始时刻」，同一帧内两次读值恒等 —— 用它算出来永远是 0.0 ms（2026-12-09 实机判例）。
+    local buildStart = ns.Math:NowMs() or ((GetTime and GetTime() or 0) * 1000)
     -- 页面在加载期就注册好了（Config/Pages/*.lua），这里只清面板自己的登记。
     pages, tabButtons, tinted = {}, {}, {}
     subTabPaints = {}
@@ -1208,7 +1207,7 @@ function SimpleConfig:Build()
     BuildRail()
     SelectPage(1)
     -- 首开读数（C3）：/mui config stats 与离线 harness 读同一份。
-    firstBuildMs = (profiler and profiler() or GetTime() * 1000) - buildStart
+    firstBuildMs = (ns.Math:NowMs() or ((GetTime and GetTime() or 0) * 1000)) - buildStart
 
     -- 底部操作区：命令提示与重载按钮。
     HLine(panel, { side = "bottom", y = T.bottomH - 8, inset = 14, alpha = 0.45 })
