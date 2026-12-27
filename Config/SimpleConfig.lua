@@ -83,9 +83,12 @@ local T = {
     railIndent = 10,  -- 页条目文字缩进（分类标题不缩进 ⇒ 层级一眼可辨）
     pageHeadH = 30,   -- 正文顶部的页名行
 }
--- 440 → 600：左边腾出 150 给分类栏，正文仍剩 386（长标签与 190 宽下拉都放得下）。
+-- 440 → 600：左边腾出 150 给分类栏，正文视图净宽 386。
+-- 各行控件从 content 内的 T.padX 起点摆放，右侧还要让开滚动条槽 ⇒ 行可用宽 386 - 24 - 18 = 344；
+-- 之前直接拿视图净宽 386 当行宽，导致长标签 / 说明文字右端超出视图边缘 24px+，被窗口边与滚动条遮字。
 T.panelW   = 600
-T.contentW = T.panelW - T.padX * 2 - T.railW - T.railGap   -- 正文可用宽（386）
+T.viewW    = T.panelW - T.padX * 2 - T.railW - T.railGap   -- 正文视图净宽（386）
+T.contentW = T.viewW - T.padX - 18                          -- 行可用宽（344，扣左内缩与右侧滚动条槽）
 T.textW    = T.contentW - 30          -- 复选框标签限宽（框体本身占掉那一截）
 
 --- 按 UTF-8 字节估算提示段落的显示行数。
@@ -337,7 +340,7 @@ local function Group(parent, cursor, caption)
     SkinOwn(function() if ns.Skin then ns.Skin:TextTier(fs, "section") end end) -- section 档（12/edge）：组名 = 分区头
     fs:SetPoint("TOPLEFT", parent, "TOPLEFT", T.padX, y - 4)
     fs:SetText(caption)
-    HLine(parent, { y = y - T.capH + 5, alpha = 0.3 })
+    HLine(parent, { y = y - T.capH + 5, alpha = 0.45 })
     return y
 end
 
@@ -546,7 +549,8 @@ local function MakeEdit(parent, x, y, width, height, multiline)
     else
         eb:SetTextInsets(6, 6, 0, 0)
     end
-    eb:SetFont(Media:FontFor("pixel", 12), 12, Media:EffectiveFlags(nil, 12))
+    -- 走 Widget:SetFont 漏斗：EditBox 同样支持阴影方法，字体 / 描边 / 阴影和其余控件同一口径。
+    Widget:SetFont(eb, 12, "pixel")
     local r, g, b = Widget:PaletteColor("neutral")
     if r then eb:SetTextColor(r, g, b) end
     eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
@@ -651,8 +655,10 @@ function SimpleConfig:Build()
     end
 
     panel = Widget:CreateFrame("MonetUIConfigFrame", UIParent, T.panelW, T.panelH)
-    -- 面板使用直角主题背板。
-    Widget:Theme(panel, { thickness = 2, bgAlpha = 0.96, borderAlpha = 1 })
+    -- 面板使用直角主题背板。设置页是阅读密集界面：0.96 × SURFACE_FILL.panel(0.60) 只有 0.576 实底，
+    -- 浅色游戏场景会透上来压掉说明文字。这里用 fillFull 跳过折扣、bgAlpha 0.90 保留 10% 通透，
+    -- 可读性与全窗口通透口径兼顾（不改全局 SURFACE_FILL）。
+    Widget:Theme(panel, { thickness = 2, bgAlpha = 0.90, fillFull = true, borderAlpha = 1 })
     panel:SetPoint("CENTER")
     panel:SetFrameStrata("DIALOG")
     panel:SetMovable(true)
@@ -705,14 +711,20 @@ function SimpleConfig:Build()
     rail:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", T.padX, T.bottomH + 8)
     Widget:Width(rail, T.railW)
 
-    -- 分类栏与正文之间一条 1px 竖线（比给整栏铺底色省一层贴图，也和其它分隔线同款）。
+    -- 分类栏与正文之间一条 1px 竖线（同 HLine 发丝线口径：纯色贴图 + edge 色 0.45）。
     local railEdge = panel:CreateTexture(nil, "ARTWORK")
+    railEdge:SetColorTexture(1, 1, 1, 1)
     railEdge:SetPoint("TOPLEFT", rail, "TOPRIGHT", Media:SnapUnit(T.railGap / 2), 0)
     railEdge:SetPoint("BOTTOMLEFT", rail, "BOTTOMRIGHT", Media:SnapUnit(T.railGap / 2), 0)
     Widget:Width(railEdge, 1)
+    if railEdge.SetSnapToPixelGrid then pcall(railEdge.SetSnapToPixelGrid, railEdge, true) end
+    if railEdge.SetTexelSnappingBias then pcall(railEdge.SetTexelSnappingBias, railEdge, 0) end
+    Tint(railEdge, "edge", 0.45)
 
     -- 正文顶部页名：分类树只给层级，当前页叫什么仍要在正文里写明。
-    local pageTitle = Widget:Font(panel, 13, "pixel", "bright", "LEFT")
+    -- 走 TextTier 的 title 档（13px 覆盖，色 edge=结构线色），与主标题 / 分区头同族，不用 bright 孤档。
+    local pageTitle = Widget:Font(panel, 13, "pixel", "edge", "LEFT")
+    SkinOwn(function() if ns.Skin then ns.Skin:TextTier(pageTitle, "title", 13) end end)
     pageTitle:SetPoint("TOPLEFT", panel, "TOPLEFT", T.padX + T.railW + T.railGap, -(T.titleH + 7))
     pageTitle:SetWordWrap(false)
 
@@ -858,7 +870,8 @@ function SimpleConfig:Build()
             chip:SetPoint("TOPLEFT", parent, "TOPLEFT", T.padX + c * (w + gap), barY - r * (T.subTabH + gap))
             Widget:Width(chip, w)
             Widget:Height(chip, T.subTabH)
-            Widget:Theme(chip, { thickness = 1, bgAlpha = 0.45, borderAlpha = 0.8 })
+            -- 无常驻白框：与分类栏同款「色阶底 + 选中高亮边 / 指示线」，未选中只靠底色分层。
+            Widget:Theme(chip, { thickness = 1, bgAlpha = 0.45, borderAlpha = 0 })
             chip:EnableMouse(true)
             local fs = Widget:Font(chip, 12, "pixel", "neutral", "CENTER")
             fs:SetPoint("CENTER", chip, "CENTER", 0, 1)
