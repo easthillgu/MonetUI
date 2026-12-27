@@ -105,8 +105,10 @@ local function Refresh()
     end
     for button in pairs(markOf) do markOf[button] = nil end
 
+    local api = _G.C_MerchantFrame
+    if not api or type(api.GetItemInfo) ~= "function" then return end
     for slot = 1, MAX_SLOTS do
-        local ok, info = pcall(_G.C_MerchantFrame.GetItemInfo, slot)
+        local ok, info = pcall(api.GetItemInfo, slot)
         if not ok or type(info) ~= "table" then break end
         local reason = KnownReason(info)
         if reason then

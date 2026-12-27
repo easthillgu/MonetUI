@@ -617,9 +617,15 @@ local function UpdateHealthText(frame, current, maximum)
             if unit == "target" then
                 shown = pcall(healthText.SetText, healthText, math.floor(c / m * 100 + 0.5) .. "%")
             else
-                local style = (ns:DB().numberFormat == "cn") and "cn" or nil
-                shown = pcall(healthText.SetText, healthText, Math:ShortNumber(c, 1, style) .. " / "
-                    .. Math:ShortNumber(m, 1, style))
+                -- 优先走官方 AbbreviateNumbers（NF.Abbrev），缺 API 才退回 Math:ShortNumber 纯 Lua。
+                local ac, am = NF.Abbrev(c), NF.Abbrev(m)
+                if ac ~= nil and am ~= nil then
+                    shown = pcall(healthText.SetText, healthText, ac .. " / " .. am)
+                else
+                    local style = (ns:DB().numberFormat == "cn") and "cn" or nil
+                    shown = pcall(healthText.SetText, healthText, Math:ShortNumber(c, 1, style) .. " / "
+                        .. Math:ShortNumber(m, 1, style))
+                end
             end
         else
             shown = Secrets.FormatHealthPercent(healthText, unit, current, maximum)

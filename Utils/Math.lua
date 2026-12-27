@@ -184,7 +184,13 @@ function Math:ShortNumber(value, decimals, style)
 end
 
 --- Add thousands separators: 1234567 -> "1,234,567".
+--- 优先走官方 `BreakUpLargeNumbers`（经 Utils/NumberFormat.lua:Full，机密值也能直传）；
+--- 老客户端缺 API 才退回纯 Lua 实现。
 function Math:Comma(value)
+    if ns.NumberFormat and type(ns.NumberFormat.Full) == "function" then
+        local ok, text = pcall(ns.NumberFormat.Full, value)
+        if ok and text ~= nil then return text end
+    end
     value = tonumber(value)
     if not value then return "0" end
 
