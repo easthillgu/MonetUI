@@ -121,7 +121,6 @@ local function StyleItem(item, size)
         for i = 1, #parts.texts do
             local fs = parts.texts[i]
             Widget:SetFont(fs, size, "pixel", Media.outlineFlags, true)
-            pcall(fs.SetShadowOffset, fs, 0, 0)
         end
         Mark(item, "cdmFont", size)
     end

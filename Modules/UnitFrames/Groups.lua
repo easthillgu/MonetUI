@@ -365,11 +365,9 @@ end
 local function StyleTexts(button, cfg, small, inner)
     if not button.name then
         -- white 键：名字压在血条上恒纯白（HUD 语义），硬阴影兜对比度；字号走 NameBaseSize 不动。
+        -- 阴影走 Widget:TextShadow（旁表 customShadow）：之后 SetFont / FitText 重设字体时仍会保留。
         button.name = Widget:Font(button.overlay, NameBaseSize(small), "pixel", "white", "LEFT")
-        if button.name.SetShadowColor then
-            button.name:SetShadowColor(0, 0, 0, 1)
-            button.name:SetShadowOffset(1, -1)
-        end
+        Widget:TextShadow(button.name, 1, -1)
         button.name:SetWordWrap(false)
     end
     Widget:SetFont(button.name, NameBaseSize(small), "pixel")
@@ -389,10 +387,7 @@ local function StyleTexts(button, cfg, small, inner)
     if not button.healthText then
         -- white 键：血量数字恒纯白、不随主题变（HUD 数字语义）；9/10 功能字号不动。
         local fs = Widget:Font(button.overlay, small and 9 or 10, "pixel", "white", "RIGHT")
-        if fs.SetShadowColor then
-            fs:SetShadowColor(0, 0, 0, 1)
-            fs:SetShadowOffset(1, -1)
-        end
+        Widget:TextShadow(fs, 1, -1)
         button.healthText = fs
     end
     Widget:SetFont(button.healthText, small and 9 or 10, "pixel")
@@ -476,10 +471,7 @@ local function StyleDebuffs(button, cfg, small)
             slot.icon:SetPoint("BOTTOMRIGHT", slot, "BOTTOMRIGHT", -1, 1)
             local n = Widget:Font(slot, small and 7 or 8, "pixel", "white", "RIGHT", "OVERLAY")
             n:SetPoint("BOTTOMRIGHT", slot, "BOTTOMRIGHT", 1, -1)
-            if n.SetShadowColor then
-                n:SetShadowColor(0, 0, 0, 1)
-                n:SetShadowOffset(1, -1)
-            end
+            Widget:TextShadow(n, 1, -1)
             slot.count = n
             slot:Hide()
             slots[i] = slot

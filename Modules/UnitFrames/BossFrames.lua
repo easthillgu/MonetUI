@@ -440,12 +440,10 @@ local function StyleButton(button, cfg)
 
     if not button.name and widget then
         -- white 键：首领框名字压血条恒纯白（HUD 语义）；10px 功能字号不动。
+        -- 阴影走 Widget:TextShadow（旁表标记），之后重设字体也不会被阴影政策洗掉。
         button.name = widget:Font(button, 10, "pixel", "white", "LEFT")
         button.name:SetWordWrap(false)
-        if button.name.SetShadowColor then
-            button.name:SetShadowColor(0, 0, 0, 1)
-            button.name:SetShadowOffset(1, -1)
-        end
+        Widget:TextShadow(button.name, 1, -1)
     end
     if button.name then
         button.name:ClearAllPoints()

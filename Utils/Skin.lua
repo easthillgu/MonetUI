@@ -1108,9 +1108,11 @@ function Skin:Strip(frame, opts)
     return frame
 end
 
---- 文字层级：四档字号 + 颜色角色收成**一个入口**（标题 / 分区 / 正文 / 小字各一档，避免全写 12px 把层级压平）。
+--- 文字层级：四档字号 + 颜色角色收成**一个入口**（面板大标题 / 标题 / 分区 / 正文 / 小字，避免全写 12px 把层级压平）。
 --- 颜色纪律：标题 `edge`（`neutral` 禁止当标题）、正文 `neutral`、大字 `bright`（neutral 读成"禁用"）、 `ambient` 是环境底色、不许当文字。
 Skin.TEXT = {
+    -- 面板大标题：24px（§4 的"面板大标题"档）= 大字轨（Nowar 无描边 + 2,-2 阴影）
+    display = { size = 24, color = "edge" },
     -- 窗口标题：结构线的签名色 + 15px（§4 的"分区大字"档）
     title   = { size = 15, color = "edge" },
     -- 分区头（列表上方的"队伍 / 俱乐部"这类）：同色但小一档，避免和标题抢
@@ -1135,15 +1137,22 @@ function Skin:Font(fs, size, key, flags, colorKey)
     if not Marked(fs, "font") then
         Mark(fs, "font", true)
         local path, oldSize, oldFlags = fs:GetFont()
+        local okSC, oldSR, oldSG, oldSB, oldSA = false
+        local okSO, oldSX, oldSY = false
+        if fs.GetShadowColor then okSC, oldSR, oldSG, oldSB, oldSA = pcall(fs.GetShadowColor, fs) end
+        if fs.GetShadowOffset then okSO, oldSX, oldSY = pcall(fs.GetShadowOffset, fs) end
         if path then
             self:Record(function()
-                if fs.SetFont then fs:SetFont(path, oldSize, oldFlags) end
+                if fs.SetFont then pcall(fs.SetFont, fs, path, oldSize, oldFlags) end
+                if okSC and fs.SetShadowColor then pcall(fs.SetShadowColor, fs, oldSR, oldSG, oldSB, oldSA) end
+                if okSO and fs.SetShadowOffset then pcall(fs.SetShadowOffset, fs, oldSX, oldSY) end
+                Mark(fs, "autoShadow", nil)
                 Mark(fs, "font", nil)
             end)
         end
     end
 
-    -- 默认 flags 来自 Media.fontFlags（"OUTLINE, MONOCHROME"）：1px 描边 + 关抗锯齿，暴雪字体对象也走这条。
+    -- 默认口径由 Media 双轨漏斗解析：≤14px 点阵硬边；>14px 大字轨无描边 + 2,-2 阴影（Widget:ApplyFontShadow 落地）。
     pcall(Widget.SetFont, Widget, fs, size or 12, key or "pixel", flags)
     if colorKey then
         self:ColorText(fs, colorKey)
@@ -1152,6 +1161,7 @@ function Skin:Font(fs, size, key, flags, colorKey)
 end
 
 --- Recolour a FontString to a theme slot, remembering the old colour.
+--- 阴影不再在这里一刀清零：大字轨的 2,-2 阴影是字体政策的一部分，硬边轨的清阴影由 Widget:ApplyFontShadow 负责。
 function Skin:ColorText(fs, colorKey)
     if not fs or type(fs.SetTextColor) ~= "function" then return fs end
 
@@ -1164,17 +1174,13 @@ function Skin:ColorText(fs, colorKey)
     if not Marked(fs, "color") then
         Mark(fs, "color", true)
         local oldR, oldG, oldB, oldA = fs:GetTextColor()
-        local oldSR, oldSG, oldSB, oldSA
-        if fs.GetShadowColor then oldSR, oldSG, oldSB, oldSA = fs:GetShadowColor() end
         self:Record(function()
             if fs.SetTextColor then fs:SetTextColor(oldR, oldG, oldB, oldA) end
-            if oldSR and fs.SetShadowColor then fs:SetShadowColor(oldSR, oldSG, oldSB, oldSA) end
             Mark(fs, "color", nil)
         end)
     end
 
     fs:SetTextColor(r, g, b, a or 1)
-    if fs.SetShadowColor then pcall(fs.SetShadowColor, fs, 0, 0, 0, 0) end
     return fs
 end
 
@@ -4107,8 +4113,7 @@ end
 --- 物品格三件套里"等级数字"字体的统一创建：10px 点阵 + 描边、主题亮色（不是品质色 ——紫装上的紫字读不出来，边框已经替品质说过一次话），压在 OVERLAY 9 层（图标被抬到 OVERLAY 7，数字要盖过它）。共享原语（CharacterFrame / 交易）与背包 / 银行格（Modules/Bags）
 --- 都走这一档，字体口径不再各写各的。
 function Skin:SlotInfoFont(btn)
-    local fs = Widget:Font(btn, 10, "pixel", "bright", "LEFT", "OVERLAY",
-                            "THICKOUTLINE, MONOCHROME")
+    local fs = Widget:Font(btn, 10, "pixel", "bright", "LEFT", "OVERLAY", Media.emphasisFlags)
     fs:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -2)
     fs:SetDrawLayer("OVERLAY", 9)
     return fs
@@ -4116,8 +4121,7 @@ end
 
 --- 耐久百分比：和等级数字同一档字体，但落在左下角（右下角是模板的叠堆数量），不挡图标（OVERLAY 7）也不挡品质边（1px 外缘）。
 function Skin:SlotDurabilityFont(btn)
-    local fs = Widget:Font(btn, 10, "pixel", "bright", "LEFT", "OVERLAY",
-                            "THICKOUTLINE, MONOCHROME")
+    local fs = Widget:Font(btn, 10, "pixel", "bright", "LEFT", "OVERLAY", Media.emphasisFlags)
     fs:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 2, 2)
     fs:SetDrawLayer("OVERLAY", 9)
     return fs
@@ -4127,8 +4131,7 @@ end
 --- 已附魔 "+"（功能绿）/ 可附魔槽缺附魔 "!"（危险红）。完整附魔名鼠标提示里本来就有，
 --- 格子只有 ~37px，放不下 "+4 Stats" 这类短语，角标是清爽档的取舍（作者「清爽干净」口径）。
 function Skin:SlotEnchantFont(btn)
-    local fs = Widget:Font(btn, 10, "pixel", "bright", "RIGHT", "OVERLAY",
-                            "THICKOUTLINE, MONOCHROME")
+    local fs = Widget:Font(btn, 10, "pixel", "bright", "RIGHT", "OVERLAY", Media.emphasisFlags)
     fs:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -2, -2)
     fs:SetDrawLayer("OVERLAY", 9)
     return fs

@@ -586,12 +586,12 @@ local function EnsureBlocker(minimap)
 
     if not zoneText then
         -- 区域名条画在覆盖层上（地图内部，中间靠上），不是面板的标题条。
-        -- 悬停才显示 → 要够醒目：24px + THICKOUTLINE（像素字没有 BOLD，粗描边即加粗档）。
-        zoneText = Widget:Font(blocker, 24, "pixel", "edge", "CENTER", nil, "THICKOUTLINE, MONOCHROME")
+        -- 24px 走大字轨（Skin.TEXT.display）：没有硬描边，可读性由 Media 的大字轨政策给 2,-2 黑阴影 ——
+        -- 旧写法 THICKOUTLINE, MONOCHROME 是把 24px 的矢量字按点阵字处理，描边又粗又毛（2026-12-27 修正）。
+        local displaySize = (ns.Skin and ns.Skin.TEXT and ns.Skin.TEXT.display and ns.Skin.TEXT.display.size) or 24
+        zoneText = Widget:Font(blocker, displaySize, "pixel", "edge", "CENTER")
         zoneText:SetPoint("TOP", blocker, "TOP", 0, -8)
         zoneText:SetWordWrap(false)
-        -- 地图上是花背景，1px 阴影让字读得出来
-        if zoneText.SetShadowOffset then zoneText:SetShadowOffset(1, -1) end
         zoneText:Hide()
     end
 

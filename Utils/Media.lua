@@ -12,11 +12,13 @@ Media.asset        = ASSET
 Media.fontsDir     = ASSET .. "Fonts\\"
 Media.texturesDir  = ASSET .. "Textures\\"
 
--- 字体双轨制：按**字号**换字体与渲染标志，Media:FontFor / FlagsFor / EffectiveFlags 是唯一漏斗
--- （字号与字体必须同源解析，否则小字号塞楷体会发虚）。
---   >14px 大字轨 + OUTLINE：随包携带的有愛銳方（Nowar）；矢量字体抗锯齿才舒展。
---   <12px 点阵苹方（PingFangPixel）+ OUTLINE, MONOCHROME 硬边：楷体小字号 + AA 实机发虚（2026-10-28 判例）；
+-- 字体双轨制：按**字号**换字体与渲染标志，Media:FontFor / FlagsFor / EffectiveFlags / ShadowFor 是唯一漏斗
+-- （字号、字体、描边、阴影必须同源解析，否则小字号塞楷体会发虚、大字号描边会发毛）。
+--   ≤14px 点阵苹方（PingFangPixel）+ OUTLINE, MONOCHROME 硬边：楷体小字号 + AA 实机发虚（2026-10-28 判例）；
 --        **无授权声明**，只许私有包携带（NOTICE.md 记档），转公开前必须处理。
+--   >14px 大字轨（Nowar）：矢量字体抗锯齿才舒展；**不套 OUTLINE/THICKOUTLINE** —— 1px/2px 硬描边在
+--        抗锯齿矢量字与非整数 UI 缩放下会发毛、粗糊（2026-12-27 修正）。可读性改走 Andromeda 的做法：
+--        FontOutline=false + SetShadowColor(0,0,0,1) + SetShadowOffset(2,-2)，字面保持干净。
 --   cooldown 键例外：任何字号都用 super-effective 自己的字体。键与字体一一对应，未知键回落 pixel。
 --- 大字轨字体：**有愛銳方 UI GB18030 Condensed Medium**（Nowar，SIL OFL 1.1，见 OFL-Nowar.txt）。
 -- 2026-12-11 玩家指定换掉霞鹜文楷。必须随包携带，**不能引用游戏根目录 Fonts\**：
@@ -65,20 +67,25 @@ function Media:GlyphText(name)
     return name and self.iconGlyph[name] or nil
 end
 
--- 小字轨（<12px）与大字轨用同一批标志位；小字轨复用 Media.font.pixel，不再单独存一份路径（两处不许漂）。
+-- 小字轨（≤14px）与大字轨用同一批标志位；小字轨复用 Media.font.pixel，不再单独存一份路径（两处不许漂）。
 
--- 大字轨（>14px）默认细描边；超大字号另由 FlagsFor 提升描边厚度，避免远看笔画融进背景。
+-- 默认口径哨兵：EffectiveFlags 看到 nil / fontFlags / outlineFlags 就按字号换挡；这两个常量本身不是最终 flags。
 Media.fontFlags = "OUTLINE"
-Media.largeOutlineThreshold = 24
-Media.largeFontFlags = "THICKOUTLINE"
-
--- 小字轨（<12px）标志：点阵苹方 + 硬边。
-Media.smallFlags = "OUTLINE, MONOCHROME"
-
--- Media.outlineFlags 是历史别名（多个调用点还传它）：EffectiveFlags 会把两种"默认口径"拼写按字号换成对应轨的标志。
 Media.outlineFlags = "OUTLINE"
 
---- 字体政策阈值（2026-11-01 玩家定）：**≤14px 走点阵苹方（硬边），>14px 走文楷（抗锯齿）**；冷却时间是唯一例外。SnapSize 地板 10，exact 模式可到 8。
+-- 大字轨（>14px）：无描边（""），可读性由 Media.largeShadow 兜底，避免硬描边在矢量字上发毛。
+Media.largeFontFlags = ""
+
+-- 小字轨（≤14px）标志：点阵苹方 + 硬边。
+Media.smallFlags = "OUTLINE, MONOCHROME"
+
+-- 小字轨强调档（物品格角标 / 任务标等压着图标的小字）：像素字没有 BOLD，THICKOUTLINE 就是它的加粗。
+Media.emphasisFlags = "THICKOUTLINE, MONOCHROME"
+
+-- 大字轨阴影（Andromeda FontOutline=false 的 THICK 档：纯黑 + 2,-2）。字段用 x/y 命名，和 SetShadowOffset 对齐。
+Media.largeShadow = { x = 2, y = -2, r = 0, g = 0, b = 0, a = 1 }
+
+--- 字体政策阈值（2026-11-01 玩家定）：**≤14px 走点阵苹方（硬边），>14px 走大字轨（抗锯齿）**；冷却时间是唯一例外。SnapSize 地板 10，exact 模式可到 8。
 Media.sizeThreshold = 14
 
 --- Snap a font size onto the 12px step (and a sane floor; 10px stays valid for compact unit frame text).
@@ -342,11 +349,11 @@ function Media:FontFor(key, size)
     return self.font.pixel
 end
 
---- 双轨漏斗②：按字号解析渲染标志（≤14px 非抗锯齿硬边，>14px 抗锯齿）。
+--- 双轨漏斗②：按字号解析渲染标志（≤14px 点阵硬边；>14px 矢量无描边，靠阴影）。
+--- keepThin 是旧形参（旧版用来压住 ≥24px 的 THICKOUTLINE）：新政策下大字轨本来就不带描边，保留只为兼容旧调用。
 function Media:FlagsFor(size, keepThin)
     size = tonumber(size) or 12
-    if not keepThin and size >= self.largeOutlineThreshold then return self.largeFontFlags end
-    if size > self.sizeThreshold then return self.fontFlags end
+    if size > self.sizeThreshold then return self.largeFontFlags end
     return self.smallFlags
 end
 
@@ -356,6 +363,12 @@ function Media:EffectiveFlags(flags, size)
         return self:FlagsFor(size)
     end
     return flags
+end
+
+--- 双轨漏斗④：解析后的 flags 里带 OUTLINE 的文字不加阴影（硬边 + 阴影会发糊）；其余走大字轨 2,-2 黑阴影。
+function Media:ShadowFor(flags, size)
+    if type(flags) == "string" and flags:find("OUTLINE", 1, true) then return nil end
+    return self.largeShadow
 end
 
 --- Resolve a texture key to a path (unknown keys fall back to the blank texture).

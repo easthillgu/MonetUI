@@ -153,8 +153,8 @@ local function EnsureText(cd, state)
     fs:SetJustifyH("CENTER")
     fs:SetJustifyV("MIDDLE")
     local px = state.fontPx or Media:SnapSize(state.size)
-    pcall(fs.SetFont, fs, Media:FontFor(state.font or "cooldown", px),
-        px, Media:EffectiveFlags(state.flags, px))
+    -- 走 Widget:SetFont 统一漏斗（字号 / 字体 / 描边 / 阴影同源）；exact 档不吸附 12px 网格。
+    Widget:SetFont(fs, px, state.font or "cooldown", state.flags, true)
     fs:SetTextColor(1, 1, 1, 1)
     fs:Hide()
 
@@ -202,11 +202,11 @@ local function ApplyLook(cd, state, tight)
             -- Small bars would rather keep the readable size than overflow.
             size = math.min(size, math.max(base, math.floor(width * ALERT_WIDTH)))
         end
-        pcall(fs.SetFont, fs, Media:FontFor(state.font or "cooldown", size), size, Media:EffectiveFlags(state.flags, size))
+        Widget:SetFont(fs, size, state.font or "cooldown", state.flags, true)
         local r, g, b = Color:GetDanger()
         fs:SetTextColor(r, g, b, 1)
     else
-        pcall(fs.SetFont, fs, Media:FontFor(state.font or "cooldown", base), base, Media:EffectiveFlags(state.flags, base))
+        Widget:SetFont(fs, base, state.font or "cooldown", state.flags, true)
         fs:SetTextColor(1, 1, 1, 1)
     end
     -- 记下这一档"理想字号"：FitCooldownText 每次都从这里重新回缩，
@@ -239,8 +239,7 @@ local function FitCooldownText(cd, state)
     if type(size) ~= "number" then return end
 
     -- 先回到理想字号（上一次可能为长串缩过）
-    pcall(fs.SetFont, fs, Media:FontFor(state.font or "cooldown", size), size,
-        Media:EffectiveFlags(state.flags, size))
+    Widget:SetFont(fs, size, state.font or "cooldown", state.flags, true)
 
     local guard = 0
     while size > MIN_TEXT_PX and guard < 32 do
@@ -250,8 +249,7 @@ local function FitCooldownText(cd, state)
         if plain <= maxWidth then return end
         size = size - 1
         guard = guard + 1
-        pcall(fs.SetFont, fs, Media:FontFor(state.font or "cooldown", size), size,
-            Media:EffectiveFlags(state.flags, size))
+        Widget:SetFont(fs, size, state.font or "cooldown", state.flags, true)
     end
 end
 
@@ -417,8 +415,8 @@ end
 -- compact = true：不用 mm:ss 那种宽格式（"1:05"），退回紧凑的 "59m"/"23h"/"3d"。
 -- 小格子（buff 图标 28px）放不下 5 个字符，颜色 / 放大 / 缩放逻辑完全一样。
 
---- 矢量字体（要抗锯齿 + OUTLINE 描边）vs 点阵字体（要 MONOCHROME 硬边）。
-local function OutlineFont(key) return key == "large" end
+--- 描边 / 阴影不再按"矢量 or 点阵"手分：统一用 Media 默认口径哨兵（fontFlags），
+--- 让 Widget:SetFont → Media:EffectiveFlags 按字号换挡（≤14px 点阵硬边；>14px 大字轨无描边 + 2,-2 阴影）。
 
 --- @param font Media.font 的键（"cooldown" 倒计时数字 / "pixel" 点阵 / "large" 大字轨）
 function M:Attach(cd, size, compact, font)
@@ -433,7 +431,7 @@ function M:Attach(cd, size, compact, font)
         state.size = size
         state.compact = compact
         state.font = font
-        state.flags = OutlineFont(font) and Media.outlineFlags or Media.fontFlags
+        state.flags = Media.fontFlags
         UpdateScale(cd, state)        -- the bar may have been resized
         state.look = nil              -- force the font/colour to be re-applied
         state.next = 0                -- render on the next frame
@@ -444,7 +442,7 @@ function M:Attach(cd, size, compact, font)
         size         = size,
         compact      = compact,
         font         = font,
-        flags        = OutlineFont(font) and Media.outlineFlags or Media.fontFlags,
+        flags        = Media.fontFlags,
         own          = false,
         next         = 0,
         accum        = 0,

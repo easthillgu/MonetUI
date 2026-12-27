@@ -172,19 +172,26 @@ local function NativeEditBox()
     return eb
 end
 
-local function NativeAttr(name)
-    local eb = NativeEditBox()
-    if not eb then return nil end
+-- 当前真正在输入的窗口（玩家可能用 ChatFrame4EditBox 而不是 1 号窗）；读不到再回落后台窗。
+local function ActiveEditBox()
+    local active = _G.ACTIVE_CHAT_EDIT_BOX
+    if type(active) == "table" and type(active.GetAttribute) == "function" then return active end
+    local last = _G.LAST_ACTIVE_CHAT_EDIT_BOX
+    if type(last) == "table" and type(last.GetAttribute) == "function" then return last end
+    return NativeEditBox()
+end
+
+local function EditBoxAttr(eb, name)
+    if not eb or type(eb.GetAttribute) ~= "function" then return nil end
     local ok, value = pcall(eb.GetAttribute, eb, name)
-    if not ok then return nil end
+    if not ok or value == nil then return nil end
     return ReadText(value)
 end
 
 --- 输入框的频道号（`channelTarget` 属性：可能是数字 localID，也可能是频道名 —— 见 1.60
 --- ChatFrameEditBox.lua `GetChannelTarget`）。`channel` 是旧版写错的键（暴雪只认 `channelTarget`）。
-local function NativeChannelID()
-    local eb = NativeEditBox()
-    if not eb then return nil end
+local function EditBoxChannelID(eb)
+    if not eb or type(eb.GetAttribute) ~= "function" then return nil end
     local ok, value = pcall(eb.GetAttribute, eb, "channelTarget")
     if not ok or value == nil then return nil end
     local okNum, id = pcall(tonumber, value)
@@ -198,12 +205,22 @@ local function NativeChannelID()
     return nil
 end
 
+local function NativeAttr(name)
+    return EditBoxAttr(ActiveEditBox(), name)
+end
+
+local function NativeChannelID()
+    return EditBoxChannelID(ActiveEditBox())
+end
+
 --- 客户端输入框此刻的目标；读不到就按「说」。细条高亮照它画，玩家用 Tab 换频道、`/p` 之类也能跟上。
-local function NativeTarget()
-    local chatType = NativeAttr("chatType")
+--- 可传 editBox 明确指定读哪一个窗（Tab 切换时传按 Tab 的那个输入框）。
+local function NativeTarget(editBox)
+    local eb = editBox or ActiveEditBox()
+    local chatType = EditBoxAttr(eb, "chatType")
     if not chatType then return BY_KEY.SAY end
     if chatType == "CHANNEL" then
-        local id = NativeChannelID()
+        local id = EditBoxChannelID(eb)
         for _, channel in ipairs(customChannels) do
             if id and channel.localID == id then return channel end
         end
@@ -273,9 +290,9 @@ local function SlotAvailable(slot, target)
     return target.available()
 end
 
-local function Render()
+local function Render(editBox)
     if not frame then return end
-    local current = NativeTarget()
+    local current = NativeTarget(editBox)
     local count = #STRIP_SLOTS
     local segWidth = frame:GetWidth() / count
     for index = 1, count do
@@ -308,14 +325,18 @@ end
 local function RefreshHeader(eb)
     eb = eb or NativeEditBox()
     if not eb then return end
+    -- 优先调用输入框自己的 UpdateHeader（每个 ChatFrameN 各一份）；旧全局 ChatEdit_UpdateHeader 只作兜底。
+    if type(eb.UpdateHeader) == "function" then
+        local ok = pcall(eb.UpdateHeader, eb)
+        if ok then return end
+    end
     local fn = _G.ChatEdit_UpdateHeader
-    if type(fn) == "function" then pcall(fn, eb); return end
-    if type(eb.UpdateHeader) == "function" then pcall(eb.UpdateHeader, eb) end
+    if type(fn) == "function" then pcall(fn, eb) end
 end
 
 --- 点格子 = 把客户端输入框切到这一格并聚焦（只写属性，不调暴雪的 Lua）。
 local function ApplySlot(slot)
-    local eb = NativeEditBox()
+    local eb = ActiveEditBox()
     local target = SlotTarget(slot)
     if not eb or not target then return end
     pcall(eb.SetAttribute, eb, "chatType", target.chatType)
@@ -850,6 +871,8 @@ local function SenderNameFilter(event, decoratedName, text, sender)
 end
 
 -- ---------------------------- Tab / Shift+Tab 循环切频道（hook ChatEdit_CustomTabPressed）
+-- 注意：所有读写都必须针对**当前获得焦点的那个 EditBox**（ChatFrameNEditBox 可能不是 1 号窗：
+-- 玩家把小队/团队窗拆到 ChatFrame4 时，旧实现固定去读 ChatFrame1EditBox 的属性，会在 PARTY 上原地卡死）。
 local TAB_CYCLE_ORDER = { "SAY", "PARTY", "RAID", "INSTANCE_CHAT", "GUILD", "OFFICER", "CHANNEL" }
 
 local function TabTargets()
@@ -903,10 +926,11 @@ local function OnCustomTabPressed(eb)
         local okS, value = pcall(_G.IsShiftKeyDown)
         shift = okS and ReadBool(value, false) or false
     end
-    local current = NativeAttr("chatType") or "SAY"
+    local current = EditBoxAttr(eb, "chatType") or "SAY"
+    local currentChannel = (current == "CHANNEL") and EditBoxChannelID(eb) or nil
     if shift and (current == "WHISPER" or current == "BN_WHISPER") then
         SwitchChatType(eb, { chatType = "SAY" })
-        Render()
+        Render(eb)
         return
     end
     local list = TabTargets()
@@ -914,7 +938,7 @@ local function OnCustomTabPressed(eb)
     for i = 1, #list do
         local entry = list[i]
         if entry.chatType == current then
-            if entry.chatType ~= "CHANNEL" or entry.channelTarget == NativeChannelID() then
+            if entry.chatType ~= "CHANNEL" or entry.channelTarget == currentChannel then
                 index = i
                 break
             end
@@ -933,7 +957,7 @@ local function OnCustomTabPressed(eb)
     local target = list[nextIndex]
     if not target then return end
     SwitchChatType(eb, target)
-    Render()
+    Render(eb)
 end
 
 -- ---------------------------- Alt+点击玩家名字邀请（hook SetItemRef post）

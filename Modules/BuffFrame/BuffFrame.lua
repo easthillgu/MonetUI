@@ -143,11 +143,11 @@ local function CreateCollapseButton()
     -- kind 必须是 "Button"：Frame 不支持 OnClick 脚本（会中断整个模块初始化）。
     local b = Widget:CreateFrame("MonetUICollapseButton", UIParent, COLLAPSE_BTN_SIZE, COLLAPSE_BTN_SIZE, nil, "Button")
     -- 纯文字：border 走 Color:GetBorder()（RGB 无 alpha，主题互补色，alpha=1），
-    -- 比 highlight（自带 a=0.50）醒目；40px + THICKOUTLINE 让减号笔画够粗，一眼能认出是按钮。
+    -- 40px 走大字轨（Nowar）：无硬描边，可读性交给 Media 大字轨政策的 2,-2 黑阴影；旧 THICKOUTLINE 在矢量字上发毛糊粗。
     -- 随主题自动重涂（Widget:Font 已登记 themed）。
-    b.text = Widget:Font(b, 40, "pixel", "border", "CENTER", "OVERLAY", "THICKOUTLINE")
+    b.text = Widget:Font(b, 40, "pixel", "border", "CENTER", "OVERLAY")
     -- exact=true 绕开 SnapSize 的 12px 档（否则 40 会被吸到 36）
-    Widget:SetFont(b.text, 40, "pixel", "THICKOUTLINE", true)
+    Widget:SetFont(b.text, 40, "pixel", nil, true)
     b.text:SetPoint("CENTER", b, "CENTER", 0, 0)
     b:EnableMouse(true)
     b:RegisterForClicks("AnyUp")

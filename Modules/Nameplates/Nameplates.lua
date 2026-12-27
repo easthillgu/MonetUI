@@ -717,9 +717,10 @@ local function Layout(plate)
 
     plate.name:SetShown(Setting("showName") ~= false)
     plate.level:SetShown(Setting("showLevel") ~= false)
-    plate.name:SetFont(ns.Media:FontFor("pixel", nameSize), nameSize, ns.Media:EffectiveFlags(ns.Media.fontFlags, nameSize))
-    plate.level:SetFont(ns.Media:FontFor("pixel", nameSize), nameSize, ns.Media:EffectiveFlags(ns.Media.fontFlags, nameSize))
-    plate.percent:SetFont(ns.Media:FontFor("pixel", nameSize), nameSize, ns.Media:EffectiveFlags(ns.Media.fontFlags, nameSize))
+    -- 走 Widget:SetFont（字体 / 描边 / 阴影同源，exact 档保留已吸附的 nameSize）。
+    Widget:SetFont(plate.name, nameSize, "pixel", ns.Media.fontFlags, true)
+    Widget:SetFont(plate.level, nameSize, "pixel", ns.Media.fontFlags, true)
+    Widget:SetFont(plate.percent, nameSize, "pixel", ns.Media.fontFlags, true)
     plate.percent:SetShown(Setting("showPercent") ~= false)
 
     local iconSize = ns.Media:SnapUnit(RAID_ICON_SIZE)

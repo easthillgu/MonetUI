@@ -132,7 +132,8 @@ local function EnsureUI()
     eb:SetAutoFocus(false)
     eb:SetMaxLetters(0)
     eb:SetTextInsets(6, 6, 0, 0)
-    eb:SetFont(Media:FontFor("pixel", 12), 12, Media:EffectiveFlags(nil, 12))
+    -- 走 Widget:SetFont 漏斗：EditBox 同样支持阴影方法，字体 / 描边 / 阴影和其余控件同一口径。
+    Widget:SetFont(eb, 12, "pixel")
     local nr, ng, nb = Widget:PaletteColor("neutral")
     if nr then eb:SetTextColor(nr, ng, nb) end
     Search.edit = eb

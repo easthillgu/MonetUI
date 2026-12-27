@@ -1975,14 +1975,53 @@ function Widget:SetIconGlyphSize(fs, size)
     pcall(fs.SetFont, fs, Media:Font("icon"), px, "")
 end
 
+--- 文本阴影政策（Andromeda 口径）：硬描边文字（flags 带 OUTLINE）不加阴影；大字轨改用 2,-2 纯黑阴影。
+--- 记在旁表上而不是对象字段：`customShadow` = 调用方显式指定的阴影（如 HUD 名字压条的 1,-1），
+--- `autoShadow` = 我们按字体政策设的阴影。两者分开，SetFont / FitText 重设字体时才不会把调用方的选择洗掉。
+local function ShadowRaw(fs, r, g, b, a, x, y)
+    if fs.SetShadowColor then pcall(fs.SetShadowColor, fs, r, g, b, a) end
+    if fs.SetShadowOffset then pcall(fs.SetShadowOffset, fs, x, y) end
+end
+
+--- 按解析后的 flags 上阴影（FontString / EditBox / 全局 Font 对象都吃同一套）。导出给 Skin 与全局字体覆盖用。
+function Widget:ApplyFontShadow(fs, flags)
+    if not fs then return fs end
+    local custom = Marked(fs, "customShadow")
+    if custom then
+        ShadowRaw(fs, 0, 0, 0, 1, custom.x, custom.y)
+        return fs
+    end
+    local sh = Media:ShadowFor(flags)
+    if sh then
+        ShadowRaw(fs, sh.r, sh.g, sh.b, sh.a, sh.x, sh.y)
+        Mark(fs, "autoShadow", true)
+    else
+        -- 无自定义阴影的硬边文字：清掉旧阴影（暴雪字体对象自带 1,-1 阴影，像素字上再叠一层会发糊）。
+        ShadowRaw(fs, 0, 0, 0, 0, 0, 0)
+        Mark(fs, "autoShadow", nil)
+    end
+    return fs
+end
+
+--- 调用方显式指定文字阴影（HUD 名字 / 血量数字压条的 1,-1）。幂等，之后 SetFont / FitText 仍会保留。
+function Widget:TextShadow(fs, x, y)
+    if not fs then return fs end
+    x = tonumber(x) or 1
+    y = tonumber(y) or -1
+    Mark(fs, "customShadow", { x = x, y = y })
+    ShadowRaw(fs, 0, 0, 0, 1, x, y)
+    return fs
+end
+
 --- A FontString using the addon fonts.
 -- @param key font key in Media.font ("pixel" / "large" / "cooldown"); @param colorKey "edge" | "neutral" | "highlight" | "border" | "health" | "danger" | {r,g,b}
 -- @param flags 传 Media.fontFlags / outlineFlags（"默认口径"）或不传时按字号换挡；自定义 flags 尊重调用方。
 function Widget:Font(parent, size, key, colorKey, justify, layer, flags)
     local fs = parent:CreateFontString(nil, layer or "OVERLAY")
     local finalSize = Media:SnapSize(size)
-    fs:SetFont(Media:FontFor(key, finalSize), finalSize, Media:EffectiveFlags(flags, finalSize))
-    if fs.SetShadowOffset then fs:SetShadowOffset(0, 0) end
+    local resolved = Media:EffectiveFlags(flags, finalSize)
+    fs:SetFont(Media:FontFor(key, finalSize), finalSize, resolved)
+    Widget:ApplyFontShadow(fs, resolved)
     fs:SetJustifyH(justify or "LEFT")
     Widget:ColorText(fs, colorKey)
 
@@ -1996,14 +2035,18 @@ end
 function Widget:SetFont(fs, size, key, flags, exact)
     if not fs or not fs.SetFont then return fs end
     local finalSize = exact and (tonumber(size) or 12) or Media:SnapSize(size)
-    pcall(fs.SetFont, fs, Media:FontFor(key, finalSize), finalSize, Media:EffectiveFlags(flags, finalSize))
+    local resolved = Media:EffectiveFlags(flags, finalSize)
+    local ok = pcall(fs.SetFont, fs, Media:FontFor(key, finalSize), finalSize, resolved)
+    if ok then Widget:ApplyFontShadow(fs, resolved) end
     return fs
 end
 
 --- FitText 的换档动作，**提到函数外面**：以前是每次调用现造的局部闭包，而名字 / 血量在战斗里刷新很频繁。
 local function ApplyFontSize(fs, size, flags)
     if fs.SetFont then
-        fs:SetFont(Media:FontFor("pixel", size), size, Media:EffectiveFlags(flags, size))
+        local resolved = Media:EffectiveFlags(flags, size)
+        local ok = pcall(fs.SetFont, fs, Media:FontFor("pixel", size), size, resolved)
+        if ok then Widget:ApplyFontShadow(fs, resolved) end
     end
 end
 
@@ -2107,7 +2150,9 @@ function Widget:StyleCooldownText(cd, size, key, color, flags, exact)
     for _, region in ipairs({ cd:GetRegions() }) do
         if region and region.GetObjectType and region:GetObjectType() == "FontString" then
             local px = exact and (tonumber(size) or 12) or Media:SnapSize(size)
-            pcall(region.SetFont, region, Media:FontFor(key or "cooldown", px), px, Media:EffectiveFlags(flags, px))
+            local resolved = Media:EffectiveFlags(flags, px)
+            local ok = pcall(region.SetFont, region, Media:FontFor(key or "cooldown", px), px, resolved)
+            if ok then Widget:ApplyFontShadow(region, resolved) end
             local r, g, b = 1, 1, 1
             if type(color) == "table" then r, g, b = color.r, color.g, color.b end
             pcall(region.SetTextColor, region, r, g, b, 1)

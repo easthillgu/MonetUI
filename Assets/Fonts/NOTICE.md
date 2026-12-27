@@ -32,13 +32,16 @@
 - **字体政策**（2026-11-01 玩家定，执行点是 `Media:FontFor`，**字号说了算、key 不再决定字体**）：
   - **冷却时间** —— 唯一例外，任何字号都用 `super-effective.ttf`；
   - **≤ 14px**（偏小的字体）—— `Pingfangpixel.ttf`，描边 `OUTLINE, MONOCHROME`（**非抗锯齿**硬边）；
-  - **> 14px** —— `Nowar-UI-GB18030.ttf`（有愛銳方，OFL 1.1 + 保留字名），描边 `OUTLINE`（**抗锯齿**）。
+  - **> 14px** —— `Nowar-UI-GB18030.ttf`（有愛銳方，OFL 1.1 + 保留字名），**无硬描边** + 2,-2 纯黑阴影
+    （2026-12-27 按 Andromeda 口径修正：`OUTLINE` / `THICKOUTLINE` 在抗锯齿矢量字上会发毛糊粗，硬边轨才保留描边）。
     **必须放在插件目录里**：实测本客户端不认 `Fonts\` 根目录的路径（`SetFont("Fonts\\2.ttf")` 不报错但
     拿到的是默认字体），只有 `Interface\AddOns\` 下的文件生效；新加的字体文件还要**整客户端重启**才进文件索引。
     `LXGWWenKai-Regular.ttf` 及其 OFL 全文已于 2026-12-11 删除（包体省 25.9MB）。
   - 动作条的热键 / 堆叠数 / 宏名属"偏小的字体"，走 `pixel`；光环时长同理。
-  - 漏斗三件套：`Media:FontFor`（字体）/ `Media:FlagsFor`（描边）/ `Media:EffectiveFlags`
-    （调用方传的"默认口径"被换成字号对应轨；显式自定义 flags 仍尊重调用方）。
+  - 小字压图标需要加粗时用 `Media.emphasisFlags`（`THICKOUTLINE, MONOCHROME`），别再散写这串字面量。
+  - 漏斗四件套：`Media:FontFor`（字体）/ `Media:FlagsFor`（描边）/ `Media:EffectiveFlags`
+    （调用方传的"默认口径"被换成字号对应轨；显式自定义 flags 仍尊重调用方）/ `Media:ShadowFor`
+    （硬边轨不加阴影；大字轨给 2,-2 黑阴影）；落地统一由 `Widget:SetFont` → `Widget:ApplyFontShadow` 完成。
 - **授权状态（2026-11-01 更新）**：点阵苹方**已取得作者授权**（字人自用许可），
   **允许随公开 Release 分发**，转公开前不再需要替换。授权条款记在下面「点阵苹方授权」一节，
   不另放授权文件（文件内嵌 name 表没有 license 字段，与原厂授权文本分离）。
@@ -48,8 +51,8 @@
   （`LICENSE-OFL`，SIL OFL 1.1，Copyright (c) 2021 TakWolf）替换 —— 之前误置的是 Fusion
   那份的复制（头部写 "Fusion Pixel Font"、年份 2022），已修正。Ark Pixel 尚未接线
   （仍是像素轨替代候选），此前"接线前要换"的提醒已落地，接线时再说。
-- 渲染口径：`pixel` / 小字轨 = `OUTLINE, MONOCHROME`（硬边）；`large` >14px = `OUTLINE`（抗锯齿）
-  （抗锯齿）。实机验收：12px 以上看文楷 AA 是否舒展，12px 以下看点阵是否清晰。
+- 渲染口径：`pixel` / 小字轨 = `OUTLINE, MONOCHROME`（硬边）；`large` >14px = 无描边 + 2,-2 黑阴影（抗锯齿）。
+  实机验收：15px / 24px 大字标题边缘干净（不再有粗黑边），小字点阵仍然清晰。
 
 ## 点阵苹方授权（2026-11-01 取得）
 

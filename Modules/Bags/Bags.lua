@@ -425,9 +425,9 @@ local function AcquireButton(parent)
     -- 模板自有美术层压平（建钮时第一遍；每次重绘还会再跑，见 UpdateButton）。
     FlattenSlotArt(btn)
 
-    -- 任务标 '!'：像素字没有 BOLD 档，THICKOUTLINE 就是它的加粗（OUTLINE 太细、叠印会糊）。
+    -- 任务标 '!'：像素字没有 BOLD 档，Media.emphasisFlags（THICKOUTLINE, MONOCHROME）就是它的加粗。
     local quest = Widget:Font(btn, 12, "pixel", { r = 1, g = 0.82, b = 0 }, "CENTER", nil,
-                              "THICKOUTLINE, MONOCHROME")
+                              Media.emphasisFlags)
     quest:SetPoint("CENTER", btn, "CENTER", 0, 0)
     Mark(shell, "questF", quest)
 

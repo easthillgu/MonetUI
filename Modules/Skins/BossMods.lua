@@ -36,8 +36,9 @@ end
 local function EnsureFont(fs, size)
     if not fs or type(fs.GetFont) ~= "function" or type(fs.SetFont) ~= "function" then return end
     local want = Media:FontFor("pixel", size)
-    local ok, path, gotSize = pcall(fs.GetFont, fs)
-    if ok and path == want and gotSize == size then return end
+    local wantFlags = Media:EffectiveFlags(nil, size)
+    local ok, path, gotSize, gotFlags = pcall(fs.GetFont, fs)
+    if ok and path == want and gotSize == size and gotFlags == wantFlags then return end
     pcall(Skin.Font, Skin, fs, size, "pixel")
 end
 

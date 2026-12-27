@@ -1260,25 +1260,116 @@ function M:OnEvent(event, fn)
     end)
 end
 
--- Restyles Blizzard's shared font objects so static vanilla text matches the MonetUI pixel font.  Off by default: it touches every window at once, so it stays the player's explicit choice.
+-- Restyles Blizzard's shared font objects so static vanilla text matches the MonetUI font track. Off by default: it touches every window at once, so it stays the player's explicit choice.
+-- 名单口径（对照 1.60.1 的 Blizzard_Fonts_Shared + Blizzard_ObjectiveTracker 定义逐组核对）：
+--   System / Game / Fancy / Number / Quest 各字体族、共享文本族（提示框 / 聊天 / 社交 / 邮件 / 成就 / 价格 / 任务追踪），
+--   以及仍被老窗口引用的 GameFont / NumberFont / QuestFont 风格对象 —— 原先只覆盖 27 个，聊天 / 提示框 / 任务追踪 /
+--   角色面板的大部分文字都还是暴雪原字体（Andromeda 的 replaceFont 覆盖了同一层级的面）。
 local FONT_OBJECTS = {
-    "GameFontNormal", "GameFontNormalSmall", "GameFontNormalLarge", "GameFontNormalHuge",
-    "GameFontHighlight", "GameFontHighlightSmall", "GameFontHighlightLarge",
-    "GameFontDisable", "GameFontDisableSmall", "GameFontDisableLarge",
-    "GameFontDarkGraySmall", "GameFontGreen", "GameFontGreenSmall",
-    "GameFontRed", "GameFontRedSmall", "GameFontWhite", "GameFontWhiteSmall",
-    "GameFontNormalMed1", "GameFontNormalMed2", "GameFontNormalMed3",
-    "NumberFontNormal", "NumberFontNormalSmall", "NumberFontNormalLarge",
-    "NumberFontNormalHuge", "NumberFont_Shadow_Small",
-    -- 提示框用自己的字体对象（不是 GameFont*），不在这里列出来，全局字体开关就管不到物品 / 技能 / 角色
-    -- 那几万行提示框文字 —— 它们会继续用暴雪的 FRIZQT__/ARHei，和界面其余部分不一样。
+    -- ── System 族：全局正文 / 姓名板 / 飘字 ────────────────────────────
+    "System15Font", "System15Font_Shadow",
+    "SystemFont_Tiny", "SystemFont_Tiny2", "SystemFont_InverseShadow_Small",
+    "SystemFont_Small", "SystemFont_Small2", "SystemFont_Shadow_Small",
+    "SystemFont_Shadow_Small_Outline", "SystemFont_Shadow_Small2", "SystemFont_Shadow_Small2_Outline",
+    "SystemFont_Outline_Small", "SystemFont_Shadow_Outline_Small",
+    "SystemFont_Outline", "SystemFont_Outline_Med2", "SystemFont_Outline_WTF2",
+    "SystemFont_Outline_Slug_Huge2", "SystemFont_Outline_Slug_Large2",
+    "SystemFont_Shadow_Outline_Large", "SystemFont_OutlineThick_Huge2", "SystemFont_OutlineThick_Huge4",
+    "SystemFont_OutlineThick_WTF", "SystemFont16_Shadow_ThickOutline", "SystemFont18_Shadow_ThickOutline",
+    "SystemFont22_Outline", "SystemFont22_Shadow_Outline", "SystemFont22_Shadow_ThickOutline",
+    "SystemFont_Med1", "SystemFont_Med2", "SystemFont_Med3",
+    "SystemFont_Shadow_Med1", "SystemFont_Shadow_Med1_Outline",
+    "SystemFont_Shadow_Med2", "SystemFont_Shadow_Med2_Outline",
+    "SystemFont_Shadow_Med3", "SystemFont_Shadow_Med3_Outline",
+    "SystemFont_Large", "SystemFont_Large2", "SystemFont_Shadow_Large", "SystemFont_Shadow_Large_Outline",
+    "SystemFont_Shadow_Large2", "SystemFont_Shadow_Large2_Outline",
+    "SystemFont_Huge1", "SystemFont_Huge1_Outline", "SystemFont_Shadow_Huge1", "SystemFont_Shadow_Huge1_Outline",
+    "SystemFont_Huge2", "SystemFont_Shadow_Huge2", "SystemFont_Shadow_Huge2_Outline",
+    "SystemFont_Shadow_Huge3", "SystemFont_Shadow_Outline_Huge3", "SystemFont_Huge4",
+    "SystemFont_Shadow_Huge4", "SystemFont_Shadow_Huge4_Outline",
+    "SystemFont_World", "SystemFont_World_ThickOutline", "SystemFont_WTF2",
+    "SystemFont_NamePlate", "SystemFont_NamePlateFixed", "SystemFont_NamePlate_Outlined",
+    "SystemFont_NamePlateCastBar", "SystemFont_NamePlateLevel",
+    "SystemFont_LargeNamePlate", "SystemFont_LargeNamePlateFixed",
+    -- ── Game 字号族 / Fancy：大标题 / 伤害数字 / 过场字 ──────────────
+    "Game10Font_o1", "Game11Font", "Game11Font_o1", "Game11Font_Shadow",
+    "Game12Font", "Game12Font_o1", "Game13Font", "Game13Font_o1", "Game13FontShadow",
+    "Game15Font", "Game15Font_o1", "Game15Font_Shadow",
+    "Game16Font", "Game17Font_Shadow", "Game18Font", "Game19Font", "Game20Font", "Game21Font", "Game22Font",
+    "Game24Font", "Game27Font", "Game30Font", "Game32Font", "Game32Font_Shadow2",
+    "Game36Font", "Game40Font", "Game42Font", "Game46Font", "Game48Font", "Game48FontShadow",
+    "Game52Font_Shadow2", "Game58Font_Shadow2", "Game60Font", "Game69Font_Shadow2",
+    "Game72Font", "Game72Font_Shadow", "Game120Font", "GameFont_Gigantic",
+    "Fancy12Font", "Fancy14Font", "Fancy16Font", "Fancy18Font", "Fancy20Font", "Fancy22Font", "Fancy24Font",
+    "Fancy27Font", "Fancy30Font", "Fancy32Font", "Fancy36Font", "Fancy40Font", "Fancy48Font",
+    -- ── Number / Quest 族 ──────────────────────────────────────────
+    "Number11Font", "Number12Font", "Number12Font_o1", "Number12FontOutline",
+    "Number13Font", "Number15Font", "Number16Font", "Number18Font",
+    "NumberFont_GameNormal", "NumberFont_GameLarge", "NumberFont_Normal_Med",
+    "NumberFont_Outline_Med", "NumberFont_Outline_Large", "NumberFont_Outline_Large2", "NumberFont_Outline_Huge",
+    "NumberFont_OutlineThick_Mono_Small",
+    "NumberFont_Shadow_Tiny", "NumberFont_Shadow_Small", "NumberFont_Shadow_Med", "NumberFont_Shadow_Large",
+    "NumberFont_Small",
+    "QuestFont_30", "QuestFont_39", "QuestFont_Enormous", "QuestFont_Huge", "QuestFont_Large",
+    "QuestFont_Outline_Huge", "QuestFont_Shadow_Small", "QuestFont_Super_Huge", "QuestFont_Super_Huge_Outline",
+    -- ── 共享文本族：提示框 / 聊天 / 社交 / 邮件 / 成就 / 价格 ──────────
+    "GameTooltipHeader", "Tooltip_Med", "Tooltip_Small",
     "GameTooltipText", "GameTooltipTextSmall", "GameTooltipHeaderText",
-    -- 聊天：正文和说话泡泡各用一个共享字体对象，原先一个都不在这个名单里，
-    -- 于是"统一字体"号称管到所有暴雪窗口，聊天框和说话泡泡其实一直是暴雪的 FRIZQT__/ARHei。
-    -- 两个名字都取本客户端实名证据：EnhanceQoLChatSocial/ChatIM/UI.lua:269（读 ChatFontNormal:GetFont()
-    -- 拿聊天正文字体）、EnhanceQoL/EnhanceQoL_Camelot.lua:6 的 globals 行 + :3447（改 ChatBubbleFont）。
-    -- 同机的插件真在 SetFont 这两个对象，说明它们在这版客户端上就是活的字体对象。
-    "ChatFontNormal", "ChatBubbleFont",
+    "ChatFontNormal", "ChatFontSmall", "ChatBubbleFont",
+    "CombatLogFont", "CombatTextFont", "CombatTextFontOutline", "ErrorFont",
+    "FriendsFont_11", "FriendsFont_Small", "FriendsFont_Normal", "FriendsFont_Large", "FriendsFont_UserText",
+    "MailFont_Large", "MailTextFontNormal",
+    "InvoiceFont_Med", "InvoiceFont_Small", "InvoiceTextFontNormal", "InvoiceTextFontSmall",
+    "AchievementFont_Small", "AchievementCriteriaFont", "AchievementDateFont",
+    "AchievementDescriptionFont", "AchievementPointsFont", "AchievementPointsFontSmall",
+    "PriceFont", "PriceFontWhite", "PriceFontGray", "PriceFontGreen", "PriceFontRed", "PriceFontYellow",
+    "ReputationDetailFont", "SpellFont_Small", "ObjectiveFont", "BossEmoteNormalHuge", "FocusFontSmall",
+    -- ── GameFont 风格（旧版共享窗口仍引用） ──────────────────────────
+    "GameFontNormal", "GameFontNormalSmall", "GameFontNormalSmall2",
+    "GameFontNormalLarge", "GameFontNormalLarge2",
+    "GameFontNormalHuge", "GameFontNormalHuge2", "GameFontNormalHuge3", "GameFontNormalHuge4",
+    "GameFontNormalTiny", "GameFontNormalTiny2",
+    "GameFontNormalMed1", "GameFontNormalMed2", "GameFontNormalMed3",
+    "GameFontNormalOutline", "GameFontNormalSmallOutline", "GameFontNormalLargeOutline",
+    "GameFontNormalHugeOutline", "GameFontNormalHuge2Outline", "GameFontNormalHuge3Outline",
+    "GameFontNormalHuge4Outline", "GameFontNormalMed2Outline", "GameFontNormalMed3Outline",
+    "GameFontNormalOutline22", "GameFontNormalShadowOutline22",
+    "GameFontHighlight", "GameFontHighlightSmall", "GameFontHighlightSmall2",
+    "GameFontHighlightLarge", "GameFontHighlightLarge2", "GameFontHighlightHuge", "GameFontHighlightHuge2",
+    "GameFontHighlightMed2", "GameFontHighlightMedium", "GameFontHighlightExtraSmall",
+    "GameFontHighlightOutline", "GameFontHighlightSmallOutline", "GameFontHighlightHugeOutline",
+    "GameFontHighlightMed2Outline", "GameFontHighlightOutline22", "GameFontHighlightShadowHuge2",
+    "GameFontHighlightShadowOutline22",
+    "GameFontDisable", "GameFontDisableSmall", "GameFontDisableSmall2", "GameFontDisableLarge",
+    "GameFontDisableHuge", "GameFontDisableTiny", "GameFontDisableTiny2",
+    "GameFontDisableMed2", "GameFontDisableMed3", "GameFontDisableOutline22",
+    "GameFontGreen", "GameFontGreenSmall", "GameFontGreenLarge",
+    "GameFontRed", "GameFontRedSmall", "GameFontRedLarge",
+    "GameFontWhite", "GameFontWhiteSmall", "GameFontWhiteLarge", "GameFontWhiteTiny", "GameFontWhiteTiny2",
+    "GameFontDarkGraySmall", "GameFontBlack", "GameFontBlackMedium", "GameFontBlackSmall",
+    "GameFontBlackSmall2", "GameFontBlackTiny", "GameFontBlackTiny2",
+    "GameFont72Normal", "GameFont72NormalShadow", "GameFont72Highlight", "GameFont72HighlightShadow",
+    -- ── Number 风格 ────────────────────────────────────────────────
+    "NumberFontNormal", "NumberFontNormalSmall", "NumberFontNormalLarge", "NumberFontNormalHuge",
+    "NumberFontNormalRight", "NumberFontNormalYellow", "NumberFontNormalGray",
+    "NumberFontNormalSmallGray", "NumberFontNormalLargeYellow", "NumberFontNormalLargeRight",
+    "NumberFontNormalLargeRightGray", "NumberFontNormalLargeRightGreen", "NumberFontNormalLargeRightRed",
+    "NumberFontNormalLargeRightYellow", "NumberFontNormalRightGray", "NumberFontNormalRightGreen",
+    "NumberFontNormalRightRed", "NumberFontNormalRightYellow",
+    "Number11FontWhite", "Number13FontGray", "Number13FontRed", "Number13FontWhite", "Number13FontYellow",
+    "Number14FontGray", "Number14FontGreen", "Number14FontRed", "Number14FontWhite",
+    "Number15FontWhite", "Number18FontWhite",
+    -- ── Quest 风格 ─────────────────────────────────────────────────
+    "QuestFont", "QuestFontLeft", "QuestFontNormalSmall", "QuestFontNormalLarge", "QuestFontNormalHuge",
+    "QuestFontHighlightHuge", "QuestFont_Shadow_Enormous", "QuestFont_Shadow_Huge",
+    "QuestFont_Shadow_Super_Huge", "QuestTitleFont", "QuestTitleFontBlackShadow",
+    "QuestDifficulty_Standard", "QuestDifficulty_Trivial", "QuestDifficulty_Difficult",
+    "QuestDifficulty_VeryDifficult", "QuestDifficulty_Impossible", "QuestDifficulty_Header",
+    -- ── 任务追踪（Blizzard_ObjectiveTracker 的 12..22 档） ────────────
+    "ObjectiveTrackerFont12", "ObjectiveTrackerFont13", "ObjectiveTrackerFont14", "ObjectiveTrackerFont15",
+    "ObjectiveTrackerFont16", "ObjectiveTrackerFont17", "ObjectiveTrackerFont18", "ObjectiveTrackerFont19",
+    "ObjectiveTrackerFont20", "ObjectiveTrackerFont21", "ObjectiveTrackerFont22",
+    "ObjectiveTrackerLineFont", "ObjectiveTrackerHeaderFont",
 }
 
 function M:GetFontKey()
@@ -1300,21 +1391,28 @@ function M:ApplyFont()
                 if not Marked(fs, "globalFont") then
                     Mark(fs, "globalFont", true)
                     local oldPath, oldSize, oldFlags = fs:GetFont()
+                    local okSC, oldSR, oldSG, oldSB, oldSA = false
+                    local okSO, oldSX, oldSY = false
+                    if fs.GetShadowColor then okSC, oldSR, oldSG, oldSB, oldSA = pcall(fs.GetShadowColor, fs) end
+                    if fs.GetShadowOffset then okSO, oldSX, oldSY = pcall(fs.GetShadowOffset, fs) end
                     if oldPath then
                         Skin:Record(function()
-                            if fs.SetFont then fs:SetFont(oldPath, oldSize, oldFlags) end
+                            if fs.SetFont then pcall(fs.SetFont, fs, oldPath, oldSize, oldFlags) end
+                            if okSC and fs.SetShadowColor then pcall(fs.SetShadowColor, fs, oldSR, oldSG, oldSB, oldSA) end
+                            if okSO and fs.SetShadowOffset then pcall(fs.SetShadowOffset, fs, oldSX, oldSY) end
+                            Mark(fs, "autoShadow", nil)
                             Mark(fs, "globalFont", nil)
                         end)
                     end
                 end
                 local _, size = fs:GetFont()
-                -- Keep Blizzard's own size (their layouts are built around it); 字体与标志按字号
-                -- 换挡（<12px 点阵苹方硬边，≥12px 文楷抗锯齿），见 Media 双轨漏斗。
+                -- Keep Blizzard's own size (their layouts are built around it); 字体 / 标志 / 阴影全部走
+                -- Media 双轨漏斗（≤14px 点阵硬边；>14px 大字轨无描边 + 2,-2 阴影）。提示框不再单独保留细描边：
+                -- 新政策下大字轨本来就不带描边，尺寸由对象自己的字号决定。
                 size = size or 12
-                local isTooltipFont = string.sub(fontName, 1, 11) == "GameTooltip"
-                local flags = isTooltipFont and Media:FlagsFor(size, true)
-                    or Media:EffectiveFlags(Media.fontFlags, size)
-                pcall(fs.SetFont, fs, Media:FontFor(key, size), size, flags)
+                local flags = Media:EffectiveFlags(Media.fontFlags, size)
+                local ok = pcall(fs.SetFont, fs, Media:FontFor(key, size), size, flags)
+                if ok then Widget:ApplyFontShadow(fs, flags) end
             end
         end
     end)

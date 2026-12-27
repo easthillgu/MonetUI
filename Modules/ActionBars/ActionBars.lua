@@ -501,6 +501,15 @@ local function RememberAdoptedText(fs, data)
         local ok, r, g, b, a = pcall(fs.GetTextColor, fs)
         if ok then original.r, original.g, original.b, original.a = r, g, b, a end
     end
+    -- 字体政策会改阴影（硬边清阴影 / 大字轨 2,-2），交还时连阴影一起还原。
+    if type(fs.GetShadowColor) == "function" then
+        local ok, r, g, b, a = pcall(fs.GetShadowColor, fs)
+        if ok then original.sr, original.sg, original.sb, original.sa = r, g, b, a end
+    end
+    if type(fs.GetShadowOffset) == "function" then
+        local ok, x, y = pcall(fs.GetShadowOffset, fs)
+        if ok then original.sx, original.sy = x, y end
+    end
     data.adoptedTextOriginal[fs] = original
 end
 
@@ -551,6 +560,9 @@ local function ReleaseAdoptedButton(btn)
         for fs, original in pairs(data.adoptedTextOriginal) do
             if original.font then pcall(fs.SetFont, fs, original.font, original.size, original.flags) end
             if original.r then pcall(fs.SetTextColor, fs, original.r, original.g, original.b, original.a) end
+            if original.sr then pcall(fs.SetShadowColor, fs, original.sr, original.sg, original.sb, original.sa) end
+            if original.sx then pcall(fs.SetShadowOffset, fs, original.sx, original.sy) end
+            ns:Mark(fs, "autoShadow", nil)
         end
     end
     if data.adoptedWell then pcall(data.adoptedWell.Hide, data.adoptedWell) end
