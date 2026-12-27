@@ -455,6 +455,56 @@ check("抽屉画的是真图标而不是模板底图", drewTrueIcon and not drew
     "trueIcon=" .. tostring(drewTrueIcon) .. " blizzard=" .. tostring(drewBlizzardId))
 M:Hide()
 
+-- ---------------------------------------------------------------------------
+-- 7) 2026-12-27 实机判例：MinimapBackdrop.ExternalEventURLButton 误收 + 同插件双入口
+-- ---------------------------------------------------------------------------
+
+-- 暴雪 parentKey 按钮（无 name）：名字白名单全落空，且带一张非暴雪 fileID 的遮罩纹理，
+-- 不按对象身份排除就会被 LabelOf 叫成「MinimapBackdrop 的按钮」收进来。
+local eventBtn = NewFrame(nil, _G.MinimapBackdrop, { w = 32, h = 32, type = "Button" })
+eventBtn:SetScript("OnClick", function() end)
+AddRegion(eventBtn, 130924, 32, 32)
+AddRegion(eventBtn, "UI-HUD-Minimap-Frame-Cycle", 42, 42, "atlas")
+_G.MinimapBackdrop.ExternalEventURLButton = eventBtn
+
+local scan7 = Run("scan")
+check("MinimapBackdrop.ExternalEventURLButton 不收", scan7:find("MinimapBackdrop 的按钮", 1, true) == nil)
+
+-- 同插件双入口：隔间「去迷雾」+ 散落 QuMiWuMinimapButton 合并成一列；隔间颜色码剥离。
+local qmwBtn = NewFrame("QuMiWuMinimapButton", Minimap, { w = 31, h = 31, type = "Button" })
+qmwBtn:SetScript("OnClick", function() end)
+AddRegion(qmwBtn, "Interface\\Icons\\INV_Misc_QuestionMark_Test", 28, 28)
+_G.C_AddOns = {
+    GetNumAddOns = function() return 1 end,
+    GetAddOnName = function() return "QuMiWu" end,
+    IsAddOnLoaded = function() return true end,
+    GetAddOnTitle = function() return "去迷雾" end,
+    GetAddOnMetadata = function() return "QuMiWu" end,
+}
+_G.AddonCompartmentFrame = {
+    registeredAddons = {
+        { text = "去迷雾", icon = nil, func = function() end },
+        { text = "|cffe6b85cOpen|rMap", icon = "OpenMapIcon", func = function() end },
+    },
+}
+-- 重新加载文件，让 pluginIndex 在新沙盒下按 C_AddOns 建索引
+local M7 = Load()
+M7:SetEnabled(true)
+M7:Show()
+local labels, qmwCount, openMapName = {}, 0, nil
+for i = 1, #allFrames do
+    if allFrames[i].entry then
+        local lb = tostring(allFrames[i].entry.label)
+        labels[#labels + 1] = lb
+        if lb == "去迷雾" then qmwCount = qmwCount + 1 end
+        if lb:find("OpenMap", 1, true) then openMapName = lb end
+    end
+end
+check("QuMiWu 隔间与散落按钮合并成一列", qmwCount == 1, table.concat(labels, ", "))
+check("隔间标签颜色码剥离", openMapName == "OpenMap", tostring(openMapName))
+check("暴雪无名按钮不被压 alpha", (eventBtn._alpha or 1) > 0, tostring(eventBtn._alpha))
+M7:Hide()
+
 print(string.format("\n  %d 通过 / %d 失败", passed, failed))
 os.exit(failed == 0 and 0 or 1)
 

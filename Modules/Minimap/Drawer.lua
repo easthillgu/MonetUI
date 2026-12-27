@@ -26,6 +26,12 @@
 -- 有 OnClick、不是暴雪那几颗、不是我们的），按用户点名的做法处理 ——
 -- 「代理按钮 + 压 alpha」：真框一个字节都不搬，只 alpha 0 + `EnableMouse(false)`（原值记在
 -- 我们自己的弱键旁表里，关模块时还原），抽屉里点代理行时转调 `真框:Click(鼠标键)`。
+--
+-- 2026-12-27 实机修正：① 暴雪 `MinimapBackdrop.ExternalEventURLButton` 只有 parentKey、无 name，
+-- 名字白名单全判不到，曾被 LabelOf 叫成「MinimapBackdrop 的按钮」误收 ⇒ 改按对象身份排除；
+-- ② 同一个插件常同时有隔间条目和自建小地图按钮（QuMiWu「去迷雾」+ QuMiWuMinimapButton、
+-- WoWBridge「无限工坊 · 开发组件」+ WoWBridgeMinimapButton）⇒ 用 C_AddOns 目录名/本地化标题
+-- 归到同一插件键，按 LDB > 隔间 > 散落只留一列，隔间 text 的颜色码也一并剥离。
 
 local ADDON_NAME, ns = ...
 
@@ -318,6 +324,16 @@ local function NameOf(frame)
     return nil
 end
 
+--- 暴雪 XML 用 `parentKey` 而非 `name` 创建的小地图按钮（1.60 实机：
+--- `Blizzard_Minimap/Mainline/Minimap.xml` 里 `MinimapBackdrop.ExternalEventURLButton`）。
+--- 它 `GetName()` 为 nil，所有名字白名单都判不到，`LabelOf` 会回退成「MinimapBackdrop 的按钮」
+--- 并被误收进抽屉。按对象身份直接排除，零误伤第三方图标。
+local function IsBlizzardUnnamedChild(frame)
+    local backdrop = _G.MinimapBackdrop
+    if type(backdrop) ~= "table" then return false end
+    return backdrop.ExternalEventURLButton == frame
+end
+
 local function IsObjectType(frame, kind)
     if type(frame) ~= "table" or type(frame.IsObjectType) ~= "function" then return false end
     local ok, value = pcall(frame.IsObjectType, frame, kind)
@@ -425,6 +441,7 @@ local function LooksLikeIcon(frame, name, reasonOut)
         return false
     end
     if type(frame) ~= "table" then return no("不是框") end
+    if IsBlizzardUnnamedChild(frame) then return no("暴雪自带") end
     if name then
         if BLIZZARD_MINIMAP[name] or BlizzardNamePattern(name) then return no("暴雪自带") end
         if name:find("^LibDBIcon") or name:find("^MonetUI") then return no("我们自己/库") end
@@ -608,7 +625,7 @@ end
 local function SuppressScattered(frame)
     -- 最后一道保险：就算收录判据将来放宽，也不许把暴雪自己的 UI 压成透明。
     local name = NameOf(frame)
-    if BlizzardParent(frame) or BlizzardNamePattern(name) then return end
+    if IsBlizzardUnnamedChild(frame) or BlizzardParent(frame) or BlizzardNamePattern(name) then return end
     Remember(frame)
     pcall(frame.SetAlpha, frame, 0)
     if pcall(frame.IsMouseEnabled, frame) then pcall(frame.EnableMouse, frame, false) end
@@ -713,6 +730,112 @@ local function StopSuppress()
     RestoreScattered()
 end
 
+--- 剥离 WoW 文本控制码（隔间 text / TOC 标题常带 |cff...|r 和 |T...|t，直接当标签会露原始码）。
+local function PlainLabel(s)
+    if type(s) ~= "string" then return s end
+    return (s:gsub("|c%x%x%x%x%x%x%x%x", "")
+             :gsub("|T[^|]*|t", "")
+             :gsub("|r", "")
+             :gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+--- 已加载插件的「目录名 ↔ 本地化标题」索引。同一插件往往同时有隔间条目和自建小地图按钮
+--- （如 QuMiWu 的「去迷雾」+ QuMiWuMinimapButton，WoWBridge 的「无限工坊 · 开发组件」+
+--- WoWBridgeMinimapButton），靠它归到同一个插件键，只保留一列。
+local pluginIndex
+local function BuildPluginIndex()
+    pluginIndex = {}
+    local A = _G.C_AddOns
+    if type(A) ~= "table" or type(A.GetNumAddOns) ~= "function" then return end
+    for i = 1, A.GetNumAddOns() do
+        local okN, name = pcall(A.GetAddOnName, i)
+        if okN and type(name) == "string" and name ~= "" then
+            local okL, loaded = pcall(A.IsAddOnLoaded, name)
+            if okL and loaded then
+                local titles = {}
+                local okT, title = pcall(A.GetAddOnTitle, name)
+                if okT and type(title) == "string" and title ~= "" then
+                    titles[#titles + 1] = PlainLabel(title)
+                end
+                local okM, meta = pcall(A.GetAddOnMetadata, name, "Title")
+                if okM and type(meta) == "string" and meta ~= "" then
+                    titles[#titles + 1] = PlainLabel(meta)
+                end
+                pluginIndex[#pluginIndex + 1] = { key = name:lower(), titles = titles }
+            end
+        end
+    end
+end
+
+--- 把入口标签归到插件目录名；认不出返回 nil（各自独立一列）。
+--- 「包含」取最长命中，避免「无限工坊」把 WoWBridge 的「无限工坊 · 开发组件」抢走。
+local function PluginKey(label)
+    local s = PlainLabel(label)
+    if type(s) ~= "string" or s == "" then return nil end
+    local norm = s:lower():gsub("%s+", "")
+    if not pluginIndex then BuildPluginIndex() end
+    local bestKey, bestLen = nil, 0
+    for i = 1, #pluginIndex do
+        local p = pluginIndex[i]
+        local dirLen = #p.key
+        if dirLen >= 4 and norm:find(p.key, 1, true) and dirLen > bestLen then
+            bestKey, bestLen = p.key, dirLen
+        end
+        for j = 1, #p.titles do
+            local nt = p.titles[j]:lower():gsub("%s+", "")
+            local len = #nt
+            if len >= 2 then
+                if norm:find(nt, 1, true) and len > bestLen then
+                    bestKey, bestLen = p.key, len
+                elseif #norm >= 4 and nt:find(norm, 1, true) and #norm > bestLen then
+                    bestKey, bestLen = p.key, #norm
+                end
+            end
+        end
+    end
+    return bestKey
+end
+
+local function EntryRank(entry)
+    if entry.kind == "ldb" then return 3 end
+    if entry.kind == "compartment" then return 2 end
+    return 1
+end
+
+--- 按插件合并：LDB > 隔间 > 散落（LDB 带 tooltip，隔间是官方入口，散落是自建按钮）。
+--- 代表条目缺图标时从同组补一个，免得「去迷雾」这种 icon=nil 的隔间条目变问号。
+local function MergeByPlugin(list)
+    local groups, order = {}, {}
+    for i = 1, #list do
+        local e = list[i]
+        e.label = PlainLabel(e.label)
+        local key = PluginKey(e.label)
+        local id = key or ("__row_" .. i)
+        local g = groups[id]
+        if not g then
+            g = {}
+            groups[id] = g
+            order[#order + 1] = g
+        end
+        g[#g + 1] = e
+    end
+    local merged = {}
+    for i = 1, #order do
+        local g = order[i]
+        local best = g[1]
+        for j = 2, #g do
+            if EntryRank(g[j]) > EntryRank(best) then best = g[j] end
+        end
+        if best.icon == nil then
+            for j = 1, #g do
+                if g[j].icon ~= nil then best.icon = g[j].icon; break end
+            end
+        end
+        merged[#merged + 1] = best
+    end
+    return merged
+end
+
 --- 收集条目：LibDBIcon 注册表（有就用）+ 客户端隔间注册表 + 散落在小地图上的第三方按钮。
 local function Collect()
     local out = {}
@@ -731,6 +854,7 @@ local function Collect()
                     label = label,
                     icon = data.icon,
                     host = host,
+                    kind = "ldb",
                     tip = type(data.OnTooltipShow) == "function" and data.OnTooltipShow or nil,
                     call = function(btn, mouseButton)
                         return data.OnClick(btn, mouseButton)
@@ -756,6 +880,7 @@ local function Collect()
                     out[#out + 1] = {
                         label = label,
                         icon = icon,
+                        kind = "compartment",
                         -- 隔间条目没有 tooltip 回调，只有那行文字，悬停时我们自己写。
                         tip = nil,
                         call = function(host, mouseButton)
@@ -782,6 +907,7 @@ local function Collect()
         out[#out + 1] = {
             label = label,
             icon = item.icon,
+            kind = "scatter",
             tip = nil,
             call = function(_, mouseButton)
                 -- 真按钮是别人的框：不搬它，只让客户端替我们点一下。
@@ -790,8 +916,9 @@ local function Collect()
         }
     end
 
-    table.sort(out, function(a, b) return tostring(a.label) < tostring(b.label) end)
-    return out
+    local merged = MergeByPlugin(out)
+    table.sort(merged, function(a, b) return tostring(a.label) < tostring(b.label) end)
+    return merged
 end
 
 -- ---------------------------------------------------------------- 界面
