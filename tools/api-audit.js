@@ -69,6 +69,7 @@ const secureOnly = new Set();     // protected global: an addon call is refused 
 const restrictedEvents = new Set(); // registering it is refused by the client
 const methodNames = new Set();    // every documented widget/object method name
 const secretApis = new Map();     // full name -> SecretReturns aspects
+const absentApis = new Set();     // documented but verified missing in game (flag x)
 const manualProtected = new Set(); // protected globals listed in the page prose only
 let docFiles = [];
 let SOURCE_LABEL = "";
@@ -92,10 +93,12 @@ if (USE_WUXIAN) {
       if (fn.fl && fn.fl.p) secureOnly.add(full);
       if (fn.fl && fn.fl.s) secretApis.set(full, (fn.fl.s || []).join(", "));
       if (fn.fl && fn.fl.sp) secretApis.set(full, "secret payload");
+      if (fn.fl && fn.fl.x) absentApis.add(full);
     }
     for (const ev of entry.e || []) {
       events.set(ev.n, ev.d || "");
       if (ev.fl && ev.fl.re) restrictedEvents.add(ev.n);
+      if (ev.fl && ev.fl.x) absentApis.add(ev.n);
     }
     for (const t of entry.t || []) {
       if (t.ty !== "Enumeration") continue;
@@ -321,8 +324,13 @@ for (const f of files) {
   const withStrings = stripCode(fs.readFileSync(f, "utf8"), true);
   const codeOnly = stripCode(fs.readFileSync(f, "utf8"), false);
 
-  withStrings.split(/\r?\n/).forEach((line, idx) => {
+  // C_* references come from codeOnly (strings blanked) so capability path strings
+  // such as "C_RestrictedActions.InCombatLockdown" in Utils/Compat.lua are not
+  // mistaken for real calls. Event names are quoted by nature, so they use withStrings.
+  codeOnly.split(/\r?\n/).forEach((line, idx) => {
     for (const m of line.matchAll(/\b(C_[A-Za-z0-9_]+)\.([A-Za-z0-9_]+)/g)) apiUses.push({ file: rel, line: idx + 1, name: m[1] + "." + m[2] });
+  });
+  withStrings.split(/\r?\n/).forEach((line, idx) => {
     for (const m of line.matchAll(/(?:RegisterEvent|UnregisterEvent|RegisterUnitEvent|IsEventRegistered|EventBus:Register|EventBus:Unregister)\s*\(\s*"([A-Z][A-Z0-9_]+)"/g)) eventUses.push({ file: rel, line: idx + 1, name: m[1] });
   });
   withStrings.split(/\r?\n/).forEach((line, idx) => {
@@ -378,7 +386,8 @@ for (const f of files) {
           if (!undocumentedGlobals.has(name)) undocumentedGlobals.set(name, []);
           if (undocumentedGlobals.get(name).length < 3) undocumentedGlobals.get(name).push(rel + ":" + line);
         }
-        const alt = (cByFunc.get(name) || []).filter(k => !secureOnly.has(k));
+        // Never suggest a documented-but-absent (flag x) replacement.
+        const alt = (cByFunc.get(name) || []).filter(k => !secureOnly.has(k) && !absentApis.has(k));
         // CreateFrame only "collides" with C_PingSecure.CreateFrame by name; the legacy global is the correct call.
         if (alt.length && name !== "CreateFrame") legacy.push({ file: rel, line, name, alt });
       }
@@ -399,7 +408,7 @@ for (const f of files) {
 const byName = new Map();
 for (const u of apiUses) { if (!byName.has(u.name)) byName.set(u.name, []); byName.get(u.name).push(u); }
 
-const hard = { unknownApi: [], unknownEnum: [], unknownEvent: [], secureOnly: [], restrictedEvent: [], protectedUse: [] };
+const hard = { unknownApi: [], unknownEnum: [], unknownEvent: [], secureOnly: [], restrictedEvent: [], absentApi: [], protectedUse: [] };
 // Functions the client still installs from its deprecated shim layer, so the dump does
 // not list them but calling them is safe.  Each entry must name the shipped file that
 // provides it -- verify with wow_ui_grep before adding one.
@@ -418,6 +427,8 @@ hard.unknownEnum = enumUses.filter(u => !CLIENT_ENUMS_NO_DUMP.has(u.full) &&
   (u.val ? !(enumNames.has(u.full) && enumValues.has(u.full + "." + u.val)) : !enumNames.has(u.full)));
 hard.unknownEvent = eventUses.filter(u => !u.name.startsWith("MONETUI_") && !events.has(u.name));
 hard.restrictedEvent = eventUses.filter(u => restrictedEvents.has(u.name));
+hard.absentApi = [...byName.keys()].filter(k => absentApis.has(k)).sort()
+  .map(k => ({ name: k, uses: byName.get(k) }));
 // de-duplicate the protected call list per (file, line, name)
 hard.protectedUse = [...new Map(protectedUses.map(u => [u.file + ":" + u.line + ":" + u.name, u])).values()];
 const shimUses = [...byName.keys()].filter(k => DEPRECATED_SHIMS.has(k)).sort();
@@ -425,7 +436,7 @@ const secretHits = [...new Set([...nameRefs.keys()].filter(n => secretApis.has(n
 
 // ---------------------------------------------------------------- output
 const ok = !hard.unknownApi.length && !hard.unknownEnum.length && !hard.unknownEvent.length &&
-  !hard.secureOnly.length && !hard.restrictedEvent.length;
+  !hard.secureOnly.length && !hard.restrictedEvent.length && !hard.absentApi.length;
 const p = s => console.log(s);
 
 p("docs:   " + SOURCE_LABEL);
@@ -443,6 +454,8 @@ p("HARD  unknown event:         " + hard.unknownEvent.length);
 for (const u of hard.unknownEvent) p("  - " + u.file + ":" + u.line + "  " + u.name);
 p("HARD  restricted event:      " + hard.restrictedEvent.length + "  (registering it is refused)");
 for (const u of hard.restrictedEvent) p("  - " + u.file + ":" + u.line + "  " + u.name);
+p("HARD  game-missing API:      " + hard.absentApi.length + "  (flag x: documented but absent in game)");
+for (const a of hard.absentApi) for (const u of a.uses) p("  - " + u.file + ":" + u.line + "  " + a.name);
 p("HARD  unknown enum value:    " + hard.unknownEnum.length);
 for (const u of hard.unknownEnum) p("  - " + u.file + ":" + u.line + "  Enum." + u.full + (u.val ? "." + u.val : ""));
 p("");

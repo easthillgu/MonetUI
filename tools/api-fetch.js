@@ -48,7 +48,7 @@ function opt(name, fallback) {
 const OUT = path.resolve(opt("--out", path.join(ROOT, "docs", "api")));
 const HTML_FILE = opt("--html", null);
 
-const FLAG_ORDER = ["p", "pm", "re", "sp", "s", "na", "at", "r", "h", "m", "u"];
+const FLAG_ORDER = ["p", "pm", "re", "sp", "s", "na", "at", "r", "h", "m", "u", "x"];
 const FLAG_LABEL = {
   p: "受保护",
   pm: "受保护的方法",
@@ -61,6 +61,7 @@ const FLAG_LABEL = {
   m: "可能无返回",
   sp: "机密载荷",
   u: "去重事件",
+  x: "游戏里没有",
 };
 
 // ---------------------------------------------------------------- fetch

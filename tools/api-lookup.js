@@ -19,6 +19,7 @@
 //   --protected          only protected entries (functions)
 //   --secret             only entries with secret returns / secret payload
 //   --restricted         only entries flagged HasRestrictions / 受限事件
+//   --absent             only entries flagged 游戏里没有 (documented but missing in game)
 //   --limit <n>          max rows (default 25, 0 = no limit)
 //   --json               machine readable output
 //   --exact              name must match exactly (ignores doc text)
@@ -32,7 +33,7 @@ const path = require("path");
 const ROOT = path.resolve(__dirname, "..");
 const argv = process.argv.slice(2);
 
-const FLAG_ORDER = ["p", "pm", "re", "sp", "s", "na", "at", "r", "h", "m", "u"];
+const FLAG_ORDER = ["p", "pm", "re", "sp", "s", "na", "at", "r", "h", "m", "u", "x"];
 const FLAG_LABEL = {
   p: "受保护",
   pm: "受保护的方法",
@@ -45,6 +46,7 @@ const FLAG_LABEL = {
   m: "可能无返回",
   sp: "机密载荷",
   u: "去重事件",
+  x: "游戏里没有",
 };
 
 function opt(name) {
@@ -177,7 +179,8 @@ if (has("--stats")) {
   console.log("flags: " + ITEMS.filter((i) => i.flags.length).length + " 条带标记（" +
     ITEMS.filter((i) => i.raw.p).length + " 受保护 / " +
     ITEMS.filter((i) => i.raw.s).length + " 机密 / " +
-    ITEMS.filter((i) => i.raw.re).length + " 受限事件）");
+    ITEMS.filter((i) => i.raw.re).length + " 受限事件 / " +
+    ITEMS.filter((i) => i.raw.x).length + " 游戏里没有）");
   const groups = [...byGroup.entries()].sort((a, b) => (b[1].fn + b[1].event + b[1].type) - (a[1].fn + a[1].event + a[1].type));
   console.log("分组 " + groups.length + " 个" + (has("--groups") ? "：" : "，最大的 15 个：" +
     groups.slice(0, 15).map(([g, c]) => g + "(" + (c.fn + c.event + c.type) + ")").join("  ") + "   [--stats --groups 列出全部]"));
@@ -192,6 +195,7 @@ const limit = Number(opt("--limit") || 25);
 const wantProtected = has("--protected");
 const wantSecret = has("--secret");
 const wantRestricted = has("--restricted");
+const wantAbsent = has("--absent");
 const exact = has("--exact");
 const quiet = has("--exists");
 
@@ -216,6 +220,7 @@ const matched = ITEMS.filter((it) => {
   if (wantProtected && !(it.raw.p || it.raw.pm)) return false;
   if (wantSecret && !(it.raw.s || it.raw.sp)) return false;
   if (wantRestricted && !(it.raw.r || it.raw.re)) return false;
+  if (wantAbsent && !it.raw.x) return false;
   if (!words.length) return true;
   if (exact) {
     const q = words.join(" ").toLowerCase();
