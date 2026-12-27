@@ -832,6 +832,20 @@ local afterCombatOrder   = {}   -- 排队顺序（pairs 无序，这里保插入
 local afterCombatWarned  = {}   -- key -> true（该 key 的失败提示打过了）
 
 -- ---- 战斗状态的唯一来源：PLAYER_REGEN_* 事件 ----------------------------------
+-- 客户端实时答案：受限窗口 ≠ 会拦受保护写入。12-27 实机：Encounter / Map / Chat 三类同时
+-- active、InCombatLockdown()=false，`CheckAllowProtectedFunctions(UIParent, true)` 返回 true，
+-- 当场建单位框 / 动作条无任何报错。只用六类账本猜"能不能写"会在这种窗口里把初始化
+-- 永远排到脱战（而根本不会脱战），表现为 reload 后插件失灵。只在状态事件里问一次，不进 poll。
+local protectedAllowed                      -- nil = 还没问过 / API 不可用
+local function RefreshProtectedPermission()
+    local api = _G.C_RestrictedActions
+    local check = api and api.CheckAllowProtectedFunctions
+    local obj = _G.UIParent
+    if type(check) ~= "function" or not obj then return end
+    local ok, allowed = pcall(check, obj, true)
+    if ok then protectedAllowed = allowed and true or false end
+end
+
 -- **不要**在 PLAYER_REGEN_* 回调里直接读 InCombatLockdown()：客户端先派事件、后翻标志
 -- （实机：disabled 里读到 false，enabled 里读到 true）。这里用事件维护状态，Core 在加载期
 -- 就注册、早于所有模块，`ns:InCombat()` 拿到的是"派发当拍正确"的值。
@@ -844,12 +858,19 @@ function ns:InCombat()
         or (UnitAffectingCombat and UnitAffectingCombat("player"))) and true or false
 end
 
-ns.EventBus:Register("PLAYER_REGEN_DISABLED", function() combatState = true end)
-ns.EventBus:Register("PLAYER_REGEN_ENABLED",  function() combatState = false end)
+ns.EventBus:Register("PLAYER_REGEN_DISABLED", function()
+    combatState = true
+    RefreshProtectedPermission()
+end)
+ns.EventBus:Register("PLAYER_REGEN_ENABLED",  function()
+    combatState = false
+    RefreshProtectedPermission()
+end)
 -- 登录 / 重载时可能已经在战斗里（事件不会补发）：用实时标志定初值。
 ns.EventBus:Register("PLAYER_ENTERING_WORLD", function()
     combatState = ((InCombatLockdown and InCombatLockdown())
         or (UnitAffectingCombat and UnitAffectingCombat("player"))) and true or false
+    RefreshProtectedPermission()
 end)
 
 local function RunAfterCombat(key, fn)
@@ -887,6 +908,7 @@ local flushTickQueued = false
 --- 判据拦不住 —— 只有推到标志翻完之后才写得进去。Bags 停车同款做法。
 local function FlushAfterCombat()
     if type(C_Timer) ~= "table" or type(C_Timer.After) ~= "function" then
+        RefreshProtectedPermission()
         FlushNow()      -- 没有 C_Timer 的客户端：退回原行为（派发当拍做，最多被拒一次）
         return
     end
@@ -894,9 +916,20 @@ local function FlushAfterCombat()
     flushTickQueued = true
     C_Timer.After(0, function()
         flushTickQueued = false
-        -- 新的一拍里标志已翻，此时再问一次才算数。Map 仍会加密数据，但 1.60.1 / 71037
-        -- 实测它不拦受保护写入；其余限制照旧整队留队，等解禁事件或下次脱战。
-        if not ns:CanRunProtectedWork() then return end
+        -- 派发 PLAYER_REGEN_ENABLED 当拍客户端仍锁着，那时刷新的 protectedAllowed 可能是假 false。
+        -- 缓存只在状态事件里刷（不进 poll），所以这一拍标志翻完后必须重问一次：否则回落到
+        -- 六类保守门，Encounter / Chat / Map 这类长期窗口会继续拒绝 ⇒ 队列永不排空
+        -- （12-27 实机：战斗中 reload 后小队/团队安全头一直没建出来）。
+        RefreshProtectedPermission()
+        if not ns:CanRunProtectedWork() then
+            -- 再补一拍：Encounter / Chat 有时在脱战那一拍才发解禁事件，check 仍可能答 false。
+            -- FlushNow 幂等（先摘空队列再跑），多挂一拍不会重复建框。
+            C_Timer.After(0.25, function()
+                RefreshProtectedPermission()
+                if ns:CanRunProtectedWork() then FlushNow() end
+            end)
+            return
+        end
         FlushNow()
     end)
 end
@@ -968,9 +1001,15 @@ function ns:IsRestricted()
 end
 
 -- Map 会加密数据但 1.60.1 / 71037 实测不拦受保护写入；其余限制仍保守延迟。
+-- 12-27 补充：客户端有 `CheckAllowProtectedFunctions` 时以它的实时答案为准（缓存见
+-- RefreshProtectedPermission），六类保守门只作"问不出来"的回落。否则 Encounter / Chat 这类
+-- 长期窗口会把只做一次的初始化拖进 AfterCombat 队列，而队列只在脱战/解禁时排空 = 永不恢复。
 function ns:CanRunProtectedWork()
     if not restrictionKnown then return not ns:InCombat() end
     if ns:InCombat() then return false end
+    if InCombatLockdown and InCombatLockdown() then return false end
+    if UnitAffectingCombat and UnitAffectingCombat("player") == true then return false end
+    if protectedAllowed == true then return true end
     for i = 1, #RESTRICTION_ORDER do
         local name = RESTRICTION_ORDER[i]
         if name ~= "Map" and restrictionActive[name] then return false end
@@ -986,6 +1025,7 @@ end
 ns.Restricted = false
 
 local function NotifyRestriction(name, active)
+    RefreshProtectedPermission()
     ns.Restricted = AnyRestrictionActive()
     ns.EventBus:Fire("MONETUI_RESTRICTION_CHANGED", name, active)
 end
@@ -1004,6 +1044,7 @@ local function SeedRestrictions()
         end
     end
     ns.Restricted = AnyRestrictionActive()
+    RefreshProtectedPermission()
 end
 
 ns.EventBus:Register("ADDON_RESTRICTION_STATE_CHANGED", function(_, typeValue, stateValue)
