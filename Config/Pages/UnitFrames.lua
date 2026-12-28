@@ -13,6 +13,7 @@ SimpleConfig:SetKeywords("unitFrames", {
     ["显示暴雪团队标记（目标 / 焦点 / 目标的目标）"] = "团队标记 标记 图标 目标 焦点",
     ["大数字格式"] = "数字 格式 万 亿 缩写",
     ["显示目标框光环（战斗中延后）"] = "目标 光环 buff debuff 增益",
+    ["血条风格"] = "血条 风格 反色 透明 职业色 渐变 Andromeda",
     ["血条"] = "血条 材质 填充 纹理",
     ["空槽（损失部分）"] = "空槽 损失 缺口 背景",
     ["颜色"] = "能量 怒气 法力 颜色",
@@ -58,12 +59,33 @@ SimpleConfig:AddPage({ key = "unitFrames", title = "单位框架", build = funct
     end }))
     Hint(content, row, "小框（目标的目标 / 宠物 / 焦点）跟着缩窄；只改宽度与条高，位置仍按你拖的。")
 
+    -- 血条配色风格（对齐 Andromeda HealthColorStyle 五档 + Monet 默认）：一键覆盖下方逐组
+    -- fillColor / lostColor，不改玩家存档；选回「Monet 默认」立刻恢复逐组设置。
+    Group(content, row, "血条配色风格")
+    local STYLE_ITEMS = {
+        { value = "monet",                text = "Monet 默认（反相 + 暗织纹）" },
+        { value = "opaque-dark",          text = "不透明：深色" },
+        { value = "opaque-class",         text = "不透明：职业 / 阵营色" },
+        { value = "opaque-gradient",      text = "不透明：血量渐变" },
+        { value = "transparent-class",    text = "反色透明：损失血量职业色" },
+        { value = "transparent-gradient", text = "反色透明：损失血量渐变" },
+    }
+    MakeDropdown(content, row(T.dropH), "风格", STYLE_ITEMS,
+        Bind("unitFrames.healthStyle", { apply = function()
+            -- 统一引擎：单位框（玩家 / 目标 / 焦点 / 宠物）与小队 / 团队框共用同一套算法，
+            -- 改风格必须两处一起重涂，否则场上还是旧配色。
+            RefreshUnitFrames()
+            RefreshGroups()
+        end }))
+    Hint(content, row, "依次对应 Andromeda 1–5 档；「反色透明」把当前血量压成 45% 半透明暗色，损失部分按职业 / 阵营色或血量渐变着色。默认档 = 小队 / 团队框那套反相色逻辑，风格对单位框、小队 / 团队框同时生效；非默认档覆盖下方逐组配色。和 Andromeda 一致：血条颜色只由风格档 + 单位类型决定，低血量不再整条转红（目标框与队伍框因此完全同一套）。")
+
     -- 相关单位共用一组血条与空槽配色，预览使用模块实际上色函数。
+    -- 默认一律「反相填充 + 暗织纹空槽」—— 与小队 / 团队框同一套（2026-12-27 作者口径）。
     local COLOR_GROUPS = {
         { label = "玩家 / 宠物 / 目标的目标", units = { "player", "pet", "targettarget" },
           fill = "inverse", lost = "weave" },
         { label = "目标 / 焦点", units = { "target", "focus" },
-          fill = "class", lost = "danger" },
+          fill = "inverse", lost = "weave" },
     }
 
     local FILL_ITEMS = {
@@ -163,10 +185,8 @@ SimpleConfig:AddPage({ key = "unitFrames", title = "单位框架", build = funct
         Bind("unitFrames.healthTicks", { apply = function()
             RefreshUnitFrames()
             RefreshGroups()
-            local boss = ns:GetModule("BossFrames")
-            if boss and type(boss.Apply) == "function" then boss:Apply() end
         end }))
-    Hint(content, row, "只画在高度 ≥10px 的血条上：小队 / 团队 / 首领框默认就有；玩家 / 目标框默认 4px 血条不画；姓名板不画。")
+    Hint(content, row, "只画在高度 ≥10px 的血条上：小队 / 团队框默认就有；玩家 / 目标框默认 4px 血条不画；姓名板不画。")
 
     MakeCheckbox(content, "宠物框平时透明（悬停 / 选中才显现）", row(T.rowH),
         Bind("unitFrames.petHover", { apply = RefreshUnitFrames }))

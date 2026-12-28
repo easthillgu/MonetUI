@@ -54,7 +54,11 @@ for (const m of block.matchAll(/\n    ([A-Za-z_]\w*)\s*=\s*\{/g)) {
   for (const sm of sub.matchAll(/\n\s{8}([A-Za-z_]\w*)\s*=\s*\{/g)) {
     const subOpen = sm.index + sm[0].lastIndexOf('{');
     const inner = sub.slice(subOpen, matchBrace(sub, subOpen) + 1);
-    for (const im of inner.matchAll(/^\s{12}([A-Za-z_]\w*)\s*=/gm)) {
+    // 同一行可以写多个键（`showDebuffs = true, debuffSize = 12, debuffCount = 3,`），
+    // 不能只按行首缩进匹配；先把更深层子表挖掉，避免把 fallback 的键算成本层叶子。
+    let flat = inner.slice(1, -1);
+    for (let n = 0; n < 4; n++) flat = flat.replace(/\{[^{}]*\}/g, '{}');
+    for (const im of flat.matchAll(/(?:^|[,{\n])\s*([A-Za-z_]\w*)\s*=\s*(?!\{)/g)) {
       known.add(m[1] + '.' + sm[1] + '.' + im[1]);
     }
   }

@@ -6,7 +6,6 @@ const root = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r?\n/g, '\n');
 
 const ab = read('Modules/ActionBars/ActionBars.lua');
-const probes = read('Modules/ActionBars/Probes.lua');
 const xml = read('Modules/ActionBars/ActionBars.xml');
 const secure = read('Modules/ActionBars/Secure.lua');
 const hard = [];
@@ -24,19 +23,13 @@ if (!/AB\.BindingFor\s*= BindingFor/.test(ab)) {
 const bareBind = ab.split('\n').filter(l => /(ReassignBindings|ClearBindings)\(\)/.test(l) && !/AB\./.test(l)
   && !/^\s*--/.test(l));
 if (bareBind.length) hard.push('ActionBars.lua 还有裸的绑定函数调用：' + bareBind[0].trim());
-if (!/local ADDON_NAME, ns = \.\.\./.test(probes)) hard.push('Probes.lua 缺少自己的 addon namespace 声明');
-if (!/local AB = ns\.AB/.test(probes) || !/if not AB then return end/.test(probes)) {
-  hard.push('Probes.lua 没有通过 ns.AB 取共享表并做加载序守卫');
-}
-if (!/AB\.Probes = \{/.test(probes)) hard.push('Probes.lua 没有导出 AB.Probes');
 const aAt = xml.indexOf('<Script file="ActionBars.lua"');
-const pAt = xml.indexOf('<Script file="Probes.lua"');
 const bAt = xml.indexOf('<Script file="Bindings.lua"');
 const rAt = xml.indexOf('<Script file="Range.lua"');
 const hAt = xml.indexOf('<Script file="Hotkey.lua"');
-if (aAt === -1 || pAt === -1 || bAt === -1 || rAt === -1 || hAt === -1
-    || aAt > pAt || pAt > bAt || bAt > rAt || rAt > hAt) {
-  hard.push('ActionBars.xml 加载顺序必须是 ActionBars → Probes → Bindings → Range → Hotkey');
+if (aAt === -1 || bAt === -1 || rAt === -1 || hAt === -1
+    || aAt > bAt || bAt > rAt || rAt > hAt) {
+  hard.push('ActionBars.xml 加载顺序必须是 ActionBars → Bindings → Range → Hotkey');
 }
 const hotkey = read('Modules/ActionBars/Hotkey.lua');
 if (!/local AB = ns\.AB/.test(hotkey) || !/if not AB then return end/.test(hotkey)) {
@@ -107,7 +100,7 @@ if (bareCreate.length) hard.push('ActionBars.lua 还有搬走后的建条引用�
 
 // Layout.lua 必须最先加载：Bindings/Range/Stance/Create/PetBar 在加载期用 local X = AB.X 接走
 const lyAt = xml.indexOf('<Script file="Layout.lua"');
-if (aAt === -1 || lyAt === -1 || aAt > lyAt || lyAt > pAt) {
+if (aAt === -1 || lyAt === -1 || aAt > lyAt || lyAt > bAt) {
   hard.push('Layout.lua 必须紧跟 ActionBars.lua、且在所有其它子文件之前加载');
 }
 const layout = read('Modules/ActionBars/Layout.lua');
@@ -170,14 +163,12 @@ for (const name of ['ButtonSize', 'Spacing', 'SkinAdoptedButton',
   'ReleaseAdoptedButton', 'ProtectedLocked', 'bars', 'adopted', 'PET_DEF', 'SlotOf']) {
   if (!new RegExp('M\\.' + name + '\\s*=').test(ab)) hard.push(`M.${name} 导出丢了`);
 }
-// 命令入口只走 AB.Probes，不能留下裸的 Probe* 调用
-if (/\bProbe(Pet|Art|Range|Overlay)\(\)/.test(ab)) hard.push('HandleCommand 里还有搬走后的裸 Probe 调用');
 // 安全片段字符串原样（Secure.lua 不参与搬动）
 for (const s of ['ON_STATE_PAGE', 'EXIT_SNIPPET', 'PageChildSnippet', 'KIND_SNIPPET', 'KEYDOWN_SNIPPET']) {
   if (!secure.includes(s)) hard.push(`Secure.lua 少了片段 ${s}`);
 }
 
-console.log(`p4-structure: ns.AB=ok · Probes 导出=${/AB\.Probes = \{/.test(probes)} · M 导出 11 · 片段 5`);
+console.log(`p4-structure: ns.AB=ok · M 导出 11 · 片段 5`);
 for (const h of hard) console.log('  HARD ' + h);
 if (hard.length) { console.log(`\nresult: ${hard.length} 处硬问题（退出码 1）`); process.exit(1); }
 console.log('\nresult: no hard finding.');

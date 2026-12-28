@@ -302,8 +302,8 @@ local function StyleHealthBars(button, inner, healthHeight)
     Widget:BarWeave(button.health, { height = healthHeight, alpha = 0.20 })
 
     -- B1 血条刻度线（25/50/75%）：几何 = inner / healthHeight（配置数字），开关读配置总闸。
-    -- 本函数被 RestyleKind（小队 / 团队）与首领框 StyleButton 反复调用，所以配置开关改了
-    -- 走 RefreshGroups / BossFrames:Apply 就能跟着显隐；条高 <10px 时 helper 自己不建。
+    -- 本函数被 RestyleKind（小队 / 团队）反复调用，所以配置开关改了
+    -- 走 RefreshGroups 就能跟着显隐；条高 <10px 时 helper 自己不建。
     Widget:BarTicks(button.health, { width = inner, height = healthHeight })
 
     -- 治疗预估 / 吸收盾：两条 StatusBar 从血条填充的右缘往外叠，超出部分由血条裁掉（Pawprint modules/Frames.lua:811-822）。
@@ -788,6 +788,19 @@ local function UpdateRole(button)
     end
 end
 
+--- 血量比例（0..1）：走官方 UnitHealthPercent（无曲线时返回 0..1）；机密值读不到时沿用上一次
+--- （与单位框同口径 —— 渐变档在战斗里不能跳色）。
+local function HealthFraction(button, unit)
+    local ffd = GetFFD(button)
+    local ok, pct = pcall(UnitHealthPercent, unit, true)
+    local frac = ok and Secrets.Number(pct) or nil
+    if frac then
+        ffd.healthPct = frac
+        return frac
+    end
+    return ffd.healthPct
+end
+
 --- 存活 / 离线 / 主题色：一条事件（UNIT_HEALTH、UNIT_FLAGS、UNIT_CONNECTION）就能全刷。
 local function UpdateState(button)
     local unit = button.unit
@@ -817,6 +830,25 @@ local function UpdateState(button)
         FitName(button, DisplayName(button))
     end
 
+    -- 上色走单位框那一套统一引擎（Modules/UnitFrames/UnitFrames.lua 的 M.HealthStyle）：
+    -- 风格档（unitFrames.healthStyle 六档）对小队 / 团队同样生效，原配色 = 反相填充 + 暗织纹空槽。
+    local style = Blizzard.HealthStyle
+    local pct = HealthFraction(button, unit)
+    if style then
+        local base = style.GroupBase()
+        -- 低血量预警走引擎那份开关与阈值（Andromeda 对齐后默认关）。
+        local low = type(style.IsLow) == "function" and style.IsLow(pct) or false
+        if dead or offline then
+            -- 死亡 / 离线：填充灰、空槽保持原色（不走风格覆盖），与今天的观感一致。
+            style.Paint(button.health, button.lost, unit, pct,
+                { fill = { 0.35, 0.35, 0.35, 1 }, lost = base.lost, weave = base.weave }, { noStyle = true })
+        else
+            style.Paint(button.health, button.lost, unit, pct, base, { low = low })
+        end
+        return
+    end
+
+    -- 引擎缺席（老版本模块表）时的兜底：与统一引擎之前的写法逐字一致。
     if dead or offline then
         button.health:SetStatusBarColor(0.35, 0.35, 0.35)
     else
@@ -1115,8 +1147,7 @@ local function CreateHeader(name, parent, cfg, count, kind)
         if not button then return end
 
         -- 队伍的装饰件（debuff 一排 / 就绪确认 / 团队标记）只给**本模块建的按钮**：
-        -- 首领框（BossFrames）也复用 M.StyleButton，但它是 180 宽的大格子、没有队伍语义，
-        -- 不该跟着长这些。旁表打标，不往安全按钮写字段。
+        -- 旁表打标，不往安全按钮写字段。
         ns:Mark(button, "groupButton", true)
         ns:Mark(button, "groupKind", kind)   -- 提示模式按小队 / 团队各自设置走；旁表，不写安全按钮字段
         StyleButton(button, cfg, (cfg.width or 72) < 100)
@@ -2133,8 +2164,7 @@ function M:SetEnabled(enabled)
     SetBlizzardHidden(Config() or {}, false, false)
 end
 
---- 首领框架（Modules/UnitFrames/BossFrames.lua）复用这里的样式件：它们原本是文件局部函数，BossFrames 的 StyleReady()
---- 因此永远为假、一直走降级皮肤，导出后由 BossFrames 显式取用。
+-- 导出供测试 / 其它单位框样式复用（都是文件局部函数的显式出口）。
 M.StyleButton = StyleButton
 M.NameCap = NameCap
 M.UpdateHealthText = UpdateHealthText

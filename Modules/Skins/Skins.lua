@@ -233,60 +233,24 @@ local applyAllJob
 
 function M:ApplyAll()
     local Async = ns.Async
-    -- 每档量一次 Lua 堆增量：`GetAddOnMemoryUsage` 只给整包一个数字，回答不了"这 12 MB 是哪扇窗吃掉的"。
-    -- 代价是每档两次 collectgarbage("count")（不触发回收，纯读数），59 档完全可以忽略。
-    -- 读数会被期间发生的 GC 冲淡（可能出负数），看的是**总量与相对排序**，不是单档绝对值。
-    local costs, total = {}, 0
-    local okBase, baseKB = pcall(collectgarbage, "count")
-    if not okBase or type(baseKB) ~= "number" then baseKB = nil end
     local function runOne(entry)
-        local okB, before = pcall(collectgarbage, "count")
         M:Apply(entry)
-        local okA, after = pcall(collectgarbage, "count")
-        if okB and okA and type(before) == "number" and type(after) == "number" then
-            local d = after - before
-            total = total + d
-            costs[#costs + 1] = { key = tostring(entry.key or "?"), d = d }
-        end
-    end
-    local function report()
-        if #costs == 0 then return end
-        table.sort(costs, function(a, b) return a.d > b.d end)
-        local parts = {}
-        for i = 1, math.min(6, #costs) do
-            parts[i] = string.format("%s=%dKB", costs[i].key, math.floor(costs[i].d + 0.5))
-        end
-        -- 上面那份逐档增量是"分配量"，期间一旦发生 GC 就会把前面的正数冲掉（本次实机总量是 -7065 KB）。
-        -- 真正要砍的是**驻留**：整趟跑完强制收一次，再和开工前的基线比 —— 这个数才是"装上去以后多占多少"。
-        local live = "n/a"
-        if baseKB then
-            pcall(collectgarbage, "collect")
-            local okL, afterKB = pcall(collectgarbage, "count")
-            if okL and type(afterKB) == "number" then
-                live = string.format("%+d KB", math.floor(afterKB - baseKB + 0.5))
-            end
-        end
-        ns:DevPrint(string.format("换肤开销：%d 档 · 整趟净驻留 %s（强制 GC 后）· 逐档分配合计 %+d KB（含 GC 噪声）· 最重：%s",
-            #costs, live, math.floor(total + 0.5), table.concat(parts, " · ")))
     end
     if not (Async and type(Async.Each) == "function") then
         for i = 1, #self.registry do
             runOne(self.registry[i])
         end
-        report()
         return
     end
     if applyAllJob then
         pcall(applyAllJob.Cancel)
         applyAllJob = nil
     end
-    local self_ref = self
     local job
     job = Async:Each(self.registry, function(entry)
         runOne(entry)
     end, function()
         if applyAllJob == job then applyAllJob = nil end
-        report()
     end, "Skins:ApplyAll")
     applyAllJob = job
 end
@@ -1525,8 +1489,6 @@ function M:Initialize()
     Skin:BeginRecord()
     self:ApplyFont()
     self:ApplyAll()
-
-    ns:DevPrint("界面美化已启用（" .. tostring(#self.registry) .. " 个窗口）。")
 end
 
 function M:SetEnabled(enabled)

@@ -7,20 +7,19 @@
     3. Toast.lua - 通知提示条
     4. DevTools.lua - 只读探针（perf / skins closes|inset|arrows）  [仅开发版]
     5. Report.lua - /mui report 诊断包（环境·设置差异·提示历史·美化台账·同机插件；只读）  [仅开发版]
-    6. DevProbe.lua - /mui dev 元素探测面板 + /mui dig 鼠标点选目标窗体（枚举框体/贴图，点行复制名字）  [仅开发版]
-    7. DevCommands.lua - 开发版斜杠命令层（scale/blocks/restrict/colors/lost/perf/compat/dev/dig 的实现与帮助文案）  [仅开发版]
-    带行尾标记的四行由 tools/strip-dev.js 在发版时从这份清单里摘掉，
+    6. DevCommands.lua - 开发版斜杠命令层（scale/blocks/restrict/colors/lost/perf/compat 的实现与帮助文案）  [仅开发版]
+    带行尾标记的三行由 tools/strip-dev.js 在发版时从这份清单里摘掉，
     文件本身列在 .pkgmeta 的 ignore 里。仓库与本地部署始终保留它们。
-    8. WhatsNew.lua - 版本更新后一次性的"本版要点"提示（/mui whatsnew 可重看）
-    9. Tweaks.lua - 控制台优化（逐条 CVar 开关）
-    10. KeyFeeder.lua - 施法成功后的技能图标反馈（屏幕中央 0.3s 渐隐）
-    11. Merchant.lua - 商人补货清单（修理 / 卖垃圾走已美化的暴雪原生按钮，不再自绘）
-    12. Uprank.lua - 自动升阶（学会高阶后换掉动作条低阶，脱战 + 空光标写槽）
-    13. DialogKeys.lua - 任务键盘（空格主按钮 / 数字选选项，安全代点 + 编号标签）
-    14. LevelUp.lua - 升级提示（PLAYER_LEVEL_UP 载荷 → 通知横幅）
-    15. RaidIcons.lua - 团队技能图标（复生 / 重生 / 圣疗…运行时探测，已学才显示）
-    16. KnownItems.lua - 商人已有标记（已学配方 / 已收集坐骑打角标）
-    17. Motion.lua - 动效类别门（pulse = 边框呼吸 / 战斗闪光，fade = 横幅淡入淡出；关掉时零对象）
+    7. WhatsNew.lua - 版本更新后一次性的"本版要点"提示（/mui whatsnew 可重看）
+    8. Tweaks.lua - 控制台优化（逐条 CVar 开关）
+    9. KeyFeeder.lua - 施法成功后的技能图标反馈（屏幕中央 0.3s 渐隐）
+    10. Merchant.lua - 商人补货清单（修理 / 卖垃圾走已美化的暴雪原生按钮，不再自绘）
+    11. Uprank.lua - 自动升阶（学会高阶后换掉动作条低阶，脱战 + 空光标写槽）
+    12. DialogKeys.lua - 任务键盘（空格主按钮 / 数字选选项，安全代点 + 编号标签）
+    13. LevelUp.lua - 升级提示（PLAYER_LEVEL_UP 载荷 → 通知横幅）
+    14. RaidIcons.lua - 团队技能图标（复生 / 重生 / 圣疗…运行时探测，已学才显示）
+    15. KnownItems.lua - 商人已有标记（已学配方 / 已收集坐骑打角标）
+    16. Motion.lua - 动效类别门（pulse = 边框呼吸 / 战斗闪光，fade = 横幅淡入淡出；关掉时零对象）
 -->
 <Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/
 ..\FrameXML\UI.xsd">
@@ -29,7 +28,6 @@
     <Script file="Toast.lua"/>
     <Script file="DevTools.lua"/><!-- DEV-ONLY -->
     <Script file="Report.lua"/><!-- DEV-ONLY -->
-    <Script file="DevProbe.lua"/><!-- DEV-ONLY -->
     <Script file="DevCommands.lua"/><!-- DEV-ONLY -->
     <Script file="WhatsNew.lua"/>
     <Script file="Tweaks.lua"/>

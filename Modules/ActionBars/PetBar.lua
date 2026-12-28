@@ -451,7 +451,7 @@ end
 
 --- 「可自动施法」角标：照 Andromeda 的参数（12×12，右下角 +2/-2，贴图整幅不裁）。
 --- 本客户端挂在 `AutoCastOverlay.Corners` 上；老结构的 `button.AutoCastable` 在这里不存在
---- （`/mui actionbars probe art` 实机确认），别再去找它。
+--- （实机确认），别再去找它。
 --- 它回答的是"这个技能**可以**开自动施法"，和"已经开了"（像素环）是两件事。
 local function StyleAutoCastCorner(button)
     local overlay = button.AutoCastOverlay

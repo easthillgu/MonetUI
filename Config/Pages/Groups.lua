@@ -21,14 +21,9 @@ SimpleConfig:SetKeywords("groups", {
     ["团队框显示就绪检查图标"] = "团队 就绪 确认 ready check",
     ["血条上显示治疗预估（主题色的浅色延伸段）"] = "治疗 预估 吸收 血条",
     ["血条上显示吸收盾（白色叠层）"] = "吸收盾 护盾 白色 血条",
-    ["启用首领框架"] = "首领 王 框架 boss",
-    ["首领框宽度"] = "首领 宽度",
-    ["首领血条高度"] = "首领 血条 高度",
-    ["首领血量文字"] = "首领 血量 文字",
-    ["首领施法条"] = "首领 施法 读条 打断 cast",
 })
 
-SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = function()
+SimpleConfig:AddPage({ key = "groups", title = "小队与团队", build = function()
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color
     local Group, Hint, HLine = ctx.Group, ctx.Hint, ctx.HLine
@@ -42,7 +37,7 @@ SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = functi
     local SetRefreshStatus, GetRefreshStatus = ctx.SetRefreshStatus, ctx.GetRefreshStatus
     local SetRefreshZonePreview = ctx.SetRefreshZonePreview
     local content, row, sec
-    sec, content, row = BeginPage("groups", "团队与首领")
+    sec, content, row = BeginPage("groups", "小队与团队")
 
     Group(content, row, "小队与团队")
 
@@ -159,49 +154,6 @@ SimpleConfig:AddPage({ key = "groups", title = "团队与首领", build = functi
 
     MakeCheckbox(content, "血条上显示吸收盾（白色叠层）", row(T.rowH),
         Bind("groupFrames.showAbsorbs", { apply = RefreshGroups }))
-
-    -- 首领框架与小队、团队框架共用页面。
-    Group(content, row, "首领框架")
-
-    local function RefreshBossFrames()
-        local mod = ns:GetModule("BossFrames")
-        if mod and type(mod.Apply) == "function" then mod:Apply() end
-    end
-
-    MakeCheckbox(content, "启用首领框架", row(T.rowH),
-        Bind("bossFrames.enabled", { apply = RefreshBossFrames }))
-
-    MakeCheckbox(content, "隐藏暴雪自带首领框", row(T.rowH),
-        Bind("bossFrames.hideBlizzard", { apply = RefreshBossFrames }))
-
-    local BOSS_WIDTHS = {
-        { value = 140, text = "140 px" },
-        { value = 160, text = "160 px" },
-        { value = 180, text = "180 px" },
-        { value = 200, text = "200 px" },
-    }
-    MakeDropdown(content, row(T.dropH), "首领框宽度", BOSS_WIDTHS,
-        Bind("bossFrames.width", { apply = RefreshBossFrames,
-            depends = ctx.Requires("bossFrames", "enabled") }))
-
-    local BOSS_HEALTH = {
-        { value = 14, text = "14 px" },
-        { value = 16, text = "16 px" },
-        { value = 20, text = "20 px" },
-        { value = 24, text = "24 px" },
-    }
-    MakeDropdown(content, row(T.dropH), "首领血条高度", BOSS_HEALTH,
-        Bind("bossFrames.health", { apply = RefreshBossFrames,
-            depends = ctx.Requires("bossFrames", "enabled") }))
-
-    MakeDropdown(content, row(T.dropH), "首领血量文字", HEALTH_TEXT_MODES,
-        Bind("bossFrames.healthText", { apply = RefreshBossFrames,
-            depends = ctx.Requires("bossFrames", "enabled") }))
-
-    MakeCheckbox(content, "首领施法条", row(T.rowH),
-        Bind("bossFrames.showCast", { apply = RefreshBossFrames,
-            depends = ctx.Requires("bossFrames", "enabled") }))
-    Hint(content, row, "显示在每颗首领框正下方：法术名 + 倒计时；不可打断为中性灰，引导为蓝紫。")
 
         EndPage()
     end })

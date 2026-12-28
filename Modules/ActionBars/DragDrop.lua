@@ -84,7 +84,14 @@ end
 
 PollCatchers = function()
     -- 六类限制统一由 Core 记账；限制期一个字节都不写，接住器保持现状，下一拍再结算。
-    if Locked() then return end
+    -- 但**不能只是 return**：模板自带事件会把接住器的鼠标打开，而它是 α0 / level 70、
+    -- 压住整条动作条，鼠标一开就把所有点击吞掉（12-27 实机「动作条鼠标点击无法动作」）。
+    -- 战斗中 EnableMouse 是受保护写入（必被拒），所以排一条解禁补做，由 Core 的排空队列
+    -- 在脱战那一拍重跑本函数把它关回去；同 key 去重，限制期反复排也不叠加。
+    if Locked() then
+        ns:AfterCombat("actionbars-drop-catchers-mute", PollCatchers, "regen")
+        return
+    end
 
     local any = false
     local cursorHolding = nil    -- 懒算：一颗接住器都不显示时，这一拍根本不用问光标

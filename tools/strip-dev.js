@@ -5,8 +5,8 @@
 //
 // 仓库与本地部署永远是 dev：
 //   * MonetUI.toc 的 `## X-Dev-Build: dev` 让 Core.lua 打开 ns.dev（诊断命令 + 自检提示）；
-//   * Modules/Tools/Tools.xml 里带 DEV-ONLY 行尾标记的四行照常加载
-//     DevTools / Report / DevProbe / DevCommands（后者是整层开发命令实现）；
+//   * Modules/Tools/Tools.xml 里带 DEV-ONLY 行尾标记的三行照常加载
+//     DevTools / Report / DevCommands（后者是整层开发命令实现）；
 //   * tools/ 本身列在 .pkgmeta 的 ignore 里，这份脚本不会进发布包。
 //
 // 发版时本脚本把 TOC 标记改成 release、从 XML 摘掉那四行；.pkgmeta 再把四个文件
@@ -24,7 +24,7 @@ const TOOLS_DIR = path.join(ROOT, 'Modules', 'Tools');
 
 const DEV_FLAG = '## X-Dev-Build: dev';
 const RELEASE_FLAG = '## X-Dev-Build: release';
-const DEV_FILES = ['DevTools.lua', 'Report.lua', 'DevProbe.lua', 'DevCommands.lua'];
+const DEV_FILES = ['DevTools.lua', 'Report.lua', 'DevCommands.lua'];
 const DEV_LINE = /<Script\b[^>]*\/?>[\t ]*<!--\s*DEV-ONLY\s*-->/;
 
 function fail(msg) { throw new Error(msg); }

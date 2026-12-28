@@ -251,7 +251,6 @@ local BUTTON_TEMPLATES = {
 local bars    = {}   -- key -> { def, frame, buttons }
 local adopted = {}   -- key -> { def, frame }
 local built   = false
-local announced     = false
 local announcedFailure = false
 
 local FAILURE_TEXT = {
@@ -450,7 +449,7 @@ end
 --- 漏一层就是玩家看到"裁切有了，但暴雪那层贴图还在"—— SlotArt / CheckedTexture /
 --- Highlight / Pushed / NewAction / SpellHighlight 是最容易看见的几张。
 --- 暴雪自己的刷新有时把 alpha 写回 1，所以收养按钮上有一次 2 秒的低频重压。
---- 名单每张都在本客户端实机存在（`/mui actionbars probe art`）。
+--- 名单每张都在本客户端实机存在。
 --- **不在这里**的两个名字：`AutoCastShine` / `AutoCastable` 本客户端根本没有；
 --- 自动施法的美术全在 `AutoCastOverlay` 的子件里。整块 overlay 不能压 —— 它的 `Corners`
 --- 是"这个技能可以自动施法"的角标，要留着；旋转蚂蚁由 PetBar 的 SuppressAutoCastShine 单压。
@@ -1015,17 +1014,6 @@ function M:Apply()
         if AB.leaveVehicle then pcall(AB.leaveVehicle.frame.Hide, AB.leaveVehicle.frame) end
     end
 
-    if own and not announced then
-        announced = true
-        ns:DevPrint(("自绘动作条已就绪：%d 组 × %d 个，按钮 %dpx。"):format(
-            count, BUTTONS_PER_BAR, ButtonSize()))
-    elseif not own and AB.buildFailure == nil and db.ownBars ~= false then
-        if not announced then
-            announced = true
-            ns:DevPrint("自绘动作条未启用，保留暴雪默认动作条。")
-        end
-    end
-
     AB.ReassignBindings()
     self:UpdateAll()
     self:UpdateHotkeys()
@@ -1118,32 +1106,5 @@ AB.HOTKEY_SIZE       = HOTKEY_SIZE
 AB.COUNT_SIZE        = COUNT_SIZE
 AB.MACRO_SIZE        = MACRO_SIZE
 AB.BUTTON_TEMPLATES  = BUTTON_TEMPLATES
-
--- probe 系列已搬到 Probes.lua，命令入口见下方 M:HandleCommand。
-
-function M:HandleCommand(rest)
-    local words = {}
-    for w in string.gmatch(string.lower(rest or ""), "%S+") do words[#words + 1] = w end
-    if words[1] ~= "probe" then return false end
-
-    local what = words[2] or ""
-    local probes = AB.Probes
-    if not probes then
-        ns:Print("取证探针没有加载（检查 ActionBars.xml 的加载顺序）。")
-        return true
-    end
-    if what == "pet" then
-        probes.pet()
-    elseif what == "art" then
-        probes.art()
-    elseif what == "range" then
-        probes.range(words[3] ~= "off")
-    elseif what == "overlay" then
-        probes.overlay()
-    else
-        ns:Print("用法：/mui actionbars probe pet|art|range|overlay [off]")
-    end
-    return true
-end
 
 ns:Register("ActionBars", M)

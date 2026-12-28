@@ -70,7 +70,6 @@ const cfgHardcoded = /local\s+MODULE_GROUPS\s*=\s*\{|local\s+MODULE_LABEL\s*=\s*
 
 // 面板上有专属开关、不进通用模块页的两项：字符串必须仍能在面板源码里找到（可被证伪）。
 const OWN_TOGGLE = new Map([
-  ['BossFrames',  'bossFrames'],
   ['GroupFrames', 'groupFrames'],
 ]);
 
@@ -118,7 +117,7 @@ for (const name of registered.keys()) {
 }
 
 // dev 模块在 release 包里被 strip-dev 摘掉注册，仓库（dev）里必须仍在表里。
-for (const name of ['DevTools', 'Report', 'DevProbe']) {
+for (const name of ['DevTools', 'Report']) {
   if (defMap.has(name)) continue;
   warn.push(`开发版模块 "${name}" 不在 ModuleDefs 里（strip-dev 的放行表需要它）`);
 }
@@ -127,18 +126,20 @@ for (const name of ['DevTools', 'Report', 'DevProbe']) {
 // 这是**测试夹具**，不是运行时来源（运行时只认 ModuleDefs）；下次有意调整面板顺序 /
 // 中文名时同步改这里，除此之外它保证"收成单一来源"这一步行为零变化。
 const EXPECTED_PANEL = [
-  { caption: '外观与交互', names: ['Chat', 'Skins', 'Tooltip', 'Cursor'] },
+  { caption: '外观与交互', names: ['Chat', 'Skins', 'Tooltip', 'Cursor', 'Motion'] },
   { caption: '战斗与动作', names: ['UnitFrames', 'ActionBars', 'Nameplates', 'Cooldown', 'BuffFrame'] },
   { caption: '地图与信息', names: ['Minimap', 'MinimapDrawer', 'InfoBar', 'Bags', 'QuestTracker', 'Map'] },
-  { caption: '提醒与系统', names: ['Toast', 'Durability', 'Tweaks', 'WhatsNew', 'KeyFeeder', 'Merchant', 'Uprank', 'DialogKeys'] },
+  { caption: '提醒与系统', names: ['Toast', 'Durability', 'Tweaks', 'WhatsNew', 'KeyFeeder', 'Merchant', 'Uprank', 'DialogKeys', 'LevelUp', 'RaidIcons', 'KnownItems'] },
 ];
 const EXPECTED_LABEL = {
   UnitFrames: '单位框架', Cooldown: '冷却计时', BuffFrame: '增益光环', Minimap: '小地图',
   Bags: '分类背包', QuestTracker: '任务追踪', ActionBars: '动作条', Nameplates: '姓名板',
   Skins: '界面美化', InfoBar: '信息栏', Tooltip: '鼠标提示', Chat: '聊天条', Cursor: '光标效果',
+  Motion: '动效',
   Toast: '通知横幅', Durability: '耐久警告', Tweaks: '控制台优化', WhatsNew: '更新提示',
   KeyFeeder: '按键反馈', MinimapDrawer: '插件图标抽屉', Map: '世界地图增强', Merchant: '商人助手',
-  Uprank: '自动升阶', DialogKeys: '任务键盘',
+  Uprank: '自动升阶', DialogKeys: '任务键盘', LevelUp: '升级提示', RaidIcons: '团队技能图标',
+  KnownItems: '商人已有标记',
 };
 const expectedGroupJson = JSON.stringify(EXPECTED_PANEL);
 const actualGroupJson = JSON.stringify(panelGroups.map(g => ({ caption: g.caption, names: g.names })));
@@ -150,10 +151,11 @@ for (const [key, label] of Object.entries(EXPECTED_LABEL)) {
   if (!def || def.label !== label) hard.push(`"${key}" 的中文名与迁移前不一致（夹具：${label}）`);
 }
 // 迁移前 DEFAULTS.modules 19 项显式 true + 其余 5 项靠 "nil ≠ false" 隐式当开 ⇒ 投影后 23 项全 true；
-// 后续有意新增 MinimapDrawer / Map / Merchant / Uprank / DialogKeys（均 default true）⇒ 28 项全 true。
+// 后续新增 MinimapDrawer / Map / Merchant / Uprank / DialogKeys / Motion / LevelUp / RaidIcons / KnownItems（均 default true）；
+// 删除 BossFrames / DevProbe 后剩 30 项全 true。
 // 老存档 / 新装的 IsModuleEnabled 读数逐位不变（新增项默认开，与旧 nil 当开语义一致）。
-if (defs.length !== 28 || defs.some(d => !d.default)) {
-  hard.push(`默认开关投影与夹具不一致（预期 28 项全 true，实得 ${defs.length} 项 / true ${defs.filter(d => d.default).length}）`);
+if (defs.length !== 30 || defs.some(d => !d.default)) {
+  hard.push(`默认开关投影与夹具不一致（预期 30 项全 true，实得 ${defs.length} 项 / true ${defs.filter(d => d.default).length}）`);
 }
 
 // ---- 6) 报告 ----

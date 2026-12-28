@@ -38,11 +38,9 @@ local defs = {
     { key = "KnownItems",   label = "商人已有标记", default = true, group = "提醒与系统" },
     -- 面板上有自己的设置键（不走通用的 ns:SetModuleEnabled 开关）
     { key = "GroupFrames",  default = true },
-    { key = "BossFrames",   default = true },
     -- 仅开发版：strip-dev 摘掉注册文件，玩家侧不存在
     { key = "DevTools",     default = true, dev = true },
     { key = "Report",       default = true, dev = true },
-    { key = "DevProbe",     default = true, dev = true },
 }
 
 local byKey = {}

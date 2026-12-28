@@ -217,6 +217,7 @@ local function FrameChrome()
 end
 
 --- 把颜色向白提亮（factor>1）：对每个分量独立 pcall —— 秘密值乘法会抛错，失败就原样返回（照样能上色，只是不提亮）。
+--- **能量条也用它**（Modules/UnitFrames/UnitFrames.lua 的 UpdatePowerColor），别当成血条专用就删掉。
 local function Brighten(r, g, b, factor)
     if factor <= 1 then return r, g, b end
     local function bump(c)
@@ -226,28 +227,45 @@ local function Brighten(r, g, b, factor)
     return bump(r), bump(g), bump(b)
 end
 
+--- 职业 / 阵营色（对齐 Andromeda 的 `colors.class` / `colors.reaction`）：
+---   玩家取职业色（RAID_CLASS_COLORS），NPC 取 `FACTION_BAR_COLORS[UnitReaction]`（oUF 的 colors.reaction 就是这张表）。
+---   阵营色是红→橙→黄→绿的八级梯度，比 UnitSelectionColor 的三档选中色细腻（敌对怪是 0.80,0.30,0.22 橙红而非纯红）；
+---   拿不到阵营时回落 UnitSelectionColor，再回落 Monet 的 highlight / danger。
+---   **必须定义在 FillColorFor 之前**：FillColorFor 的 "class" 档要调它（local 声明顺序错了会变成全局 nil）。
+local function ReactionColor(unit)
+    local okP, isPlayer = pcall(UnitIsPlayer, unit)
+    if okP and Secrets.Bool(isPlayer, false) then
+        local okC, class = pcall(UnitClassBase, unit)
+        if okC and type(class) == "string" and not Secrets.IsSecret(class) then
+            local r, g, b = Color:ClassColor(class)
+            if r then return r, g, b, 1 end
+        end
+        local r, g, b = Color:GetHighlight()
+        return r * 0.88, g * 0.88, b * 0.88, 1
+    end
+    local okR, reaction = pcall(UnitReaction, unit, "player")
+    if okR and type(reaction) == "number" and not Secrets.IsSecret(reaction) then
+        local c = _G.FACTION_BAR_COLORS and _G.FACTION_BAR_COLORS[reaction]
+        if c and c.r then return c.r, c.g, c.b, 1 end
+    end
+    local ok, r, g, b = pcall(UnitSelectionColor, unit)
+    if ok and r then return r, g, b, 1 end
+    return Color:GetDanger()
+end
+
 --- The "current" part of a health bar。样式看设置（fillColor）：
----   "inverse" = edge 的 RGB 反相，亮度吃 Color 的四级阶梯（fill 档）—— 玩家 / 目标的目标的默认，与小队/团队格同款；
----   "class" = 职业 / 敌我色；"health" = 生命绿；"dark" = 近黑（反相风）；其余（含 "highlight"）= Monet 奶油压暗 20%。
+---   "inverse" = edge 的 RGB 反相，亮度吃 Color 的四级阶梯（fill 档）—— 玩家 / 目标 / 焦点 / 宠物的默认，与小队/团队格同款；
+---   "class" = 职业 / 阵营色（Andromeda 同款：玩家职业色、NPC 阵营色，不做逐单位亮度微调）；
+---   "health" = 生命绿；"dark" = 近黑（反相风）；其余（含 "highlight"）= Monet 奶油压暗 20%。
 local function FillColorFor(style, unit)
     if style == "inverse" then
         -- edge 由 LibMonetColor 从环境色推出；这里再取一次 RGB 反相得到"edge 的反色"。GetEdge 无机密值，亮度交给阶梯。
         local r, g, b = Color:GetSurface("fill")
         return r, g, b, 1
     elseif style == "class" then
-        if UnitIsPlayer(unit) then
-            local hr, hg, hb = Color:GetHighlight()
-            return hr * 0.88, hg * 0.88, hb * 0.88, 1
-        end
-
-        local ok, r, g, b = pcall(UnitSelectionColor, unit)
-        if ok and r then
-            -- target / targettarget 比 player 的暗 highlight 稍亮，层次感更清楚。
-            if unit == "target" or unit == "targettarget" then
-                r, g, b = Brighten(r, g, b, 1.15)
-            end
-            return r, g, b, 1
-        end
+        -- Andromeda 对齐：职业 / 阵营色一律走 ReactionColor（不再用 UnitSelectionColor 三档选中色，
+        -- 也不给 target / targettarget 单独提亮 15% —— 那是逐单位特例，与"所有框同一套"相悖）。
+        return ReactionColor(unit)
     elseif style == "health" then
         return Color:GetHealth()
     elseif style == "dark" then
@@ -285,68 +303,262 @@ local function LostColor(unit)
     return LostColorFor(Setting(unit, "lostColor"))
 end
 
+--- Andromeda 的 HealthColorStyle 五档映射到 MonetUI 的「当前血量 / 损失部分」双条结构
+--- （参考 andromeda/src/modules/unitframe/elements/health.lua，只读借鉴语义，代码独立实现）：
+---   monet                = 沿用逐组 fillColor / lostColor（默认，不动玩家既有配色）
+---   opaque-dark          = 1 不透明深色 + 浅灰空槽
+---   opaque-class         = 2 不透明职业 / 阵营色
+---   opaque-gradient      = 3 不透明血量百分比渐变
+---   transparent-class    = 4 反色透明：当前血量半透明暗色，损失部分职业 / 阵营色
+---   transparent-gradient = 5 反色透明：当前血量半透明暗色，损失部分血量百分比渐变
+local TRANSPARENT_FILL = { 0.10, 0.10, 0.10, 0.45 }
+local OPAQUE_DARK_FILL = { 0.10, 0.10, 0.10, 1 }
+local OPAQUE_DARK_LOST = { 0.60, 0.60, 0.60, 1 }
+
+--- 血量百分比渐变：红 → 黄 → 绿（Andromeda 的三段色标）。pct 为 nil 时按满血处理。
+local function GradientColor(pct)
+    pct = pct or 1
+    if pct <= 0.5 then
+        local t = pct * 2
+        return 1, 0.7 * t, 0, 1
+    end
+    local t = (pct - 0.5) * 2
+    return 1 - 0.3 * t, 0.7 + 0.3 * t, 0, 1
+end
+
+--- 把 ReactionColor / GradientColor / LostColorFor 的 (r,g,b,a) 多返回值收成一张表。
+--- Lua 的 `return f(), g()` 里 f() 会被截断成 1 个值；StyleColors 必须给调用点两个**表**。
+local function RGBA(r, g, b, a)
+    return { r, g, b, a }
+end
+
+--- oUF 的 `bg.multiplier`（Andromeda 在 CreateHealthBar 里设 0.25）：不透明档的空槽 = 主色 × 0.25，
+--- 是同色系暗底，不是固定灰。机密值读不出时回落黑，绝不拿机密值做乘法。
+local function Dim(c, mu)
+    local r, g, b = Secrets.Number(c[1]), Secrets.Number(c[2]), Secrets.Number(c[3])
+    if not r or not g or not b then return RGBA(0, 0, 0, 1) end
+    return RGBA(r * mu, g * mu, b * mu, 1)
+end
+
+--- 风格覆盖色：返回 fill、lost 两组 RGBA 表；默认（monet）或未知风格返回 nil 走逐组配置。
+--- 选择风格是**覆盖计算**、不改写逐组存档，切回「Monet 默认」立刻恢复玩家原本的配色。
+local function StyleColors(unit, pct)
+    local style = Shared("healthStyle")
+    if not style or style == "monet" then return nil end
+    if style == "opaque-dark" then
+        return OPAQUE_DARK_FILL, OPAQUE_DARK_LOST
+    elseif style == "opaque-class" then
+        local c = RGBA(ReactionColor(unit))
+        return c, Dim(c, 0.25)
+    elseif style == "opaque-gradient" then
+        local c = RGBA(GradientColor(pct))
+        return c, Dim(c, 0.25)
+    elseif style == "transparent-class" then
+        return TRANSPARENT_FILL, RGBA(ReactionColor(unit))
+    elseif style == "transparent-gradient" then
+        return TRANSPARENT_FILL, RGBA(GradientColor(pct))
+    end
+    return nil
+end
+
+local function IsTransparentStyle()
+    local style = Shared("healthStyle")
+    return style == "transparent-class" or style == "transparent-gradient"
+end
+
 --- 血量 ≤30% 时填充转危险红。血量在受限窗口可能是机密数：Secrets.Number 读不出来就保留上一次的判定（不拿机密值做比较），判定记在旁表、只在跨越阈值时重涂。
 local LOW_HEALTH_AT = 0.30
 
-local function ApplyHealthFill(frame)
-    if GetFFD(frame).lowHealth then
-        local r, g, b = Color:GetDanger()
-        frame.health:SetStatusBarColor(r, g, b, 1)
-    else
-        frame.health:SetStatusBarColor(FillColor(frame.unit))
-    end
-end
+--- **低血量转红预警开关（Andromeda 对齐，默认关）**。
+--- Andromeda / oUF 的血条颜色优先级是：离线 → 不可点击 → 威胁 → 职业 → 选中 → 阵营 → 平滑渐变 → 默认色，
+--- **没有"血量阈值"这一项** —— 血条颜色只由「风格档 + 单位类型」决定。
+--- 我们原先给单位框（玩家 / 目标 / 焦点 / 宠物）单独加了 ≤30% 转红，小队 / 团队 / 首领框没有，
+--- 于是目标框与队伍框在同一套规则下还差这一条。对齐 Andromeda 后统一关掉：所有框同一套逻辑。
+--- 想恢复旧观感：改成 true 即可（单位框 / 小队 / 团队 / 首领框会一视同仁地转红）。
+local LOW_HEALTH_ALERT = false
 
-local function RefreshLowHealth(frame, current, maximum)
-    local c, m = Secrets.Number(current), Secrets.Number(maximum)
-    local low
-    if c and m and m > 0 then
-        low = (c / m) <= LOW_HEALTH_AT
-    else
-        low = GetFFD(frame).lowHealth == true
-    end
-    if GetFFD(frame).lowHealth == low then return end
-    GetFFD(frame).lowHealth = low
-    ApplyHealthFill(frame)
+--- 单位框的"原配色"：从该单位的逐组设置算出来（默认反相填充 + 暗织纹空槽 —— 与小队 / 团队 / 首领框同源）。
+--- 走统一引擎后，单位框与队伍框的差别只剩这一份 base（风格档可覆盖）。
+local function UnitBase(unit)
+    local fr, fg, fb, fa = FillColor(unit)
+    local lr, lg, lb, la = LostColor(unit)
+    return {
+        fill  = { fr, fg, fb, fa or 1 },
+        lost  = { lr, lg, lb, la or 1 },
+        weave = Setting(unit, "lostColor") == "weave",
+    }
 end
 
 --- 配置面板的小色块用：**和真正上色走同一套函数**（面板上看到的就是条上的颜色）；unit 只影响"职业色"那一支。
 function M:PreviewColor(kind, value, unit)
+    -- 风格覆盖时色块跟着条上的真实颜色走，不显示被覆盖的逐组配置色。
+    local fill, lost = StyleColors(unit or "player", 1)
+    local c = fill and ((kind == "lost") and lost or fill)
+    if c then return c[1], c[2], c[3], c[4] or 1 end
     if kind == "lost" then
         return LostColorFor(value)
     end
     return FillColorFor(value, unit or "player")
 end
 
+local function LostColorEffective(frame)
+    local _, lost = StyleColors(frame.unit, GetFFD(frame).healthPct)
+    if lost then return lost[1], lost[2], lost[3], lost[4] or 1 end
+    return LostColor(frame.unit)
+end
+
+--- Andromeda `PostUpdateHealth` 的 useOverlay：4/5 档给当前血量那条叠 VERTICAL 渐变
+--- （职业 / 阵营色 → 黑）。Andromeda 原值是 0.45 / 0.25，但它的 statusbar 剖面贴图是 198→254 的近白灰度，
+--- 我们的细条剖面是 112→240 且条高只有 4px，原值叠上去实测整条发黑（12-27 实机像素：y82-86 全在 20–30 灰）。
+--- 提亮三处：主色 alpha 0.95、黑端 0.55、主色向白抬 20%（暗色阵营色不会再压成灰）。
+--- 退出透明档用白→白恒等渐变抹掉，不新建材质、不动几何。
+--- **作用对象是"条"不是"框"**：小队 / 团队 / 首领框共用同一段渐变逻辑（幂等键挂在条上，跨文件通用）。
+local OVERLAY_ALPHA     = 0.95
+local OVERLAY_END_ALPHA = 0.55
+local OVERLAY_LIFT      = 0.20
+local function ApplyStyleGradient(bar, unit, low)
+    local active = false
+    if not bar then return active end
+    local tex = bar.GetStatusBarTexture and bar:GetStatusBarTexture()
+    if not tex or type(tex.SetGradient) ~= "function" then return active end
+    local style = Shared("healthStyle") or "monet"
+    local key = style .. "|none"
+    local top
+    if IsTransparentStyle() then
+        local r, g, b
+        if low then
+            r, g, b = Color:GetDanger()
+        else
+            r, g, b = ReactionColor(unit)
+        end
+        r, g, b = Secrets.Number(r), Secrets.Number(g), Secrets.Number(b)
+        if r and g and b then
+            local lift = OVERLAY_LIFT
+            top = CreateColor(r + (1 - r) * lift, g + (1 - g) * lift, b + (1 - b) * lift, OVERLAY_ALPHA)
+            key = string.format("%s|%.3f,%.3f,%.3f%s", style, r, g, b, low and "|low" or "")
+            active = true
+        end
+    end
+    -- 幂等键挂在**条**上（ns:Mark 弱旁表，跨文件通用）：单位框 / 小队 / 团队 / 首领框共用这一段。
+    if Marked(bar, "styleGradient") == key then return active end
+    Mark(bar, "styleGradient", key)
+    local bottom = top and CreateColor(0, 0, 0, OVERLAY_END_ALPHA) or CreateColor(1, 1, 1, 1)
+    tex:SetGradient("VERTICAL", top or CreateColor(1, 1, 1, 1), bottom)
+    return active
+end
+
+--- 织纹浓度统一口径（单位框 / 小队 / 团队 / 首领框）：
+---   暗织纹空槽 0.20 / 实色空槽 0.15 / 反色透明 0.10（半透明血条上叠织纹会糊掉血线）。
+local WEAVE_ALPHA             = 0.20
+local WEAVE_ALPHA_PLAIN       = 0.15
+local WEAVE_ALPHA_TRANSPARENT = 0.10
+
+local function WeaveAlpha(isWeave)
+    if IsTransparentStyle() then return WEAVE_ALPHA_TRANSPARENT end
+    return isWeave and WEAVE_ALPHA or WEAVE_ALPHA_PLAIN
+end
+
+--- 队 / 团队 / 首领框的"原配色"：反相填充（主题阶梯）+ 暗织纹空槽 —— 与单位框的 inverse + weave 同源。
+local function GroupBaseColors()
+    local r, g, b = Color:GetSurface("fill")
+    local lr, lg, lb = Color:GetSurface("lost")
+    return { fill = { r, g, b, 1 }, lost = { lr * 0.82, lg * 0.82, lb * 0.82, 1 }, weave = true }
+end
+
+--- **统一上色入口**：玩家 / 目标 / 焦点 / 宠物框，小队 / 团队 / 首领框走同一条路。
+---   风格覆盖（六档）→ 无覆盖时用 base（原配色）→ 透明档叠纵向渐变 + 织纹浓度同步。
+--- @param bar     StatusBar
+--- @param lost    空槽底 Texture（可 nil）
+--- @param unit    单位 token（职业 / 阵营色按它取）
+--- @param pct     血量比例 0..1（可 nil）
+--- @param base    { fill = RGBA, lost = RGBA, weave = bool } 原配色
+--- @param opts    { noStyle = bool, low = bool }
+---                noStyle = 忽略风格覆盖（死亡 / 离线灰化走这条）；
+---                low     = 低血量转危险红（默认关，见 LOW_HEALTH_ALERT）。
+local function PaintHealth(bar, lost, unit, pct, base, opts)
+    if not bar then return end
+    opts = opts or {}
+    local noStyle = opts.noStyle
+    local sf, sl
+    if not noStyle then sf, sl = StyleColors(unit, pct) end
+    local fill = sf or (base and base.fill)
+    local lostColor = sl or (base and base.lost)
+    -- 低血量预警（默认关）：填充整条转危险红；透明档只换色不抬 alpha，保住「透明血条」的观感。
+    if opts.low and not noStyle then
+        local r, g, b = Color:GetDanger()
+        local a = (sf and (sf[4] or 1)) or 1
+        fill = { r, g, b, a }
+    end
+    -- 透明档的填充颜色由贴图上的 VERTICAL 渐变承载：SetStatusBarColor 会把渐变冲成平涂
+    -- （引擎里两者写同一份顶点色，后调的那个赢 —— 12-27 像素实验），所以渐变生效时绝不能再写平涂。
+    -- 顺序上先定渐变、再决定要不要平涂：ApplyStyleGradient 返回 true = 渐变正接管填充。
+    -- （若先 SetStatusBarColor 再 ApplyStyleGradient，幂等键命中时跳过 SetGradient，颜色就停在平涂。）
+    -- noStyle（死亡 / 离线灰化）会反过来抹掉渐变，必须作废幂等键：复活后下一次上色才会重新叠。
+    local gradient = false
+    if not noStyle then
+        gradient = ApplyStyleGradient(bar, unit, opts.low)
+    else
+        Mark(bar, "styleGradient", nil)
+    end
+    if fill and not gradient then
+        bar:SetStatusBarColor(fill[1], fill[2], fill[3], fill[4] or 1)
+    end
+    if lost and lostColor then
+        lost:SetVertexColor(lostColor[1], lostColor[2], lostColor[3], lostColor[4] or 1)
+    end
+    -- 织纹浓度跟着档位走（Widget:BarWeaveDensity 自己记账，这里只判是否要重写）。
+    local alpha = WeaveAlpha(base and base.weave)
+    if Marked(bar, "weaveDensity") ~= alpha then
+        Widget:BarWeaveDensity(bar, alpha)
+    end
+end
+
 --- 织纹浓度跟着"空槽样式"走：这层 45° 布纹（monet_stripe_weave）画在 BACKGROUND、创建在空槽色之后，alpha 0.85 时会把实色空槽
 --- （高亮红 / 浅灰 / 黑 / 主题 25%）压成灰褐，看着就像"没生效"。**必须两个入口都调**（建框那次读到的可能是默认值）。
+--- 浓度口径统一走 WeaveAlpha（暗织纹 0.20 / 实色 0.15 / 反色透明 0.10），与小队 / 团队 / 首领框同一份。
 local function ApplyWeaveDensity(frame)
     if not frame.health then return end
-    -- 方案 B：暗织纹空槽的布纹压到 0.35（0.85 会把 lost(16) 抬回灰褐），实色空槽 0.15 只留一点质感。
-    -- 12-12 亮度：暗织纹再降到 0.20 —— 织纹是"空槽"那一侧的提亮源，压低它等于把 lost 压回去，
-    -- 空槽档位不动（受 1.4 阶梯合同），对比从织纹这一层省出来。
-    local alpha = Setting(frame.unit, "lostColor") == "weave" and 0.20 or 0.15
+    local isWeave = Setting(frame.unit, "lostColor") == "weave"
+    local alpha = WeaveAlpha(isWeave)
     if GetFFD(frame).weaveAlpha == alpha then return end
     GetFFD(frame).weaveAlpha = alpha
     ns.Widget:BarWeaveDensity(frame.health, alpha)
 end
 
+--- 单位框上色：**与小队 / 团队 / 首领框同一个 Paint**（风格覆盖 + 原配色 + 织纹浓度 + 透明档渐变）。
+--- 目标框 / 焦点 / 玩家 / 宠物不再各写一套颜色逻辑 —— 队伍框怎么算，这里就怎么算。
 local function UpdateHealthColor(frame)
-    ApplyHealthFill(frame)
-
-    local lost = frame.healthLost
-    if lost then
-        local r, g, b, a = LostColor(frame.unit)
-        lost:SetVertexColor(r, g, b, a or 1)
-    end
-
-    ApplyWeaveDensity(frame)
+    local ffd = GetFFD(frame)
+    PaintHealth(frame.health, frame.healthLost, frame.unit, ffd.healthPct, UnitBase(frame.unit),
+        { low = LOW_HEALTH_ALERT and ffd.lowHealth == true })
 
     -- Separator: pure black is invisible against the near-black background -- tint it with the border colour.
     local sep = frame.healthSeparator
     if sep then
         local r, g, b = Color:GetBorder()
         sep:SetColorTexture(r, g, b, 0.55)
+    end
+end
+
+local function RefreshLowHealth(frame, current, maximum)
+    local c, m = Secrets.Number(current), Secrets.Number(maximum)
+    local low, pct
+    if c and m and m > 0 then
+        low = (c / m) <= LOW_HEALTH_AT
+        pct = c / m
+    else
+        low = GetFFD(frame).lowHealth == true
+    end
+    local ffd = GetFFD(frame)
+    local style = Shared("healthStyle")
+    local gradient = style == "opaque-gradient" or style == "transparent-gradient"
+    local pctChanged = pct ~= nil and pct ~= ffd.healthPct
+    if pct then ffd.healthPct = pct end
+    if ffd.lowHealth == low and not (gradient and pctChanged) then return end
+    ffd.lowHealth = low
+    -- 渐变档要按新血量比例重画；其余档位只有"低血量转红"会变（默认已关 ⇒ 不必重涂）。
+    if gradient or LOW_HEALTH_ALERT then
+        UpdateHealthColor(frame)
     end
 end
 
@@ -379,7 +591,7 @@ local function UpdateDesaturation(frame)
             local r, g, b = Color:GetNeutral()
             lost:SetVertexColor(r, g, b, 1)
         else
-            lost:SetVertexColor(LostColor(frame.unit))
+            lost:SetVertexColor(LostColorEffective(frame))
         end
     end
 
@@ -699,6 +911,26 @@ M.Setting = Setting
 
 -- 职业资源色 token 表（ClassPower.lua 也要用；原样共享，不改语义）。
 M.POWER_COLOR = POWER_COLOR
+
+-- 血条配色统一引擎（Groups.lua 共用）：风格覆盖、原配色、织纹浓度、透明档渐变都在这一份。
+-- 小队 / 团队框因此与单位框（玩家 / 目标 / 焦点 / 宠物）走完全相同的算法。
+M.HealthStyle = {
+    StyleColors   = StyleColors,
+    IsTransparent = IsTransparentStyle,
+    ReactionColor = ReactionColor,
+    GradientColor = GradientColor,
+    WeaveAlpha    = WeaveAlpha,
+    Paint         = PaintHealth,
+    GroupBase     = GroupBaseColors,
+    UnitBase      = UnitBase,
+    -- 低血量转红预警（Andromeda 对齐后默认关）。要恢复旧观感：把 LOW_HEALTH_ALERT 改 true 即可。
+    LowAlert      = LOW_HEALTH_ALERT,
+    LowThreshold  = LOW_HEALTH_AT,
+    -- 低血量判定（供小队 / 团队 / 首领框共用同一份阈值与开关）
+    IsLow         = function(pct)
+        return LOW_HEALTH_ALERT and pct ~= nil and pct <= LOW_HEALTH_AT
+    end,
+}
 
 --- 摆好一个单位框。位置读写统一交给 Utils/Mover.lua：归一落点、网格/互相吸附、战斗锁、依赖顺序都在那边。
 local function PositionFrame(frame)
@@ -1189,9 +1421,9 @@ function M:DebugLost()
         local before = alphaOf()
         -- 幂等：现场再算一次。跑完 alpha 变了 = 平时的刷新路径没走到 ApplyWeaveDensity。
         if frame then ApplyWeaveDensity(frame) end
-        ns:Print(("%s：样式 %s　空槽色 %.2f/%.2f/%.2f　织纹 %s → %s　mark=%s　frame.unit=%s")
-            :format(unit, tostring(style), r or -1, g or -1, b or -1, before, alphaOf(),
-                tostring(frame and GetFFD(frame).weaveAlpha), tostring(frame and frame.unit)))
+        ns:Print(("%s：风格 %s　样式 %s　空槽色 %.2f/%.2f/%.2f　织纹 %s → %s　mark=%s　frame.unit=%s")
+            :format(unit, tostring(Shared("healthStyle")), tostring(style), r or -1, g or -1, b or -1,
+                before, alphaOf(), tostring(frame and GetFFD(frame).weaveAlpha), tostring(frame and frame.unit)))
     end
 end
 

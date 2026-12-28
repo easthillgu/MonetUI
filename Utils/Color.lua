@@ -852,7 +852,7 @@ local ROLE_MARKS = { "UnitIsGroupLeader", "UnitIsGroupAssistant", "UnitIsRaidOff
 --- Vertex colour for role art (Assets/Textures/monet_role_*).  The icons are deliberately GREYSCALE (R==G==B), so
 -- this is the only place their hue is decided: leader / assistant get the highlight slot.  The colour marks the
 -- ROLE ASSIGNMENT, not the class.  pcall 必须：Forever 客户端 unit token 可能机密，一抛就带崩换肤。
--- Call sites: Groups.UpdateRole (party/raid) and BossFrames.UpdateState.
+-- Call sites: Groups.UpdateRole (party/raid).
 function Color:RoleTint(unit)
     local marked = false
     if unit then

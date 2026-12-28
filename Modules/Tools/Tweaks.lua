@@ -689,36 +689,7 @@ function M:Initialize()
     self:RegisterCVarOwners()
     self:Apply()
 
-    -- 历史遗留检查：开关是关的、账上没有原值，值却还是我们的目标值（旧版原值只存运行期造成的）。
-    -- 不自动改（玩家可能自己就喜欢那个值），只点名 + 给一条命令。
-    local origin = OriginStore()
-    local stuck = {}
-    for i = 1, #TWEAKS do
-        local t = TWEAKS[i]
-        if not self:IsOn(t.key) then
-            local list = Targets(t)
-            for j = 1, #list do
-                local cvar, want = list[j].cvar, list[j].value
-                if origin[cvar] == nil then
-                    local cur = ReadCVar(cvar)
-                    local def = DefaultOf(cvar)
-                    if cur ~= nil and def ~= nil and not Secrets.IsSecret(cur)
-                        and SameValue(cur, want)
-                        and not SameValue(def, want) then
-                        stuck[#stuck + 1] = cvar
-                    end
-                end
-            end
-        end
-    end
-    if #stuck > 0 then
-        ns:DevPrint(("|cffffa940控制台优化：%d 条开关是关的，值却还留在打开时的状态|r（%s）")
-            :format(#stuck, table.concat(stuck, ", ")))
-        ns:DevPrint("  旧版没把原值记下来造成的。一条命令全推回去：/mui tweaks restore")
-    end
-
-    -- 默认画面对齐放在最后：① 必须在 Apply 之后 —— 开关的写入 / 还原先完成，快照只补插件不管的项；
-    -- ② 必须在 stuck 检查之后 —— 否则快照把值一写，这条诊断就被自己抹掉（"开关关但值没还原"是查灰屏的关键信号）。
+    -- 默认画面对齐放在最后：必须在 Apply 之后 —— 开关的写入 / 还原先完成，快照只补插件不管的项。
     -- AlignVision 定义在文件后半，这里走 self: 表查找，不会踩「引用了还没声明的 local」。
     self:AlignVision()
 
@@ -859,11 +830,6 @@ function M:AlignVision(quiet, force)
                 end
             end
         end
-    end
-    if not quiet and wrote > 0 then
-        ns:DevPrint(("|cff00ff00默认画面对齐|r：写入 %d 条（另有 %d 条由开关接管）。")
-            :format(wrote, skipped))
-        ns:DevPrint("  想把新画面留作默认：/mui tweaks snapshot　｜　不想自动对齐：/mui tweaks defaults off")
     end
     return wrote, skipped
 end

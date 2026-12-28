@@ -3,7 +3,7 @@
 --   lua tools/harness/release-dev-gate-probe.lua
 --
 -- 判据（11-10 作者指示，11-15 收紧）：dev 功能与开发期提示只在本地和仓库保留，发布包里
--- 不注册诊断命令、不打印自检提示、不含 DevTools / Report / DevProbe / DevCommands.lua，
+-- 不注册诊断命令、不打印自检提示、不含 DevTools / Report / DevCommands.lua，
 -- 连 Core.lua 里的 dev 命令实现与帮助文案都不在包里（只留一份发布版拦截表）。
 
 local function read(path)
@@ -56,7 +56,7 @@ check("取不到标记时默认关闭（fail-closed）",
 check("DevPrint 只在 dev 版打印",
     has(core, "function ns:DevPrint(message)")
     and has(core, "if self.dev then self:Print(message) end"))
-check("玩家向版本横幅仍用 ns:Print", has(core, 'ns:Print(string.format("v%s%s 已加载。'))
+check("启动不再打印版本横幅", not has(core, 'ns:Print(string.format("v%s%s 已加载。'))
 check("开发版显示 [DEV] 标识（横幅 / status / 配置副标题）",
     has(core, 'ns.dev and " |cffffa940[DEV]|r" or ""')
     and has(config, 'ns.dev and " |cffffa940[DEV]|r" or ""'))
@@ -80,7 +80,7 @@ end
 check("DEV_SUBCOMMANDS 按模块精确匹配",
     devSubTable ~= ""
     and devSubTable:find("skins%s*=") ~= nil
-    and has(devSubTable, "groupframes = { status=true }"))
+    and has(devSubTable, "groupframes = { status=true, auras=true, aura=true, ready=true, mouse=true }"))
 check("不误伤 tweaks / bags 的玩家向子命令",
     not has(devSubTable, "tweaks") and not has(devSubTable, "bags"))
 check("HandleSlash 开头有发布版拦截",
@@ -108,7 +108,7 @@ check("DevCommands.lua 注册 ns.DevCommands 并实现 Handle / PrintHelpTail",
 check("dev 层分发表列齐 9 条实现命令",
     has(devcli, "local DISPATCH = {")
     and has(devcli, "scale = true, blocks = true, restrict = true, colors = true, lost = true,")
-    and has(devcli, "compat = true, perf = true, dev = true, dig = true,"))
+    and has(devcli, "compat = true, perf = true, chat = true, watch = true,"))
 check("dev 帮助文案只在 dev 层", has(devcli, "—— 开发版诊断（发布版不提供）——"))
 check("Core 不再含任何 dev 命令实现函数",
     not has(core, "local function PrintScale")
@@ -135,27 +135,33 @@ check("玩家向命令分支仍完整（status/theme/reset/unlock/help）",
     and has(core, 'RegisterCommand({ "lock" }'))
 
 -- ---------------------------------------------------------------------------
--- 3. 启动自检提示改 DevPrint（玩家主动命令输出仍走 Print）
+-- 3. 启动日志 / 开发统计已清理（保留报错提示与玩家主动命令输出）
 -- ---------------------------------------------------------------------------
 local prompts = {
-    { "Core: 模块加载统计", core, 'self:DevPrint(string.format("已加载 %d/%d 个模块' },
-    { "Core: UI 缩放固定", core, 'ns:DevPrint(string.format("UI 缩放：按 %d 高度固定' },
-    { "Core: 客户端身份", core, 'ns:DevPrint("客户端：" .. ns:ClientIdentity())' },
-    { "ActionBars: 动作条就绪", read("Modules/ActionBars/ActionBars.lua"), 'ns:DevPrint(("自绘动作条已就绪' },
-    { "Skins: 美化窗口数", read("Modules/Skins/Skins.lua"), 'ns:DevPrint("界面美化已启用' },
-    { "Nameplates: isSecure", read("Modules/Nameplates/Nameplates.lua"), 'ns:DevPrint(("|cffffa940姓名板有 %d 项' },
-    { "Tweaks: 残留值", read("Modules/Tools/Tweaks.lua"), 'ns:DevPrint(("|cffffa940控制台优化：%d 条开关' },
     { "Tweaks: CVar 空转", read("Modules/Tools/Tweaks.lua"), 'ns:DevPrint(("|cffffa940控制台优化空转' },
     { "Skin:WarnOnce 静默但账本仍记", read("Utils/Skin.lua"),
       "rememberWarn(topic, message)" },
-    { "Init: 自动对齐提示", init,
-      'ns:DevPrint(string.format("启动设置：聊天框底边已与动作条对齐' },
     { "WhatsNew: 发布版不提 /mui report", read("Modules/Tools/WhatsNew.lua"),
       'ns.dev and "；出问题先跑' },
 }
 for _, p in ipairs(prompts) do check(p[1], has(p[2], p[3])) end
 check("Skin:WarnOnce 走 DevPrint", has(read("Utils/Skin.lua"), "ns:DevPrint(message)"))
 check("Init 的主动 Status 仍是 Print", has(init, 'ns:Print(string.format("|cffffd100启动设置|r'))
+for _, gone in ipairs({
+    { "Core: 模块加载统计", core, "已加载 %d/%d 个模块" },
+    { "Core: UI 缩放日志", core, "UI 缩放：%s 高度不在固定表里" },
+    { "Core: UI 缩放日志（当前值）", core, "UI 缩放：这个客户端不接受固定值" },
+    { "Core: 客户端身份启动日志", core, 'ns:DevPrint("客户端：' },
+    { "Core: 登录版本横幅", core, "已加载。MonetColor:" },
+    { "ActionBars: 动作条就绪", read("Modules/ActionBars/ActionBars.lua"), "自绘动作条已就绪" },
+    { "Skins: 美化窗口数", read("Modules/Skins/Skins.lua"), "界面美化已启用" },
+    { "Nameplates: isSecure 启动提示", read("Modules/Nameplates/Nameplates.lua"), "姓名板有 %d 项设置客户端不让插件改" },
+    { "Tweaks: 残留值启动提示", read("Modules/Tools/Tweaks.lua"), "控制台优化：%d 条开关是关的" },
+    { "Tweaks: 默认画面对齐启动提示", read("Modules/Tools/Tweaks.lua"), "默认画面对齐|r：写入" },
+    { "Init: 自动对齐提示", init, "启动设置：聊天框底边已与动作条对齐" },
+}) do
+    check(gone[1] .. " 已移除", not has(gone[2], gone[3]))
+end
 
 -- ---------------------------------------------------------------------------
 -- 4. 发布链路：XML 标记 / .pkgmeta / workflow / 本地部署
@@ -164,19 +170,18 @@ local devLines = 0
 for line in (xml .. "\n"):gmatch("([^\n]*)\n") do
     if has(line, "<Script") and has(line, "<!-- DEV-ONLY -->") then devLines = devLines + 1 end
 end
-check("Tools.xml 恰好四行 DEV-ONLY Script", devLines == 4, "count=" .. devLines)
-check("DEV-ONLY 标记只挂在四份 dev 文件上",
+check("Tools.xml 恰好三行 DEV-ONLY Script", devLines == 3, "count=" .. devLines)
+check("DEV-ONLY 标记只挂在三份 dev 文件上",
     has(xml, '<Script file="DevTools.lua"/><!-- DEV-ONLY -->')
     and has(xml, '<Script file="Report.lua"/><!-- DEV-ONLY -->')
-    and has(xml, '<Script file="DevProbe.lua"/><!-- DEV-ONLY -->')
     and has(xml, '<Script file="DevCommands.lua"/><!-- DEV-ONLY -->'))
 -- XML 注释里不能再嵌 <!--：否则客户端解析直接失败。
 local commentBody = xml:match("<!%-%-%s*\n%s*加载顺序：(.-)%-%->") or ""
 check("Tools.xml 大注释块存在且没有嵌套 <!--",
     commentBody ~= "" and not has(commentBody, "<!--"), commentBody:sub(1, 80))
-check(".pkgmeta 物理排除四份 dev 文件",
+check(".pkgmeta 物理排除三份 dev 文件",
     has(pkg, "Modules/Tools/DevTools.lua") and has(pkg, "Modules/Tools/Report.lua")
-    and has(pkg, "Modules/Tools/DevProbe.lua") and has(pkg, "Modules/Tools/DevCommands.lua"))
+    and has(pkg, "Modules/Tools/DevCommands.lua"))
 check("strip-dev.js 的 DEV_FILES 含 DevCommands.lua",
     has(strip, "'DevCommands.lua'"))
 check("tools/ 本身不进发布包", has(pkg, "  - tools"))

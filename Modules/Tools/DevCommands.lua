@@ -415,7 +415,7 @@ end
 
 local DISPATCH = {
     scale = true, blocks = true, restrict = true, colors = true, lost = true,
-    compat = true, perf = true, dev = true, dig = true, chat = true, watch = true,
+    compat = true, perf = true, chat = true, watch = true,
 }
 
 local HELP_LINES = {
@@ -436,8 +436,6 @@ local HELP_LINES = {
     "  |cffffd100/mui skins templates [片段]|r 模板库账本：多少个模板 / 映射到 skinAs / Camelot 覆盖；带片段查「这个控件被认成什么」",
     "  |cffffd100/mui skins rows|r 列表行钩子账本：商人 / 邮箱 / 拍卖 / roll 的行有几颗挂了「内容一变就当场重涂」",
     "  |cffffd100/mui map|r        世界地图自查：缩放 / 把手 / 任务区域 pin 数 / 原生区域等级 API / 与 OpenMap 是否冲突",
-    "  |cffffd100/mui dev|r        元素探测面板（256×256）：列出目标窗体包含的框体/贴图，点行复制名字去接线",
-    "  |cffffd100/mui dig|r        枚举指针下的窗体：先把鼠标指到目标窗口上，再输入这条命令（全量存 MonetUIDB.devProbeReport）",
     "  |cffffd100/mui chat status|r 聊天条状态：当前频道 / 自定义频道数 / 发送锁定状态（不打印输入内容）",
     "  |cffffd100/mui perf [reset|diag|mem]|r 调度器总账：订阅数 / 逐路耗时排序 / 失败计数 + 外部驱动账 + Lua 内存 + 当前被暂停的轮询框；带 reset 先清零再计时，带 diag 打调试能力自检，带 mem 只打内存分解（AddOnMemoryUsage + 框/region/Backdrop 普查）；`mem probe [N]` 实测一个九宫格底衬实占多少字节（账本 MonetUIDB.perfReport）",
     "  |cffffd100/mui skins closes|r 关闭按钮换皮覆盖面：按图集全量扫，已换皮/仍是暴雪原样/读不出三档（closeReport）",
@@ -513,14 +511,6 @@ function M:Handle(message)
             return true
         end
         ns:Print("用法：/mui chat status")
-
-    elseif command == "dev" or command == "dig" then
-        local probe = ns:GetModule("DevProbe")
-        if probe and type(probe.HandleCommand) == "function" then
-            probe:HandleCommand(command == "dig" and "dig" or "")
-        else
-            ns:DevPrint("DevProbe 模块没加载：检查 Modules/Tools/Tools.xml 里有没有 DevProbe.lua。")
-        end
     end
 
     return true

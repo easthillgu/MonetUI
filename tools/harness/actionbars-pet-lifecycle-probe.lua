@@ -212,7 +212,6 @@ Load("Modules/ActionBars/ActionBars.lua")
 for _, file in ipairs({
     "Modules/ActionBars/Button.lua",
     "Modules/ActionBars/Layout.lua",  -- 最先：其它子文件在加载期接走 AB.PositionBar 等
-    "Modules/ActionBars/Probes.lua",
     "Modules/ActionBars/Bindings.lua",
     "Modules/ActionBars/Range.lua",
     "Modules/ActionBars/Hotkey.lua",

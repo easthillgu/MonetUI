@@ -550,20 +550,6 @@ function Init:AlignChatBottom(force)
     db.chatAligned = true
     db.layoutSeed = seed
     self.lastAlign = "已另存并激活布局 " .. name
-
-    if _G.C_Timer and _G.C_Timer.After then
-        _G.C_Timer.After(0, function()
-            local g = self:Geometry()
-            if g.chatBottom and g.barBottom and math.abs(g.chatBottom - g.barBottom) <= 2 then
-                ns:DevPrint(string.format("启动设置：聊天框底边已与动作条对齐（%.0f / %.0f）。",
-                    g.chatBottom, g.barBottom))
-            else
-                ns:DevPrint(string.format(
-                    "启动设置：布局 %s 已激活，但本帧聊天框底边 %.0f / 动作条 %.0f；/reload 后再用 /mui init status 复核。",
-                    name, g.chatBottom or -1, g.barBottom or -1))
-            end
-        end)
-    end
     return true, self.lastAlign
 end
 

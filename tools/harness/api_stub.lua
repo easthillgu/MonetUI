@@ -2891,6 +2891,8 @@ function ApiStub.New(config)
     rawsetenv("UnitAlternatePowerCounterInfo", function() return nil end)
     rawsetenv("UnitHealthPercent", function(unit, useConstant, scaleTo)
         if api.world.secrets then return api.Secret("number") end
+        -- 真实 API 无曲线返回 0..1；传 ScaleTo100 曲线返回 0..100。
+        if scaleTo == nil then return 1 end
         return 100
     end)
     rawsetenv("CurveConstants", { ScaleTo100 = 100, ScaleTo255 = 255 })

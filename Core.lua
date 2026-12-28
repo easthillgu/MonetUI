@@ -101,7 +101,6 @@ local DEFAULTS = {
         iconSize       = 44,   -- Andromeda Bag.SlotSize
         gap            = 3,    -- Andromeda Bag.Spacing
         columns        = 10,
-        windowsPerRow  = 1,
         showReagentBag = true,
         showBank       = true,
         -- 「剩余空间」标题行右侧显示货币（复用 InfoBar 的自定义监控清单）。
@@ -165,9 +164,8 @@ local DEFAULTS = {
     unitFrames = {
         hideBlizzard = true,
         frameSize    = "large",
-        -- 1px Monet border, then the gap Andromeda keeps between its health and power bars (its C.MULT, ~1px at 1440p).
+        -- 1px Monet border (Andromeda also keeps a ~1px gap between health and power bars, its C.MULT).
         border = 1,
-        split  = 1,
         threatGlow = true,
         hoverGlow  = true,
         textColorByPercent = true,
@@ -176,6 +174,11 @@ local DEFAULTS = {
         -- 只画在条高 ≥10px 的血条上 —— 单位框 6px（大框架）仍不画，小队 18 / 团队 24 / 首领 16 画；
         -- 姓名板不接（4px 条，Nameplates 不调 Widget:BarTicks）。开关同时管单位 / 小队 / 团队 / 首领框。
         healthTicks = true,
+        -- 血条配色风格（参考 Andromeda HealthColorStyle）：monet = 沿用下方逐组 fillColor / lostColor；
+        -- opaque-dark / opaque-class / opaque-gradient = 不透明三档；
+        -- transparent-class / transparent-gradient = 反色透明两档（当前血量半透明暗色，损失部分职业色 / 血量渐变）。
+        -- 风格是覆盖计算、不改写逐组存档，切回 monet 立即恢复原有配色。
+        healthStyle = "monet",
         powerColor = "class",
         classPower       = true,
         classPowerHeight = 3,
@@ -191,13 +194,17 @@ local DEFAULTS = {
         targetAuraGap   = 22,
         player = { fillColor = "inverse", lostColor = "weave",
                    point = "CENTER", relativeTo = "UIParent", relativePoint = "CENTER", x = 0,    y = -180 },
-        target = { fillColor = "class", lostColor = "weave",
+        -- **默认全部走反相色逻辑**（与小队 / 团队 / 首领框同一套：反相填充 + 暗织纹空槽）。
+        -- 目标 / 焦点原本是 class（职业 / 阵营色），2026-12-27 按作者口径统一成反相 ——
+        -- 敌我信号改由「血条配色风格 → 职业 / 阵营色」档或逐组下拉提供。
+        -- 颜色规则整体对齐 Andromeda：血条颜色只由「风格档 + 单位类型」决定，低血量不转红。
+        target = { fillColor = "inverse", lostColor = "weave",
                    point = "LEFT",   relativeTo = "player",   relativePoint = "RIGHT",  x = 40,   y = 40 },
         targettarget = { fillColor = "inverse", lostColor = "weave",
                    point = "LEFT",   relativeTo = "target",   relativePoint = "RIGHT",  x = 6,    y = 0 },
         pet    = { fillColor = "inverse", lostColor = "weave",
                    point = "RIGHT",  relativeTo = "player",   relativePoint = "LEFT",   x = -6,   y = 0 },
-        focus  = { fillColor = "class", lostColor = "weave",
+        focus  = { fillColor = "inverse", lostColor = "weave",
                    point = "RIGHT",  relativeTo = "player",   relativePoint = "LEFT",   x = -100, y = -40 },
     },
     -- 小队 / 团队框架（Modules/UnitFrames/Groups.lua）：暴雪安全头 + Monet 皮肤，位置交给 Utils/Mover.lua。
@@ -236,19 +243,6 @@ local DEFAULTS = {
             point = "RIGHT", relativeTo = "MonetUIMinimapPanel", relativePoint = "LEFT", x = -14, y = 0,
             fallback = { point = "CENTER", relativePoint = "CENTER", x = -300, y = 0 },
         },
-    },
-    -- 首领框架（Modules/UnitFrames/BossFrames.lua）：安全按钮 + visibility 驱动，
-    -- 风格与团队框同源；hideBlizzard 压制暴雪的 BossTargetFrameContainer。
-    bossFrames = {
-        enabled    = true,
-        hideBlizzard = true,
-        width      = 180,
-        health     = 20,
-        power      = 4,
-        spacing    = 2,
-        healthText = "none",
-        showCast   = true,
-        point = "RIGHT", relativeTo = "UIParent", relativePoint = "RIGHT", x = -200, y = -100,
     },
     -- Blizzard's bottom chrome is re-parented off screen, not destroyed, so the buttons keep working for keybinds.
     -- ownBars: MonetUI draws its own 1..8 bars on LibActionButton-1.0 (Modules/ActionBars) and parks Blizzard's bars; with it off only hideBlizzard can still hide them.  First-run layout lives in BAR_DEFS, positions holds a per-bar override.
@@ -291,7 +285,6 @@ local DEFAULTS = {
         showPercent  = true,
         -- 姓名板右侧显示暴雪团队标记（机密索引直接交给 SetSpriteSheetCell，战斗中不失效）。
         showRaidIcon = true,
-        truncate     = true,
         nameLength   = 16,
 
         showCast     = true,
@@ -692,21 +685,16 @@ end
 --- 已退役的设置键：模块删了，老存档里还躺着 —— 登录后第一次取 db 时就清掉，别让死数据常驻。
 -- 只列**确定没有任何代码再读**的顶层键。`mover` / `share` 这类"不在 DEFAULTS 里的活键"绝不能写进来。
 -- 想加一条：先确认全仓 grep 不到读取点，再写进这张表，并在提交信息里写理由。
-local RETIRED_KEYS = { shifter = true }
+local RETIRED_KEYS = { shifter = true, bossFrames = true }
 
 local purgedRetired = false
 local function PurgeRetired(db)
     if purgedRetired or type(db) ~= "table" then return end
     purgedRetired = true
-    local removed
     for key in pairs(RETIRED_KEYS) do
         if db[key] ~= nil then
             db[key] = nil
-            removed = removed and (removed .. " " .. key) or key
         end
-    end
-    if removed and type(ns.DevPrint) == "function" then
-        ns:DevPrint("已从存档清掉退役的设置：" .. removed .. "。")
     end
 end
 
@@ -1207,11 +1195,6 @@ function ns:StartModules()
         end
     end
     stats.loaded, stats.disabled = count, off
-    -- 分母只算"开着要加载"的模块，否则玩家关掉一个模块时显示「已加载 19/20」像出故障；
-    -- 真没初始化起来的模块仍会让两数不等，那才是故障。
-    local tail = off > 0 and string.format("（另 %d 个已在设置中关闭）", off) or ""
-    local time = stats.total and string.format("，模块初始化 %.1fms", stats.total) or ""
-    self:DevPrint(string.format("已加载 %d/%d 个模块%s%s。", count, #moduleOrder - off, time, tail))
 end
 
 --- `/mui init status` 的启动耗时段：总耗时 + 最贵的几个模块。
@@ -1416,7 +1399,6 @@ local function ApplyAutoScale()
     local height = ns.Media:ScreenHeight()
     local presets = height and ns.Media.scalePresets[height]
     if not presets then
-        ns:DevPrint(string.format("UI 缩放：%s 高度不在固定表里，保持游戏自己的设置。", tostring(height)))
         return false
     end
 
@@ -1425,7 +1407,6 @@ local function ApplyAutoScale()
     if applied and current and math.abs(current - applied) > 0.0001 then
         -- The player moved the game's own slider: hands off from now on.
         theme.uiScaleMode = "game"
-        ns:DevPrint("UI 缩放：检测到你自己改过缩放，MonetUI 交还控制权（/mui scale 看当前值）。")
         return false
     end
 
@@ -1442,15 +1423,11 @@ local function ApplyAutoScale()
         if after and math.abs(after - candidate.scale) < 0.0001 then
             theme.uiScaleApplied = candidate.scale
             applyingScale = false
-            ns:DevPrint(string.format("UI 缩放：按 %d 高度固定为 %.4f（1 UI 单位 = %d 物理像素）。",
-                height, candidate.scale, candidate.pixels))
             return true
         end
         -- Clamped away (the client's UI-scale slider stops at 0.65): try the next candidate.
     end
     applyingScale = false
-
-    ns:DevPrint("UI 缩放：这个客户端不接受固定值（/mui scale 看当前值）。")
     return false
 end
 
@@ -1461,7 +1438,6 @@ end
 local DEV_COMMANDS = {
     scale = true, blocks = true, restrict = true, colors = true, lost = true,
     compat = true, perf = true, report = true, devtools = true,
-    dev = true, dig = true,
 }
 local DEV_SUBCOMMANDS = {
     skins       = { diagnose=true, diag=true, probe=true, layers=true, templates=true,
@@ -1865,12 +1841,8 @@ ns.EventBus:Register("PLAYER_LOGIN", function()
         local bootDone = BootMs()
         if ns.BootStats and bootAt and bootDone then ns.BootStats.boot = bootDone - bootAt end
 
-        ns:Print(string.format("v%s%s 已加载。MonetColor: %s。输入 |cffffd100/mui|r 打开配置。",
-            ns.version, ns.dev and " |cffffa940[DEV]|r" or "",
-            ns:HasMonetColor() and "|cff00ff00已接入|r" or "|cffff6b6b未找到（使用内置调色板）|r"))
         -- 内存归因的起点：从这里往后涨的量才是"运行期增长"（`/mui perf` 会打这条差值）。
         ns.bootMem = collectgarbage and collectgarbage("count") or nil
-        ns:DevPrint("客户端：" .. ns:ClientIdentity())
     end
 
     if ns.Init and type(ns.Init.Run) == "function" then

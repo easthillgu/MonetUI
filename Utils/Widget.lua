@@ -1713,6 +1713,17 @@ end
 -- 由 Widget:Bar 建出来的条：true = 剖面自动跟着高度走；字符串 = 调用方显式指定的材质。弱键。
 local barFill = setmetatable({}, { __mode = "k" })
 
+--- 空槽只占"损失部分"：从填充条右缘到条右端（oUF/Andromeda 的 bg 锚法）。
+--- 全宽空槽 + 半透明填充会让当前血量那一段也透出空槽色，整条糊成一片；锚到填充条后
+--- 满血时空槽宽 0、掉血时才露出，当前血量下面就是条底。填充贴图被 SyncBarFill 换过要重锚一次。
+local function AnchorLostBG(bar, lost)
+    local fill = bar and bar.GetStatusBarTexture and bar:GetStatusBarTexture()
+    if not fill then return end
+    lost:ClearAllPoints()
+    lost:SetPoint("TOPLEFT", fill, "TOPRIGHT")
+    lost:SetPoint("BOTTOMRIGHT", bar)
+end
+
 --- 按条**当前**高度重选剖面；只对 Widget:Bar 建出来、且没显式指定材质的条生效（触发点是 Widget:Size / Height，
 --- 条可以是"先建、后定高"的）。只按创建时的高度选，1px 的条会拿到"粗条"那张剖面（只采样到最顶一行）；
 --- 用裸 SetHeight 改高的条接不到这一步。能量条显式给了扁平材质，不走这里。
@@ -1725,6 +1736,11 @@ function Widget:SyncBarFill(bar, height)
     if Marked(bar, "fillKey") == key then return end
     Mark(bar, "fillKey", key)
     bar:SetStatusBarTexture(Media:Texture(key))
+    -- 换贴图会丢顶点色 / 渐变：作废统一上色的 styleGradient 幂等键，下一次上色才会重新叠。
+    Mark(bar, "styleGradient", nil)
+    -- 换贴图可能换掉 statusbar texture 对象，空槽锚点要跟着重贴（幂等，只在换档那一趟）。
+    local lost = Marked(bar, "lostBG")
+    if lost then AnchorLostBG(bar, lost) end
 end
 
 --- 建一条状态条。textureKey **不传**时按条高自动选剖面（细条 / 常规，两张都已烤进贴图），
@@ -1756,8 +1772,13 @@ end
 --- @return the just-created "lost health" underlay texture
 function Widget:LostBarBG(bar, r, g, b, subLevel)
     local lost = bar:CreateTexture(nil, "BACKGROUND", nil, subLevel)
-    lost:SetAllPoints(bar)
+    -- 白纯色 texel 是顶点色的载体：没贴图的 Texture 不绘制，只 SetVertexColor 时改色完全不显示
+    -- （12-27 实机判例：反色透明档把职业色写进 healthLost，画面上仍是暗底）。
+    -- 用白色而不是把颜色烧进 texel，后续 LostColorFor / 死亡灰化 / 风格覆盖都能继续改顶点色。
+    lost:SetColorTexture(1, 1, 1, 1)
     lost:SetVertexColor(r, g, b, 1)
+    AnchorLostBG(bar, lost)
+    Mark(bar, "lostBG", lost)
     return lost
 end
 

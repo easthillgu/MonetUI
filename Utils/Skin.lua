@@ -509,7 +509,11 @@ function Skin:BrightenDarkText(frame, depth)
                     local hi = math.max(r, g, b)
                     if hi < 0.5 and (hi - math.min(r, g, b)) < 0.18 then
                         local okX, txt = pcall(function() return reg:GetText() end)
-                        local key = (okX and type(txt) == "string" and txt:find("^等级")) and "neutral" or "bright"
+                        -- 受限窗口里 GetText 可能是机密串：先过 CanRead 再 find（否则直接抛）。
+                        local sk = ns.Secrets
+                        local readable = okX and type(txt) == "string"
+                            and not (sk and type(sk.CanRead) == "function" and not sk.CanRead(txt))
+                        local key = (readable and txt:find("^等级")) and "neutral" or "bright"
                         local nr, ng, nb = Widget:PaletteColor(key)
                         if nr then
                             local okA, a = pcall(function() return reg:GetTextAlpha() end)
@@ -530,11 +534,19 @@ end
 --- 按**几何**认领（宽 ≥ 窗宽 55%、顶边贴窗口顶 26px 内），不按文本猜；锚点写入受保护框在战斗里会被拒 ⇒ 只做非战斗。
 function Skin:AdoptTopTitle(frame)
     if not frame or type(frame.GetRegions) ~= "function" then return nil end
+    -- 战斗中/受限窗口里 GetText / 几何会返回机密值（type 仍为 string / number）：先问 CanRead，
+    -- 机密值不能做任何比较（12-27 实机 `Skin.lua:547 attempt to compare local 'txt' (a secret string value)`）。
+    local secrets = ns.Secrets
+    local function Readable(v, wantType)
+        if type(v) ~= wantType then return false end
+        if secrets and type(secrets.CanRead) == "function" and not secrets.CanRead(v) then return false end
+        return true
+    end
     local fs = Marked(frame, "topTitle")
     if not fs or not fs.GetTop then
         local fTop = select(2, pcall(function() return frame:GetTop() end))
         local fW = select(2, pcall(function() return frame:GetWidth() end))
-        if type(fTop) ~= "number" or type(fW) ~= "number" then return nil end
+        if not Readable(fTop, "number") or not Readable(fW, "number") then return nil end
         local best, bestW = nil, 0
         local function scan(o, depth)
             if depth > 4 then return end
@@ -544,8 +556,10 @@ function Skin:AdoptTopTitle(frame)
                     local okX, txt = pcall(function() return reg:GetText() end)
                     local okW, w = pcall(function() return reg:GetWidth() end)
                     local okTop, top = pcall(function() return reg:GetTop() end)
-                    if okX and txt and txt ~= "" and okW and okTop and w and w >= fW * 0.55
-                        and top and top <= fTop + 2 and top >= fTop - 26 then
+                    local textOk = okX and Readable(txt, "string") and txt ~= ""
+                    local geomOk = okW and okTop and Readable(w, "number") and Readable(top, "number")
+                    if textOk and geomOk and w >= fW * 0.55
+                        and top <= fTop + 2 and top >= fTop - 26 then
                         if w > bestW then best, bestW = reg, w end
                     end
                 end
@@ -563,7 +577,7 @@ function Skin:AdoptTopTitle(frame)
         local fW = select(2, pcall(function() return frame:GetWidth() end))
         pcall(fs.ClearAllPoints, fs)
         pcall(fs.SetPoint, fs, "TOPLEFT", frame, "TOPLEFT", 18, -5)
-        if type(fW) == "number" then pcall(fs.SetWidth, fs, fW - 36) end
+        if Readable(fW, "number") then pcall(fs.SetWidth, fs, fW - 36) end
         pcall(fs.SetJustifyH, fs, "LEFT")
     end
     return fs

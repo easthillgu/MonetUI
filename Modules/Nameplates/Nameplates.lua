@@ -171,7 +171,6 @@ local CVAR_SETTINGS = {
 --- 每个 CVar 一行账，`/mui nameplates probe cvar` 读的就是它：`WriteCVar` 不再吞 pcall 结果，
 --- 8 个 `nameplateShow*` 任一写不进去都会记账（否则设置长期空转、一行红字都不响）。
 local cvarLedger = {}
-local cvarWarned = {}
 
 local function Text(value)
     -- 从游戏拿来的值要进字符串（concat / format）之前必须再过一次机密判断：`type()` 判不出来。
@@ -207,31 +206,10 @@ local function CVarRecord(cvar)
     return rec
 end
 
---- 同一个 CVar 只记一条；**打印改聚合**（FlushCVarNotes）：1.60 实测一次登录就印出
---- `nameplateShowEnemyMinus / nameplateShowEnemyTotems / nameplateMaxDistance` 三条
---- "空转"，玩家看到的是"这插件一开机就抱怨三件事"。信息要留，但一条说完。
-local cvarNotes = {}
+--- 同一个 CVar 只记一条（细账 /mui nameplates cvars 随时能重看）。
 local function CVarFlag(cvar, note)
     local rec = CVarRecord(cvar)
     rec.note = note
-    if not cvarWarned[cvar] then
-        cvarWarned[cvar] = true
-        cvarNotes[#cvarNotes + 1] = cvar
-    end
-end
-
---- 一轮批量写入结束后统一提示（没有受阻项就一个字都不印）。
-local function FlushCVarNotes()
-    local n = #cvarNotes
-    if n == 0 then return end
-    local names = table.concat(cvarNotes, "、")
-    -- 上限：只列前 3 个名字，其余给数量（聊天框一行装不下 8 个 CVar 名）
-    if n > 3 then
-        names = table.concat(cvarNotes, "、", 1, 3) .. (" 等 %d 项"):format(n)
-    end
-    ns:DevPrint(("|cffffa940姓名板有 %d 项设置客户端不让插件改（isSecure）：%s|r —— "
-        .. "需要生效请在暴雪自己的设置里调；细账 /mui nameplates cvars"):format(n, names))
-    cvarNotes = {}
 end
 
 --- @return boolean 写进去了 / 本来就是那个值
@@ -298,7 +276,6 @@ function M:ApplyCVars()
     WriteCVar("nameplateShowFriendlyTotems", OnOff(Setting("showTotems")))
     WriteCVar("nameplateShowSelf",          Setting("showSelf") and "1" or "0")
     WriteCVar("nameplateMaxDistance",       tostring(Setting("viewDistance") or 40))
-    FlushCVarNotes()
 end
 
 function M:RestoreCVars()

@@ -28,15 +28,19 @@ local M = assert(run())
 M.PrintHelp()
 
 -- P3.6 之前的 16 行原文（接收命令本体字符串，不含 ns:Print 包装）
--- 2026-12-09 C2：/mui find 插在 config 之后（第 3 行），共 18 行。
+-- 2026-12-28：按当前 RegisterCommand / RegisterHelp 注册序同步（24 行，含 undo / share 直达 / blizzard align / 小队框诊断）。
 local EXPECT = {
     "命令：",
-    "  |cffffd100/mui|r            打开配置面板",
+    "  |cffffd100/mui|r            打开配置面板（/mui config share 直达导出·导入）",
     "  |cffffd100/mui find|r       跨页查找设置项（可带关键字）",
     "  |cffffd100/mui status|r     显示模块与主题状态",
     "  |cffffd100/mui unlock / lock|r  临时解锁 / 锁定框架位置（默认锁着，防止左键误拖；摆完记得锁回去）",
+    "  |cffffd100/mui undo [框名]|r  撤销上一次拖动（不带名字 = 退回所有还有快照的框）",
     "  |cffffd100/mui init status|r  启动前置设置：基线 / 聊天框与动作条底边 / 布局状态",
     "  |cffffd100/mui init run|r     强制重跑一次聊天框对齐（会另存编辑模式布局）",
+    "  |cffffd100/mui blizzard align|r  把冷却管理器四个视图按玩家框位置摆一次（不常驻锚定）",
+    "  |cffffd100/mui blizzard align meter|r  同上，另外把伤害统计框也摆一次",
+    "  |cffffd100/mui blizzard align all|r    四个冷却视图 + 伤害统计一起摆",
     "  |cffffd100/mui theme|r      重算当前区域配色并重涂（mapID 查表，不采像素）",
     "  |cffffd100/mui enable|r     启用本体",
     "  |cffffd100/mui disable|r    禁用本体（需 /reload）",
@@ -46,6 +50,8 @@ local EXPECT = {
     "  |cffffd100/mui bags currency on|off|icons on|off|r 「剩余空间」标题行货币显示",
     "  |cffffd100/mui groupframes minimap|r 只把团队框贴回小地图左侧（间隔 14、垂直居中；小队保持原位）",
     "  |cffffd100/mui groupframes defaults|r 恢复默认位置：小队回屏幕原位，团队贴小地图",
+    "  |cffffd100/mui groupframes auras|r 团队框的光环 / 确认 / 标记现在显示成什么样（逐人列出）",
+    "  |cffffd100/mui groupframes mouse|r 鼠标错乱现场：被藏的暴雪框吃不吃鼠标 + 提示框锚点/owner 账本",
     "  |cffffd100/mui whatsnew|r  重看本版要点；/mui tweaks 看控制台优化",
     "  |cffffd100/mui reset|r      恢复默认设置（需 /reload）",
 }

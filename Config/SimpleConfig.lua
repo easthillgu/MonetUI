@@ -145,8 +145,8 @@ local function HLine(parent, opts)
 end
 
 -- 模块管理页的分组与中文名从 Utils/ModuleDefs.lua 生成（Core 的默认开关也是那张表投影的）。
--- 只收 group+label 齐全的条目：没有这两样的是专属开关模块（BossFrames/GroupFrames）或
--- 开发版探针（DevTools/Report/DevProbe），它们不进通用开关页。顺序 = ModuleDefs 里的顺序。
+-- 只收 group+label 齐全的条目：没有这两样的是专属开关模块（GroupFrames）或
+-- 开发版探针（DevTools/Report），它们不进通用开关页。顺序 = ModuleDefs 里的顺序。
 local MODULE_GROUPS, MODULE_LABEL = {}, {}
 do
     local byCaption = {}
