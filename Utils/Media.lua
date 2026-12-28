@@ -35,7 +35,7 @@ Media.font = {
     icon     = ASSET .. "Fonts\\MonetIcons.ttf",
 }
 
--- 图标名字 → 图标字体码位（PUA U+E001..U+E010，直接写 UTF-8 字节避免源码里出现不可见字符）。
+-- 图标名字 → 图标字体码位（PUA U+E001..U+E012，直接写 UTF-8 字节避免源码里出现不可见字符）。
 Media.iconGlyph = {
     close         = "\238\128\129",
     maximize      = "\238\128\130",
@@ -53,14 +53,16 @@ Media.iconGlyph = {
     panel_toggle  = "\238\128\142",
     check         = "\238\128\143",
     radio         = "\238\128\144",
+    chevron_lt_minus = "\238\128\145",
+    chevron_rt_plus  = "\238\128\146",
 }
--- 语义别名：收起 / 展开复用上下 V 形，方向键名字按语义取。
-Media.iconGlyph.collapse = Media.iconGlyph.chevron_up
-Media.iconGlyph.expand   = Media.iconGlyph.chevron_down
-Media.iconGlyph.up       = Media.iconGlyph.tri_up
-Media.iconGlyph.down     = Media.iconGlyph.tri_down
-Media.iconGlyph.left     = Media.iconGlyph.tri_left
-Media.iconGlyph.right    = Media.iconGlyph.tri_right
+-- 语义别名：收起 / 展开 = 左折线带 - / 右折线带 +；四向方向统一走折线 V，实心三角只保留显式 tri_* 名字。
+Media.iconGlyph.collapse = Media.iconGlyph.chevron_lt_minus
+Media.iconGlyph.expand   = Media.iconGlyph.chevron_rt_plus
+Media.iconGlyph.up       = Media.iconGlyph.chevron_up
+Media.iconGlyph.down     = Media.iconGlyph.chevron_down
+Media.iconGlyph.left     = Media.iconGlyph.chevron_left
+Media.iconGlyph.right    = Media.iconGlyph.chevron_right
 
 --- 图标名字 → 字体字符串（nil = 不认识的 name）。
 function Media:GlyphText(name)

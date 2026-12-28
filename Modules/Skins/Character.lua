@@ -384,21 +384,19 @@ end
 
 -- 右栏开关（`CharacterFrame.RightPaneToggleButton`，22×22）的方向箭头：本 build 上那支 file 贴图
 --- 读出来是空白的（按钮在、框里什么都没有），而且 `UpdateRightPaneToggleButton` 每趟还 `SetTexture`
---- 换向 —— 跟它抢那张图没意义（下一趟就被顶回）。改成自己画一支：零材质顶点三角（Widget:Shape），
---- 方向由 `Widget:Arrow` 改画形状（up/down/left/right），方向读右栏自己的显隐。
+--- 换向 —— 跟它抢那张图没意义（下一趟就被顶回）。改成 MonetIcons 字形：折叠 = 左折线 + 减号，
+--- 展开 = 右折线 + 加号（与翻页钮同一套折线轮廓）。方向读右栏自己的显隐。
 --- 暴雪那张图整张让位（`opts.ownArrow`），否则两份箭头会叠在一起。
-local RIGHT_ARROW_SIZE = 10
+local RIGHT_ARROW_SIZE = 16
 
 local function StyleRightPaneArrow(toggle, host)
     if not toggle then return end
 
     local arrow = ns:Marked(toggle, "rightPaneArrow")
     if not arrow then
-        arrow = toggle:CreateTexture(nil, "OVERLAY")
+        arrow = Widget:IconGlyph(toggle, "collapse", RIGHT_ARROW_SIZE, "edge")
         if not arrow then return end
-        arrow:SetSize(RIGHT_ARROW_SIZE, RIGHT_ARROW_SIZE)
         arrow:SetPoint("CENTER", toggle, "CENTER", 0, 0)
-        Widget:Shape(arrow, "up", { span = 0.9 })
         ns:Mark(toggle, "rightPaneArrow", arrow)
         -- 右栏显隐一变就当拍翻向：`RightPaneHost` 不是受保护框，钩它的 OnShow/OnHide 只读显隐。
         if host and type(host.HookScript) == "function" then
@@ -408,17 +406,14 @@ local function StyleRightPaneArrow(toggle, host)
         end
     end
 
-    -- 每趟重染：主题换色跟得上（2 秒轮询的频率，够用，不用另挂 OnTheme 记账）。
-    local r, g, b = Widget:PaletteColor("edge")
-    if r then pcall(arrow.SetVertexColor, arrow, r, g, b, 1) end
-
     local shown = false
     if host and type(host.IsShown) == "function" then
         local okS, v = pcall(host.IsShown, host)
         shown = (okS and v) and true or false
     end
-    -- 右栏展开 ⇒ 指右（点了往右收）；收起 ⇒ 指左（点了拉回来）。
-    pcall(Widget.Arrow, Widget, arrow, shown and "right" or "left")
+    -- 右栏展开 ⇒ 显示「折叠」左箭头带 -；收起 ⇒ 显示「展开」右箭头带 +。
+    local text = Media:GlyphText(shown and "collapse" or "expand")
+    if text and arrow.SetText then pcall(arrow.SetText, arrow, text) end
 end
 
 local function StyleDisclosureRows()

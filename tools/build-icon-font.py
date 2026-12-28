@@ -15,7 +15,7 @@ Codepoints (Private Use Area):
   E004 chevron_up   E005 chevron_dn   E006 chevron_lt   E007 chevron_rt
   E008 tri_up       E009 tri_down     E00A tri_left     E00B tri_right
   E00C plus         E00D minus        E00E panel_toggle
-  E00F check        E010 radio
+  E00F check        E010 radio        E011 chevron_lt_minus  E012 chevron_rt_plus
 
 Run:  python tools/build-icon-font.py
 Dependency (dev only): fonttools  (pip install fonttools)
@@ -53,6 +53,8 @@ CMAP = {
     "icon_panel_toggle": 0xE00E,
     "icon_check":        0xE00F,
     "icon_radio":        0xE010,
+    "icon_chevron_lt_minus": 0xE011,
+    "icon_chevron_rt_plus":  0xE012,
 }
 
 
@@ -156,6 +158,19 @@ def draw_chevron(pen, transform):
     add_poly(pen, stroke_poly([transform(p) for p in CHEV_UP]))
 
 
+def draw_chevron_lt_minus(pen):
+    # 左 V 形折线 + 内侧减号：折叠按钮；符号比折线本身加粗一档，避免小按钮上糊成一点。
+    add_poly(pen, stroke_poly([(42, 46), (24, 32), (42, 18)]))
+    add_poly(pen, stroke_poly([(31, 32), (41, 32)], h=2.2))
+
+
+def draw_chevron_rt_plus(pen):
+    # 右 V 形折线 + 内侧加号：展开按钮（与左箭头镜像，整体光学居中）。
+    add_poly(pen, stroke_poly([(22, 18), (40, 32), (22, 46)]))
+    add_poly(pen, stroke_poly([(23, 32), (33, 32)], h=2.2))
+    add_poly(pen, stroke_poly([(28, 27), (28, 37)], h=2.2))
+
+
 def tri_points(direction):
     # filled triangle, centred, 22u wide / 22u tall on the 64px grid
     pts = [(32, 21), (43, 43), (21, 43)]
@@ -218,6 +233,8 @@ DRAW = {
     "icon_panel_toggle": draw_panel_toggle,
     "icon_check": draw_check,
     "icon_radio": draw_radio,
+    "icon_chevron_lt_minus": draw_chevron_lt_minus,
+    "icon_chevron_rt_plus": draw_chevron_rt_plus,
 }
 
 

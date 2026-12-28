@@ -835,33 +835,19 @@ function Skin:SpellbookPageArrows(root)
     for i = 1, math.min(2, #hits) do
         local btn = hits[i].btn
         local dir = hits[i].dir or ((i == 1) and "left" or "right")
-        local own = Marked(btn, "pageArrow")
         local okR, regs = pcall(function() return { btn:GetRegions() } end)
         if okR and type(regs) == "table" then
             for j = 1, #regs do
                 local reg = regs[j]
-                -- 我们自己的箭头（带 art 标记）与功能图标豁免，别每趟压掉。
-                if reg ~= own and not Marked(reg, "art") and IsTexture(reg)
+                -- 功能图标与自建字形豁免；FontString 不是 Texture，不会被这里压掉。
+                if not Marked(reg, "art") and IsTexture(reg)
                     and not ArtIdentity(reg) and not IsContentIcon(reg) then
                     self:FadeHold(reg)
                 end
             end
         end
-        if not own then
-            local okA, our = pcall(btn.CreateTexture, btn, nil, "ARTWORK", nil, 2)
-            if okA and our then
-                local s = 18
-                our:SetSize(s, s)
-                our:SetPoint("CENTER")
-                Widget:Shape(our, "up", { span = 0.9 })
-                Widget:Arrow(our, dir)
-                local r, g, b = Color:GetBorder()
-                our:SetVertexColor(r, g, b)
-                Mark(our, "art", true)
-                Mark(btn, "pageArrow", our)
-                self:Track(our)
-            end
-        end
+        -- 与商人/任务文本翻页钮共用同一套 MonetIcons 折线字形（left/right = chevron_left/right）。
+        self:PageArrow(btn, dir)
     end
 end
 
@@ -2063,32 +2049,19 @@ function Skin:Stepper(button)
     end
     local dir = key and STEPPER_ATLAS_DIR[key]
     if not dir then return false end
-
+    -- 步进钮是 18×16 这种非正方形，用统一折线字形：字号按短边折算，保持与翻页箭头的空心 V 形一致。
+    local s = math.min(button:GetWidth() or 16, button:GetHeight() or 16)
+    local px = math.clamp(math.round(s * 1.3), 12, 22)
+    local glyph = Widget:IconGlyph(button, "chevron_" .. dir, px, "border")
+    if not glyph then return false end
     Mark(button, "scrollArrow", true)
+    glyph:SetPoint("CENTER", button, "CENTER", 0, 0)
+    Mark(button, "scrollArrowGlyph", glyph)
+
     -- 压原图 + 它自己的 hover 高亮层（Overlay）：两层都是暴雪的图。
     self:Fade(tex)
     if button.Overlay and type(button.Overlay.SetAlpha) == "function" then
         self:Fade(button.Overlay)
-    end
-
-    -- 步进钮是 18×16 这种非正方形，直接 SetAllPoints 会把 V 形拉宽 —— 取短边摆正方形。
-    local s = math.min(button:GetWidth() or 16, button:GetHeight() or 16)
-    local our = button:CreateTexture(nil, "ARTWORK", nil, 2)
-    our:SetSize(s, s)
-    our:SetPoint("CENTER")
-    Widget:Shape(our, "up", { span = 0.9 })
-    Widget:Arrow(our, dir)
-    -- 我们自己的这张必须打上 `art` 标记：认脸（probeArt / arrows 探针）只信标记与字符串路径，而我们的 BLP 加载后 GetTexture() 回的是**数字 ID**（11-05 实测 -1627）—— 不打标记就会被判成"无我们的图"，明明补好了却查不出来（#44/#45 最后这层就是这个）。
-    Mark(our, "art", true)
-    local r, g, b = Color:GetBorder()
-    if r then our:SetVertexColor(r, g, b) end
-    if not Marked(button, "arrowTint") then
-        Mark(button, "arrowTint", true)
-        self:Record(function() self:ClearTintersFor(our) end)
-        self:OnTheme(function()
-            local nr, ng, nb = Color:GetBorder()
-            if nr then our:SetVertexColor(nr, ng, nb) end
-        end, our)
     end
     return true
 end
@@ -2868,23 +2841,18 @@ function Skin:ScrollArrowButton(button)
             local ok, atlas = pcall(reg.GetAtlas, reg)
             local dir = ok and atlas and SCROLL_ARROW_ATLAS[atlas]
             if dir then
+                -- 与 `Skin:Stepper` / 翻页钮同一套 MonetIcons 折线箭头，不再画实心顶点三角。
+                local s = math.min(button:GetWidth() or 16, button:GetHeight() or 16)
+                local px = math.clamp(math.round(s * 1.3), 12, 22)
+                local glyph = Widget:IconGlyph(button, "chevron_" .. dir, px, "border")
+                if not glyph then return false end
+                glyph:SetPoint("CENTER", button, "CENTER", 0, 0)
                 Mark(button, "scrollArrow", true)
+                Mark(button, "scrollArrowGlyph", glyph)
                 -- ① 藏掉暴雪 atlas（它每次滚动会重设贴图，但 alpha 由驱动持续压回 0）
                 pcall(reg.SetAlpha, reg, 0)
                 arrowRegions[reg] = true
                 EnsureArrowDriver()
-                -- ② 我们自己的箭头：独立纹理，压在上层（一张朝上的图 + Widget:Arrow 转向）
-                -- 步进钮多是 18×16 这种非正方形，SetAllPoints 会把 V 形拉宽 —— 取短边摆正方形。
-                local s = math.min(button:GetWidth() or 16, button:GetHeight() or 16)
-                local our = button:CreateTexture(nil, "ARTWORK", nil, 2)
-                our:SetSize(s, s)
-                our:SetPoint("CENTER")
-                Widget:Shape(our, "up", { span = 0.9 })
-                Widget:Arrow(our, dir)
-                -- 我们自己的这张必须打上 `art` 标记：认脸（probeArt / arrows 探针）只信标记与字符串路径，而我们的 BLP 加载后 GetTexture() 回的是**数字 ID**（11-05 实测 -1627）—— 不打标记就会被判成"无我们的图"，明明补好了却查不出来（#44/#45 最后这层就是这个）。
-                Mark(our, "art", true)
-                local r, g, b = Color:GetBorder()
-                our:SetVertexColor(r, g, b)
                 return true
             end
         end
@@ -3202,7 +3170,7 @@ function Skin:PageArrow(button, dir)
         local h = 32
         local okH, raw = pcall(button.GetHeight, button)
         if okH and type(raw) == "number" and Secrets.CanRead(raw) and raw > 0 then h = raw end
-        local size = math.max(12, math.min(20, math.floor(h * 0.62 + 0.5)))
+        local size = math.clamp(math.round(h * 0.62), 12, 20)
         glyph = Widget:IconGlyph(button, dir, size, "border")
         if not glyph then return button end
         glyph:SetPoint("CENTER", button, "CENTER", 0, 0)
