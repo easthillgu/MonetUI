@@ -28,9 +28,9 @@ check('spellID 值级守卫（CanRead + Number，不当表键 / 不比较机密�
 check('图标走 C_Spell.GetSpellTexture，拿不到就不画',
       /C_Spell\.GetSpellTexture/.test(src) && /if not ok or texture == nil then return end/.test(src));
 check('渐隐时长 0.3s', /local FADE\s*=\s*0\.3/.test(src));
-check('每帧驱动按需挂摘 + Profile 壳进 /mui perf',
-      /Scheduler:EveryFrame/.test(src) && /Scheduler:Profile\("keyfeeder:fade"/.test(src)
-      && /Scheduler:Unregister\(driverId\)/.test(src));
+check('渐隐走统一 Fx 原生 Alpha 动画（0.3s，不再自建每帧订阅）',
+      /Fx:Alpha\(/.test(src) && /key = "keyfeeder:fade"/.test(src)
+      && /Fx:Stop\(frame, "keyfeeder:fade"\)/.test(src) && !/Scheduler:EveryFrame/.test(src));
 check('屏幕中央、自建框、不碰暴雪对象',
       /"CENTER", _G\.UIParent, "CENTER"/.test(src) && /Widget:CreateFrame/.test(src));
 check('挂进 Tools.xml', /<Script file="KeyFeeder.lua"\/>/.test(toc));
@@ -41,3 +41,4 @@ check('默认模块表 + 配置面板有开关（单一来源 ModuleDefs）',
 
 console.log('\n' + (bad === 0 ? '全部通过' : bad + ' 项未通过'));
 process.exit(bad === 0 ? 0 : 1);
+

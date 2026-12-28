@@ -174,7 +174,7 @@ function Media:SnapUnit(x)
     local n = tonumber(x)
     if not n or n == 0 then return x end
     local m = Media:Mult()
-    return m * math.floor(n / m + 0.5)
+    return m * math.round(n / m)
 end
 
 -- The pinned UI scale per common resolution: uiScale = 768 * pixelsPerUnit / screenHeight（精确值）。**但只有
@@ -369,7 +369,7 @@ end
 
 --- 双轨漏斗④：解析后的 flags 里带 OUTLINE 的文字不加阴影（硬边 + 阴影会发糊）；其余走大字轨 2,-2 黑阴影。
 function Media:ShadowFor(flags, size)
-    if type(flags) == "string" and flags:find("OUTLINE", 1, true) then return nil end
+    if type(flags) == "string" and string.contains(flags, "OUTLINE") then return nil end
     return self.largeShadow
 end
 

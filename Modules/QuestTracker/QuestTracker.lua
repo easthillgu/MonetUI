@@ -63,8 +63,13 @@ end
 
 --- `|cffRRGGBB` 色码：进度数字与同一 FontString 里的正文用两种颜色，只能靠富文本转义。
 local function HexColor(r, g, b)
-    return string.format("|cff%02x%02x%02x",
-        math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
+    local util = _G.C_ColorUtil
+    if util and type(util.GenerateTextColorCode) == "function" then
+        local color = _G.CreateColor and _G.CreateColor(r, g, b) or { r = r, g = g, b = b, a = 1 }
+        local ok, code = pcall(util.GenerateTextColorCode, color)
+        if ok and type(code) == "string" then return code end
+    end
+    return "|cff" .. Math:RGBToHex(r, g, b)
 end
 
 local enabled = true       -- Core only calls SetEnabled on runtime toggles

@@ -38,7 +38,7 @@ SimpleConfig:AddPage({ key = "modules", title = "模块管理", build = function
         if query == "" then return true end
         local label = string.lower(MODULE_LABEL[row_.name] or row_.name)
         local key = string.lower(row_.name)
-        return label:find(query, 1, true) ~= nil or key:find(query, 1, true) ~= nil
+        return string.contains(label, query) or string.contains(key, query)
     end
 
     local function ApplyFilter()

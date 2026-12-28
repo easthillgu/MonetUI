@@ -489,7 +489,7 @@ local function ZoomStep(delta)
     if not minimap or not minimap.GetZoom or not minimap.SetZoom then return end
     local levels = minimap.GetZoomLevels and minimap:GetZoomLevels() or 5
     local current = minimap:GetZoom() or 0
-    local target = math.max(0, math.min(current + delta, levels - 1))
+    local target = math.clamp(current + delta, 0, levels - 1)
     if target == current then return end
     pcall(minimap.SetZoom, minimap, target)
     Settings().zoom = target
@@ -1135,7 +1135,7 @@ end
 --- `/mui minimap menu`：微菜单建不建得出来、面板受不受保护（右键没反应的现场判据）。
 function M:HandleCommand(rest)
     -- 子命令统一按"小写 + 去尾部空白"比对：玩家手打 `/mui Minimap Near` 不该落到用法行去。
-    rest = string.lower((rest or ""):gsub("%s+$", ""))
+    rest = string.lower(string.rtrim(rest or "", " \t\r\n\v\f"))
 
     if rest == "menu" then
         local mm = self.microMenu

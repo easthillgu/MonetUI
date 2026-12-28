@@ -8,6 +8,14 @@ MonetUI本身完全自写，只有下面这些文件来自他人，按各自许�
 - 许可：Public Domain（文件头部已注明）
 - 未做修改。
 
+## TaintLess (`Libs/TaintLess/TaintLess.xml`)
+
+- 作者：townlong-yak（https://www.townlong-yak.com/addons/taintless）
+- 许可：文件头部写明 All rights reserved；仅授予分发未修改副本的许可
+  （"Permission is hereby granted to distribute unmodified copies of this file."）
+- 按原样分发，**禁止摘录、改写或修改**；文件内容与 NDui/Plugins 来源副本逐字节一致。
+- 用于清理暴雪下拉菜单等 UI 的污染变量，随 MonetUI 一起加载。
+
 ## LibMonetColor-1.0 (`Libs/LibMonetColor-1.0/`)
 
 - 自家仓库 `monetcolors` 的产物，非第三方。

@@ -14,6 +14,7 @@ local Math = ns.Math           -- Math.lua 在本文件之前加载（见 Utils.
 local EventBus = ns.EventBus
 local Secrets = ns.Secrets      -- Secrets.lua 在本文件之前加载（见 Utils.xml）
 local Scheduler = ns.Scheduler  -- Scheduler.lua 在本文件之前加载（见 Utils.xml）
+local Fx = ns.Fx              -- Fx.lua 在 Scheduler 之后、本文件之前加载（见 Utils.xml）
 
 -- ---------------------------------------------------------------------------
 -- 轮询式 hover / 显隐观察（见 AGENTS.md「界面美化原则」）
@@ -407,8 +408,8 @@ local function Origin(src, frame)
     if frameOrigins[frame] then return end
     local at = "?"
     if type(_G.debugstack) == "function" then
-        at = (_G.debugstack(3, 1, 1) or "?")
-            :gsub("Interface[/\\]AddOns[/\\]MonetUI[/\\]", ""):gsub("^%s+", "")
+        local trace = (_G.debugstack(3, 1, 1) or "?"):gsub("Interface[/\\]AddOns[/\\]MonetUI[/\\]", "")
+        at = string.ltrim(trace, " \t\r\n\v\f")
     end
     frameOrigins[frame] = ("%s · %s"):format(src, at)
 end
@@ -980,7 +981,7 @@ local function CallbackSite()
     if not ok or type(at) ~= "string" then return nil end
     -- debugstack 末尾带 `...下一层` 和尾换行：只取首行，才是这一个登记点。
     at = at:gsub("[\r\n].*$", "")
-    at = at:gsub("Interface[/\\]AddOns[/\\]MonetUI[/\\]", ""):gsub("^%s+", "")
+    at = string.ltrim((at:gsub("Interface[/\\]AddOns[/\\]MonetUI[/\\]", "")), " \t\r\n\v\f")
     return at ~= "" and at or nil
 end
 
@@ -2071,21 +2072,39 @@ local function ApplyFontSize(fs, size, flags)
     end
 end
 
---- 把文本塞进 `maxWidth`：超宽就**逐档缩小字号**（1px 步进），绝不裁字。名字最多占姓名条 70%（玩家 10-27 定），姓名板 / 单位框 /
--- 小队框全走这一个入口。机密文本或宽度读回来是机密 → 不测不缩，原样按 baseSize 显示。字体按**当档字号**换挡（跨 12 要切轨）。
--- @param fs FontString；text 要显示的文本；maxWidth 允许的最大宽度（UI 单位）
+--- 官方名字缩写：`Ambiguate(text, "short")` 去掉 `-服务器` 后缀；机密串 / 失败原样返回。
+function Widget:ShortName(text)
+    if type(text) ~= "string" then return text end
+    local Secrets = ns.Secrets
+    if Secrets and Secrets.IsSecret(text) then return text end
+    if type(_G.Ambiguate) ~= "function" then return text end
+    local ok, short = pcall(_G.Ambiguate, text, "short")
+    if ok and type(short) == "string" and not (Secrets and Secrets.IsSecret(short)) then
+        return short
+    end
+    return text
+end
+
+--- 把文本塞进 `maxWidth`：默认超宽就**逐档缩小字号**（1px 步进），绝不裁字。名字最多占姓名条 70%（玩家 10-27 定），姓名板 / 单位框 /
+-- 小队框全走这一个入口。`preferAbbrev=true`（单位框架名字）先走官方缩写：`Ambiguate(..., "short")` 去服务器后缀，
+-- 再用 `FontString:SetTextToFit` 按宽度缩写（带省略号、允许机密串）；缩写后仍超宽才回退逐档缩字号。
+-- 机密文本或宽度读回来是机密 → 不测不缩，交给 SetTextToFit / 原样按 baseSize 显示。字体按**当档字号**换挡（跨 12 要切轨）。
+-- @param fs FontString；text 要显示的文本；maxWidth 允许的最大宽度（UI 单位）；preferAbbrev 名字优先官方缩写
 -- @return 最终字号（未吸附网格 —— 缩字需要连续档）
-function Widget:FitText(fs, text, maxWidth, baseSize, flags, minSize, boxWidth)
+function Widget:FitText(fs, text, maxWidth, baseSize, flags, minSize, boxWidth, preferAbbrev)
     if not (fs and fs.SetText) then return baseSize end
     baseSize = tonumber(baseSize) or 12
     minSize  = tonumber(minSize) or 6
     local Secrets = ns.Secrets
+    local raw = text or ""
+    local secretText = Secrets and Secrets.IsSecret(raw) or false
 
     ApplyFontSize(fs, baseSize, flags)
-    fs:SetText(text or "")
 
-    if Secrets and Secrets.IsSecret(text) then return baseSize end
-    if not (maxWidth and maxWidth > 0) then return baseSize end
+    if not (maxWidth and maxWidth > 0) then
+        fs:SetText(raw)
+        return baseSize
+    end
 
     -- 名字框固定 SetSize 的调用方（Groups）显式传 boxWidth：盒子比限额窄就以盒子为准。
     -- **不要用 fs:GetWidth() 去猜**：自动宽度的 FontString（只锚一个点）等于把限额压成"文本自身宽度"，
@@ -2094,6 +2113,43 @@ function Widget:FitText(fs, text, maxWidth, baseSize, flags, minSize, boxWidth)
     if box and box > 0 and box < maxWidth then
         maxWidth = box
     end
+
+    -- 官方缩写优先：SetTextToFit 要 FontString 有界宽才生效（UnitFrames 的 name 原本自动宽度）。
+    local canAbbrev = preferAbbrev and type(raw) == "string" and type(fs.SetTextToFit) == "function"
+    if canAbbrev then
+        if type(fs.SetWidth) == "function" then pcall(fs.SetWidth, fs, maxWidth) end
+        if type(fs.SetWordWrap) == "function" then pcall(fs.SetWordWrap, fs, false) end
+        if secretText then
+            -- 官方 API 标注允许污染代码传机密串，由 C 侧缩写/显示；不读宽度、不比较。
+            pcall(fs.SetTextToFit, fs, raw)
+            return baseSize
+        end
+        raw = Widget:ShortName(raw)
+        local ok = pcall(fs.SetTextToFit, fs, raw)
+        if ok then
+            local truncated = false
+            if type(fs.IsTruncated) == "function" then
+                local okT, value = pcall(fs.IsTruncated, fs)
+                if okT then
+                    if Secrets then
+                        truncated = Secrets.Bool(value, false)
+                    else
+                        truncated = value == true
+                    end
+                end
+            end
+            if truncated then return baseSize end
+            local width = fs.GetStringWidth and fs:GetStringWidth() or 0
+            if type(width) == "number" and not (Secrets and Secrets.IsSecret(width)) then
+                if width <= maxWidth then return baseSize end
+            else
+                return baseSize
+            end
+        end
+    end
+
+    fs:SetText(raw)
+    if secretText then return baseSize end
 
     local width = fs.GetStringWidth and fs:GetStringWidth() or 0
     if type(width) ~= "number" or (Secrets and Secrets.IsSecret(width)) then return baseSize end
@@ -2547,34 +2603,8 @@ end
 -- 同一套理由：状态存在 `themed[frame]` 的 opts 里，所以 MONETUI_THEME_CHANGED 重涂时**重放的是悬停态**；
 -- 同一拍里背板（hover）和边框（highlight）一起动。只吃命名档，不现算乘数。
 -- @return false 表示这个框没进过工厂（没登记），调用方自己退回原路径
--- 悬停短过渡的按需驱动：只在 hoverFade 框状态切换的那一小段时间里挂，到端点自动摘掉，不在空闲时每帧空转。
+--- 悬停短过渡：统一走 Fx:Tween（共享主循环）；只给 Widget:Theme 过的自建框登记，暴雪框走瞬时切档。
 local HOVER_FADE_SEC = Math.FX.hoverFade
-local hoverTicker                      -- 复用同一个壳，避免每次 hover 都 CreateFrame
-local hoverActive = {}                 -- [frame] = true，正在过渡的框
-local function HoverStep(_, elapsed)
-    local done = true
-    for frame in pairs(hoverActive) do
-        local opts = themed[frame]
-        if not opts then
-            hoverActive[frame] = nil
-        else
-            local target = (opts.hovered and true or false) and 1 or 0
-            local cur = opts.hoverMix or 0
-            local step = (elapsed or 0) / HOVER_FADE_SEC
-            local nextMix = cur + Math:Clamp(target - cur, -step, step)
-            if math.abs(target - nextMix) < 0.001 then
-                nextMix = target
-                hoverActive[frame] = nil
-            else
-                done = false
-            end
-            opts.hoverMix = nextMix
-            Widget:Refresh(frame, opts)
-        end
-    end
-    if done and hoverTicker then hoverTicker:SetScript("OnUpdate", nil) end
-end
-
 --- 给**我们自己**的背板登记「悬停短过渡」：只认 Widget:Theme 登过记的框，暴雪控件拿不到 themed 条目 ⇒ 返回 false。
 function Widget:EnableHoverFade(frame)
     local opts = frame and themed[frame]
@@ -2590,24 +2620,23 @@ function Widget:SetHoverLift(frame, on)
     local hovered = on and true or false
     if (opts.hovered and true or false) == hovered then return true end
     opts.hovered = hovered or nil
-    if opts.hoverFade and frame.CreateTexture then
-        -- 只登记被自己工厂 Theme 过的框；暴雪框体走原来的瞬时切档（零写入、零过渡）。
-        if not hoverTicker then
-            hoverTicker = CreateFrame("Frame", nil, _G.UIParent)
-        end
-        -- 每次进入过渡都确认驱动挂着（到端点会自摘，不能只在 CreateFrame 那一拍挂）。
-        if not hoverTicker:GetScript("OnUpdate") then
-            hoverTicker:SetScript("OnUpdate", Scheduler:Profile("widget:hover", "控件:悬停过渡", HoverStep))
-        end
-        hoverActive[frame] = true
-        opts.hoverMix = opts.hoverMix or 0
+    if opts.hoverFade and frame.CreateTexture and Fx and Fx:FadeOn() then
+        local target = hovered and 1 or 0
+        local from = opts.hoverMix or 0
+        opts.hoverMix = from
+        Fx:Tween(frame, from, target, HOVER_FADE_SEC, function(v)
+            local live = themed[frame]
+            if not live then return end
+            live.hoverMix = v
+            Widget:Refresh(frame, live)
+        end)
     else
+        if Fx then Fx:Cancel(frame) end
         opts.hoverMix = nil
         Widget:Refresh(frame, opts)
     end
     return true
 end
-
 --- Re-tint every widget created through the factory.  Also re-derives the backdrop geometry, not just the
 -- colours: edgeSize / insets come from Media:Mult(), so a UI scale change leaves them stale (`rescale` is set
 -- by the UI_SCALE_CHANGED handler; on an ordinary theme change only the colours move).
@@ -3289,3 +3318,4 @@ function Widget:Census()
     end
     return c
 end
+

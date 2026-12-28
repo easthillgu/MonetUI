@@ -260,7 +260,7 @@ SimpleConfig:AddPage({ key = "cvar", title = "CVar", build = function()
             else
                 local label = string.lower(entry.label or "")
                 local name = string.lower(entry.name)
-                if label:find(query, 1, true) or name:find(query, 1, true) then
+                if string.contains(label, query) or string.contains(name, query) then
                     shown[#shown + 1] = entry
                 end
             end

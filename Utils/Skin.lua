@@ -799,8 +799,8 @@ local function PageArrowDirection(btn)
     local okN, name = pcall(btn.GetName, btn)
     if okN and type(name) == "string" then
         local low = string.lower(name)
-        if low:find("prev", 1, true) or low:find("left", 1, true) then return "left" end
-        if low:find("next", 1, true) or low:find("right", 1, true) then return "right" end
+        if string.contains(low, "prev") or string.contains(low, "left") then return "left" end
+        if string.contains(low, "next") or string.contains(low, "right") then return "right" end
     end
     return nil
 end
@@ -2989,7 +2989,7 @@ local function WindowButtonGlyph(skin, button, iconName, markKey)
     end
     local okH, h = pcall(button.GetHeight, button)
     if okH and type(h) == "number" and Secrets.CanRead(h) and h > 0 then
-        local size = math.min(math.max(math.floor(h * 0.62 + 0.5), 10), 20)
+        local size = math.clamp(math.round(h * 0.62), 10, 20)
         if Marked(button, markKey .. "Size") ~= size then
             Widget:SetIconGlyphSize(glyph, size)
             Mark(button, markKey .. "Size", size)
@@ -3019,9 +3019,9 @@ function Skin:MaximizeMinimizeKind(button)
     if not ok or type(atlas) ~= "string" then return nil end
     local low = atlas:lower()
     if not low:find("^redbutton%-") then return nil end
-    if low:find("minicondense", 1, true) then return nil end
-    if low:find("expand", 1, true) then return "max" end
-    if low:find("condense", 1, true) or low:find("minimize", 1, true) then return "min" end
+    if string.contains(low, "minicondense") then return nil end
+    if string.contains(low, "expand") then return "max" end
+    if string.contains(low, "condense") or string.contains(low, "minimize") then return "min" end
     return nil
 end
 
@@ -3319,7 +3319,7 @@ local function ApplyCheckGlyph(check)
         end
     end
     if h > 0 and Secrets.CanRead(h) then
-        local size = math.min(math.max(math.floor(h * 0.78 + 0.5), 14), 24)
+        local size = math.clamp(math.round(h * 0.78), 14, 24)
         if Marked(check, "checkGlyphSize") ~= size then
             Widget:SetIconGlyphSize(glyph, size)
             Mark(check, "checkGlyphSize", size)
@@ -3443,7 +3443,7 @@ local dressedDropdowns = setmetatable({}, { __mode = "k" })
 local function RepaintDropdownArrow(tex)
     if not tex then return end
     local okA, atlas = pcall(tex.GetAtlas, tex)
-    if not okA or type(atlas) ~= "string" or not atlas:lower():find("common%-dropdown", 1, true) then return end
+    if not okA or type(atlas) ~= "string" or not string.contains(atlas:lower(), "common%-dropdown") then return end
     local okAl, a = pcall(tex.GetAlpha, tex)
     if okAl and a ~= 0 then pcall(tex.SetAlpha, tex, 0) end
 end
@@ -3459,7 +3459,7 @@ function Skin:ReassertDropdowns()
         if okR then
             for _, r in ipairs(regions) do
                 local okA, atlas = pcall(r.GetAtlas, r)
-                if okA and type(atlas) == "string" and atlas:lower():find("common-dropdown", 1, true) then
+                if okA and type(atlas) == "string" and string.contains(atlas:lower(), "common-dropdown") then
                     HookDropdownArrow(r)
                     -- 直写 α0，不走 FadeHold：展开态那张是暴雪**新建**的无标记 region， FadeHold 见的还是旧对象 → 顶不住；这里按 atlas 无条件压当前这张。
                     local okAl, al = pcall(r.GetAlpha, r)
@@ -3482,7 +3482,7 @@ function Skin:DropdownButtonArt(button, opts)
     if okR then
         for _, r in ipairs(regions) do
             local okA, atlas = pcall(r.GetAtlas, r)
-            if okA and type(atlas) == "string" and atlas:lower():find("common-dropdown", 1, true) then
+            if okA and type(atlas) == "string" and string.contains(atlas:lower(), "common-dropdown") then
                 self:FadeHold(r)
                 HookDropdownArrow(r)
             end
@@ -3498,7 +3498,7 @@ function Skin:DropdownButtonArt(button, opts)
             -- （也省掉旧注释里 GetFileIDFromPath 探测 / 新贴图要重启才认的那套兼容）。
             -- 按按钮高度自适应：高 = min(高/2, 8)，宽 = 高×2。
             local okH, bh = pcall(button.GetHeight, button)
-            local h = math.max(6, math.min(math.floor((okH and bh or 24) / 2), 8))
+            local h = math.clamp(math.floor((okH and bh or 24) / 2), 6, 8)
             local w = h * 2
             pcall(tex.SetSize, tex, w, h)
             -- 锚点分两类（1.60 实机）：带 `common-dropdown-textholder` 的是文字下拉，箭头靠右（RIGHT/-6）；纯箭头钮（地图 31×31 / 法术书 14×15）必须居中，否则 14px 的钮上偏左 6px，看着「左右不居中」，天赋那颗 25×24 只偏 1.5px 才显得正常。
@@ -3507,7 +3507,7 @@ function Skin:DropdownButtonArt(button, opts)
             if okt2 then
                 for _, r in ipairs(regs2) do
                     local okA, atlas = pcall(r.GetAtlas, r)
-                    if okA and type(atlas) == "string" and atlas:lower():find("common-dropdown-textholder", 1, true) then
+                    if okA and type(atlas) == "string" and string.contains(atlas:lower(), "common-dropdown-textholder") then
                         hasText = true
                         break
                     end
@@ -3920,24 +3920,43 @@ local QUALITY_PAINTED = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = 
 --- 单个品质的色块：问一次、算一次。
 --- **必须返回同一个表引用**：驱动帧拿 `color ~= entry.last` 判"品质变了没有"，每次现造一张新表会让它每 0.5 秒重涂一遍所有边框。
 --- @return { r = number, g = number, b = number } | nil
+local function QualityRGB(r, g, b)
+    local cr, cg, cb
+    if Secrets and Secrets.Number then
+        cr, cg, cb = Secrets.Number(r), Secrets.Number(g), Secrets.Number(b)
+    else
+        cr, cg, cb = r, g, b   -- 离线 tooling（没有 Secrets 层）：值本身已是普通数字
+    end
+    if type(cr) == "number" and type(cg) == "number" and type(cb) == "number"
+        and cr >= 0 and cr <= 1 and cg >= 0 and cg <= 1 and cb >= 0 and cb <= 1 then
+        return { r = cr, g = cg, b = cb }
+    end
+end
+
 local function QualitySwatch(q)
     if not QUALITY_PAINTED[q] then return nil end
 
-    -- 离线 dump 核实（ItemDocumentation.lua:921-937）：`C_Item.GetItemQualityColor(quality)` -> colorRGBR/G/B, qualityString，参数不可 nil、返回值没标机密；旧的**全局** GetItemQualityColor 不在本客户端文档里。
-    -- 数字要进比较与 SetBackdropBorderColor，仍过一次 Secrets.Number（读不出 = 没有色）。
+    -- 1.60 官方颜色覆盖层优先：尊重玩家 / 无障碍设置里的品质色覆盖。
+    local overrides = _G.C_ColorOverrides
+    if overrides and type(overrides.GetColorForQuality) == "function" then
+        local ok, color = pcall(overrides.GetColorForQuality, q)
+        if ok and type(color) == "table" then
+            local r, g, b = color.r, color.g, color.b
+            if (r == nil or g == nil or b == nil) and type(color.GetRGB) == "function" then
+                local okR, gr, gg, gb = pcall(color.GetRGB, color)
+                if okR then r, g, b = gr, gg, gb end
+            end
+            local swatch = QualityRGB(r, g, b)
+            if swatch then return swatch end
+        end
+    end
+
+    -- 兜底：`C_Item.GetItemQualityColor(quality)` -> colorRGBR/G/B, qualityString。
     if C_Item and type(C_Item.GetItemQualityColor) == "function" then
         local ok, r, g, b = pcall(C_Item.GetItemQualityColor, q)
         if ok then
-            local cr, cg, cb
-            if Secrets and Secrets.Number then
-                cr, cg, cb = Secrets.Number(r), Secrets.Number(g), Secrets.Number(b)
-            else
-                cr, cg, cb = r, g, b   -- 离线 tooling（没有 Secrets 层）：值本身已是普通数字
-            end
-            if type(cr) == "number" and type(cg) == "number" and type(cb) == "number"
-                and cr >= 0 and cr <= 1 and cg >= 0 and cg <= 1 and cb >= 0 and cb <= 1 then
-                return { r = cr, g = cg, b = cb }
-            end
+            local swatch = QualityRGB(r, g, b)
+            if swatch then return swatch end
         end
     end
 
@@ -4556,7 +4575,7 @@ local function probeSize(obj)
     local okW, w = pcall(obj.GetWidth, obj)
     local okH, h = pcall(obj.GetHeight, obj)
     if okW and okH and w and h then
-        return ("%dx%d"):format(math.floor(w + 0.5), math.floor(h + 0.5))
+        return ("%dx%d"):format(math.round(w), math.round(h))
     end
     return "?"
 end
@@ -4772,7 +4791,7 @@ function Skin:ProbeLayers(path, filter)
 
     local printed, matched = 0, 0
     for i = 1, #rows do
-        if not needle or string.find(rows[i].key, needle, 1, true) then
+        if not needle or string.contains(rows[i].key, needle) then
             matched = matched + 1
             if printed < MAX_PROBE_PRINT then
                 printed = printed + 1
@@ -4789,7 +4808,7 @@ function Skin:ProbeLayers(path, filter)
     local fams, hosts = {}, {}
     for i = 1, #rows do
         local r = rows[i]
-        if r.state == "暴雪原样" and (not needle or string.find(r.key, needle, 1, true)) then
+        if r.state == "暴雪原样" and (not needle or string.contains(r.key, needle)) then
             fams[r.family] = (fams[r.family] or 0) + 1
             hosts[r.host] = (hosts[r.host] or 0) + 1
         end

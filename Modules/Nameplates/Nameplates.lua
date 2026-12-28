@@ -1010,7 +1010,7 @@ local function CastTick(plate)
         if left < 10 then
             cast.timer:SetText(string.format("%.1f", left))
         else
-            cast.timer:SetText(string.format("%d", math.floor(left + 0.5)))
+            cast.timer:SetText(string.format("%d", math.round(left)))
         end
     else
         cast.timer:SetText("")
@@ -2441,7 +2441,7 @@ local function IconReport(container, limit)
             elseif path == "" then
                 blank = blank + 1
                 tag = "空"
-            elseif string.upper(path):find("QUESTIONMARK", 1, true) then
+            elseif string.contains(string.upper(path), "QUESTIONMARK") then
                 question = question + 1
                 tag = "问号"
             else

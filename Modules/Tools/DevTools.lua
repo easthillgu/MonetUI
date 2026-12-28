@@ -222,7 +222,7 @@ function DevTools:Perf(arg)
     end
 
     -- `/mui perf reset` 先清零再打账：峰值是历史最高，不清零就永远读的是旧尖峰。
-    if type(arg) == "string" and string.find(string.lower(arg), "reset", 1, true) then
+    if type(arg) == "string" and string.contains(string.lower(arg), "reset") then
         if type(S.ResetCosts) == "function" then
             local okR, errR = pcall(S.ResetCosts, S)
             if okR then
@@ -236,7 +236,7 @@ function DevTools:Perf(arg)
     end
 
     -- `/mui perf diag`：诊断能力自检；「诊断字段是空的」先跑这一条，看客户端到底给了什么。
-    if type(arg) == "string" and string.find(string.lower(arg), "diag", 1, true) then
+    if type(arg) == "string" and string.contains(string.lower(arg), "diag") then
         if type(S.ProbeDebug) == "function" then
             local okD, d = pcall(S.ProbeDebug, S)
             if okD and type(d) == "table" then

@@ -17,4 +17,6 @@
     <Script file="MonetColorMapData-1.0\MonetColorMapEnvOverride.lua"/>
     <Script file="MonetColorMapData-1.0\MonetColorMapEnvAtlas.lua"/>
     <Script file="LibMonetColor-Anim-1.0\LibMonetColor-Anim-1.0.lua"/>
+    <!-- TaintLess.xml：第三方插件，按原作者许可原样分发、不得修改；职责与许可见 NOTICE.md。 -->
+    <Include file="TaintLess\TaintLess.xml"/>
 </Ui>

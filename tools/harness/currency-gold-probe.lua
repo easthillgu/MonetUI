@@ -1,3 +1,35 @@
+-- 宿主机 Lua 没有客户端的官方 Lua 扩展：加载线上代码前补最小同名桩（仅离线探针用）。
+if not math.round then
+    math.round = function(value, decimalPlaces)
+        local mult = 10 ^ (decimalPlaces or 0)
+        local x = value * mult
+        if x >= 0 then return math.floor(x + 0.5) / mult end
+        return math.ceil(x - 0.5) / mult
+    end
+end
+if not math.clamp then
+    math.clamp = function(value, minimum, maximum)
+        if value < minimum then return minimum end
+        if value > maximum then return maximum end
+        return value
+    end
+end
+if not string.contains then
+    string.contains = function(haystack, needle)
+        return string.find(haystack, needle, 1, true) ~= nil
+    end
+end
+if not string.trim then
+    string.trim = function(s, chars)
+        chars = chars or " \t\r\n"
+        local set = {}
+        for i = 1, #chars do set[chars:sub(i, i)] = true end
+        local a, b = 1, #s
+        while a <= b and set[s:sub(a, a)] do a = a + 1 end
+        while b >= a and set[s:sub(b, b)] do b = b - 1 end
+        return s:sub(a, b)
+    end
+end
 -- tools/harness/currency-gold-probe.lua
 -- 用法（项目根目录）：lua tools/harness/currency-gold-probe.lua
 --
@@ -105,7 +137,7 @@ check("金币用伪 ID 0，不与真实 currencyID 冲突", entries[1] and entri
 check("默认一个其它货币都不追踪（背包标题行不再空白）", #entries == 1, "#entries=" .. #entries)
 check("没有读不到的监控 ID", missing == 0)
 check("货币页 2 个表头被过滤，只剩 2 项真实货币", #list == 2, "#list=" .. #list)
-check("BarText 含金币且不缩写", C:BarText(entries) == "金币 123g 45s 67c", C:BarText(entries))
+check("BarText 含金币且不缩写", C:BarText(entries) == "|T133784:12:12:0:0|t |cFFffd700123g 45s 67c|r", C:BarText(entries))
 
 -- ==========================================================================
 -- ② 提示：可添加清单
@@ -137,7 +169,7 @@ local added = C:Snapshot()
 check("添加后金币仍是第一项", added[1] and added[1].isGold == true)
 check("添加后共 2 项", #added == 2, "#entries=" .. #added)
 check("添加后荣誉点数在金币之后", added[2] and added[2].id == 1792)
-check("BarText 顺序为 金币 · 荣誉点数", C:BarText(added) == "金币 123g 45s 67c · 荣誉点数 16",
+check("BarText 顺序为 金币 · 荣誉点数", C:BarText(added) == "|T133784:12:12:0:0|t |cFFffd700123g 45s 67c|r · |cFF7fdfff16|r",
     C:BarText(added))
 
 C:ToggleWatch(3402)

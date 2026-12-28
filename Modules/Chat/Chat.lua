@@ -517,8 +517,8 @@ local function IsWhitelisted(lowered, plain)
         local word = white[i]
         if type(word) == "string" and word ~= "" then
             local lw = string.lower(word)
-            if string.find(lowered, lw, 1, true)
-                or (plain ~= "" and string.find(plain, lw, 1, true)) then
+            if string.contains(lowered, lw)
+                or (plain ~= "" and string.contains(plain, lw)) then
                 return true
             end
         end
@@ -570,7 +570,7 @@ local function PlayerSpamFilter(_, event, text, sender, _, channel)
             end
             list = fresh
             ecfSeen[key] = list
-            local limit = math.floor(ECF_RATIO * #plain + 0.5)
+            local limit = math.round(ECF_RATIO * #plain)
             local hit = false
             for i = 1, #list do
                 local other = list[i].text
@@ -599,20 +599,20 @@ local function PlayerSpamFilter(_, event, text, sender, _, channel)
 
     if FilterOn("filterKeywords") and not whitelisted then
         for i = 1, #BUILTIN_SPAM_WORDS do
-            if string.find(lowered, BUILTIN_SPAM_WORDS[i], 1, true) then return true end
+            if string.contains(lowered, BUILTIN_SPAM_WORDS[i]) then return true end
         end
         local words = ChatDB().spamWords
         if type(words) == "table" then
             for i = 1, #words do
                 local word = words[i]
                 if type(word) == "string" and word ~= ""
-                    and string.find(lowered, string.lower(word), 1, true) then
+                    and string.contains(lowered, string.lower(word)) then
                     return true
                 end
             end
         end
         for i = 1, #SPAM_URL_HINTS do
-            if string.find(lowered, SPAM_URL_HINTS[i], 1, true) then return true end
+            if string.contains(lowered, SPAM_URL_HINTS[i]) then return true end
         end
     end
 end
@@ -757,7 +757,7 @@ local function SplitUrlTail(raw)
         trimmed = false
         for i = 1, #URL_TAILS do
             local p = URL_TAILS[i]
-            if #url > #p and string.sub(url, -#p) == p then
+            if #url > #p and string.endswith(url, p) then
                 url = string.sub(url, 1, #url - #p)
                 tail = p .. tail
                 trimmed = true
@@ -776,14 +776,20 @@ local function UrlColorCode()
         local nr, ng, nb = Secrets.Number(cr), Secrets.Number(cg), Secrets.Number(cb)
         if ok and nr and ng and nb then r, g, b = nr, ng, nb end
     end
+    local util = _G.C_ColorUtil
+    if util and type(util.GenerateTextColorCode) == "function" then
+        local color = _G.CreateColor and _G.CreateColor(r, g, b) or { r = r, g = g, b = b, a = 1 }
+        local ok, code = pcall(util.GenerateTextColorCode, color)
+        if ok and type(code) == "string" then return code end
+    end
     return string.format("|cff%02x%02x%02x",
-        math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
+        math.round(r * 255), math.round(g * 255), math.round(b * 255))
 end
 
 --- 把一行聊天文本里的裸网址包成 `|Hmoneturl:<url>|h<url>|h`；已有超链接（|H…|h）原样跳过。
 local function LinkifyUrls(text)
-    if string.find(text, "|Hmoneturl:", 1, true) then return nil end
-    if not string.find(text, "://", 1, true) and not string.find(text, "www.", 1, true) then return nil end
+    if string.contains(text, "|Hmoneturl:") then return nil end
+    if not string.contains(text, "://") and not string.contains(text, "www.") then return nil end
     local color = UrlColorCode()
     local out, pos, changed = {}, 1, false
     local n = #text
@@ -793,7 +799,7 @@ local function LinkifyUrls(text)
         if us and (not ls or us < ls) then
             local url, tail = SplitUrlTail(string.sub(text, us, ue))
             -- 至少 8 个字符且带点（"http://a" 这种半截地址不当链接）
-            if #url >= 8 and string.find(url, ".", 1, true) and not string.find(url, "|", 1, true) then
+            if #url >= 8 and string.contains(url, ".") and not string.contains(url, "|") then
                 out[#out + 1] = string.sub(text, pos, us - 1)
                 out[#out + 1] = color .. "|Hmoneturl:" .. url .. "|h" .. url .. "|h|r"
                 out[#out + 1] = tail
@@ -1165,7 +1171,7 @@ local function BuildCopyPopup()
         local ok, pct = pcall(scrollBox.GetScrollPercentage, scrollBox)
         pct = ok and Secrets.Number(pct) or nil
         if not pct then return end
-        pct = math.max(0, math.min(1, pct - (delta or 0) * 0.08))
+        pct = math.clamp(pct - (delta or 0) * 0.08, 0, 1)
         if type(scrollBox.SetScrollPercentage) == "function" then
             pcall(scrollBox.SetScrollPercentage, scrollBox, pct)
         end

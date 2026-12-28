@@ -741,7 +741,8 @@ local function UpdateName(frame)
     end
 
     -- 本客户端战斗窗口 UnitName 返回的就是**机密字符串**（名牌能显示名字，是因为它把机密串原样 SetText 进显示控件：机密值可展示、不可读）。
-    -- 策略：明文 → 职业色 + FitText 缩字号；机密串 → 原样 SetText（不截断 / 不派生 / 不比较），底色退主题 neutral；读不到 → frame.label。
+    -- 策略：明文 → 职业色 + 名字优先官方缩写（Ambiguate 去服务器后缀、SetTextToFit 按宽度缩写），仍超宽才 FitText 缩字号；
+    -- 机密串 → 官方 SetTextToFit 允许机密串，不量宽 / 不派生 / 不比较，底色退主题 neutral；读不到 → frame.label。
     local okName, name = pcall(UnitName, unit)
     local rawName = okName and type(name) == "string" and name or nil
     local secretName = rawName ~= nil and Secrets.IsSecret(rawName)
@@ -752,8 +753,9 @@ local function UpdateName(frame)
             classFile = class
         end
     end
-    -- 规则：名字最多占框宽 70%，超了**缩字号**（Widget:FitText，绝不截断）；frame.nameCap 仍由布局登记但不再读。
-    -- 名字与 level / 血量文字同占框顶那行左右分列：这两段占的宽不够留 30% 时再收。机密串走 FitText 的"不测不缩"分支。
+    -- 规则：名字最多占框宽 70%，超长先用官方 API 缩写，仍超宽才缩字号（Widget:FitText 的 preferAbbrev）；
+    -- frame.nameCap 仍由布局登记但不再读。名字与 level / 血量文字同占框顶那行左右分列：这两段占的宽不够留 30% 时再收。
+    -- 机密串交给 SetTextToFit 的允许机密分支（不测宽不缩字）。
     do
         local W = frame:GetWidth() or 160
         local maxW = W * 0.70
@@ -762,7 +764,7 @@ local function UpdateName(frame)
         if levelW + healthW > 0 then
             maxW = math.min(maxW, W - levelW - healthW - 6)
         end
-        Widget:FitText(nameText, rawName or frame.label, maxW, Marked(frame, "textSize") or NAME_SIZE, nil, 6)
+        Widget:FitText(nameText, rawName or frame.label, maxW, Marked(frame, "textSize") or NAME_SIZE, nil, 6, nil, true)
     end
 
     local r, g, b = Color:ClassColor(classFile)
@@ -827,7 +829,7 @@ local function UpdateHealthText(frame, current, maximum)
         local c, m = Secrets.Number(current), Secrets.Number(maximum)
         if c and m and m > 0 then
             if unit == "target" then
-                shown = pcall(healthText.SetText, healthText, math.floor(c / m * 100 + 0.5) .. "%")
+                shown = pcall(healthText.SetText, healthText, math.round(c / m * 100) .. "%")
             else
                 -- 优先走官方 AbbreviateNumbers（NF.Abbrev），缺 API 才退回 Math:ShortNumber 纯 Lua。
                 local ac, am = NF.Abbrev(c), NF.Abbrev(m)
@@ -1496,11 +1498,15 @@ function M:RegisterEvents()
     EventBus:Register("PLAYER_UNGHOST", function() M:UpdateAll() end)
     EventBus:Register("MONETUI_RESTRICTION_CHANGED", function() M:UpdateAll() end)
     EventBus:Register("MONETUI_THEME_CHANGED", function()
-    -- **不重建引擎容器**：重建后那批按钮被我们碰过，引擎在战斗里再写它们就被记成 MonetUI → ADDON_ACTION_BLOCKED UNKNOWN()。
-    -- 代价：目标 / 焦点光环的边框颜色保持创建时那一套，/reload 后跟新主题（见 BuffFrame 同款注释）。
-    -- 这里必须走 `M:Apply()` 而不是 `M:UpdateAll()`：颜色是建框时一次性涂的，UpdateAll 只刷数值与去饱和；Apply 末尾自带 UpdateAll。
-    M:Apply()
-end)
+        -- **不重建引擎容器**：重建后那批按钮被我们碰过，引擎在战斗里再写它们就被记成 MonetUI → ADDON_ACTION_BLOCKED UNKNOWN()。
+        -- 代价：目标 / 焦点光环的边框颜色保持创建时那一套，/reload 后跟新主题（见 BuffFrame 同款注释）。
+        -- 这里必须走 `M:Apply()` 而不是 `M:UpdateAll()`：颜色是建框时一次性涂的，UpdateAll 只刷数值与去饱和；Apply 末尾自带 UpdateAll。
+        M:Apply()
+    end)
+    -- Blizzard_RaidUI 是 LoD 包：加载后补上 RaidGroupButton* 缺失的安全点击属性。
+    EventBus:Register("ADDON_LOADED", function(_, name)
+        if name == "Blizzard_RaidUI" then M:FixBlizzardRaidButtons() end
+    end)
 end
 
 local function CanInitialize()
@@ -1540,6 +1546,7 @@ function M:Initialize()
     RegisterDynamicBorders()
 
     self:RegisterEvents()
+    self:FixBlizzardRaidButtons()
     self:UpdateAll()
 
     -- 位置兜底：Initialize 是"先摆位、再注册 visibility 驱动"，轮到 `targettarget` 时 `target` 可能还没布局，那一拍会落到 fallback；

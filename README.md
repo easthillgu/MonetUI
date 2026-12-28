@@ -161,7 +161,7 @@ MonetUI/
 ## 📄 协议
 
 - **MonetUI 自身代码**：[MIT](LICENSE)。
-- **随包第三方组件**保留各自许可：`LibStub`（公有领域）。逐条清单见 [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt)（发行时随包分发），细节见 [`Libs/NOTICE.md`](Libs/NOTICE.md) 与 [`Assets/Fonts/NOTICE.md`](Assets/Fonts/NOTICE.md)。
+- **随包第三方组件**保留各自许可：`LibStub`（公有领域）、`TaintLess.xml`（作者许可仅限原样分发，文件未修改）。逐条清单见 [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt)（发行时随包分发），细节见 [`Libs/NOTICE.md`](Libs/NOTICE.md) 与 [`Assets/Fonts/NOTICE.md`](Assets/Fonts/NOTICE.md)。
 - **随包字体**各自授权（随包只有三份，`Assets/Fonts/` 实测）：正文小字轨 `Pingfangpixel.ttf`
   （点阵苹方，**作者 2026-11-01 已授权我们再分发 ⇒ 公开 Release 不需要替换**，条款见
   `Assets/Fonts/NOTICE.md`）、正文大字 `Nowar-UI-GB18030.ttf`（有愛銳方，SIL OFL 1.1 + 保留字名，

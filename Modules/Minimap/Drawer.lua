@@ -733,10 +733,10 @@ end
 --- 剥离 WoW 文本控制码（隔间 text / TOC 标题常带 |cff...|r 和 |T...|t，直接当标签会露原始码）。
 local function PlainLabel(s)
     if type(s) ~= "string" then return s end
-    return (s:gsub("|c%x%x%x%x%x%x%x%x", "")
-             :gsub("|T[^|]*|t", "")
-             :gsub("|r", "")
-             :gsub("^%s+", ""):gsub("%s+$", ""))
+    local out = (s:gsub("|c%x%x%x%x%x%x%x%x", "")
+                  :gsub("|T[^|]*|t", "")
+                  :gsub("|r", ""))
+    return string.trim(out, " \t\r\n\v\f")
 end
 
 --- 已加载插件的「目录名 ↔ 本地化标题」索引。同一插件往往同时有隔间条目和自建小地图按钮
@@ -778,16 +778,16 @@ local function PluginKey(label)
     for i = 1, #pluginIndex do
         local p = pluginIndex[i]
         local dirLen = #p.key
-        if dirLen >= 4 and norm:find(p.key, 1, true) and dirLen > bestLen then
+        if dirLen >= 4 and string.contains(norm, p.key) and dirLen > bestLen then
             bestKey, bestLen = p.key, dirLen
         end
         for j = 1, #p.titles do
             local nt = p.titles[j]:lower():gsub("%s+", "")
             local len = #nt
             if len >= 2 then
-                if norm:find(nt, 1, true) and len > bestLen then
+                if string.contains(norm, nt) and len > bestLen then
                     bestKey, bestLen = p.key, len
-                elseif #norm >= 4 and nt:find(norm, 1, true) and #norm > bestLen then
+                elseif #norm >= 4 and string.contains(nt, norm) and #norm > bestLen then
                     bestKey, bestLen = p.key, #norm
                 end
             end
@@ -1350,8 +1350,8 @@ function M:HandleCommand(rest)
             ns:Print(("  %d. %s · 显示=%s · 尺寸=%sx%s · alpha=%s · 图标=%s · 槽=%s · 已压=%s"):format(
                 i, item.label,
                 okS and tostring(Secrets.Bool(shown, false)) or "读不出",
-                width and tostring(math.floor(width + 0.5)) or "?",
-                height and tostring(math.floor(height + 0.5)) or "?",
+                width and tostring(math.round(width)) or "?",
+                height and tostring(math.round(height)) or "?",
                 okA and tostring(alpha) or "?",
                 item.icon and ("有（" .. AssetKind(item.icon) .. "）·" .. tostring(item.source or "自身")) or "无",
                 tostring(item.slot),

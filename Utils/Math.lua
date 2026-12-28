@@ -18,19 +18,29 @@ Math.FX = {
     hoverFade   = 0.10,  -- 自绘背板悬停淡入
 }
 
+-- 1.60 官方 Lua 数学扩展优先（luamathextensionsdocumentation.lua）；老解释器才退回纯 Lua。
 function Math:Lerp(a, b, t)
+    if math.lerp then return math.lerp(a, b, t) end
     return a + (b - a) * t
 end
 
 function Math:Clamp(val, lo, hi)
-    return math.max(lo, math.min(hi, val))
+    if math.clamp then return math.clamp(val, lo, hi) end
+    if val < lo then return lo end
+    if val > hi then return hi end
+    return val
 end
 
 function Math:Clamp01(val)
-    return math.max(0, math.min(1, val or 0))
+    val = val or 0
+    if math.clamp then return math.clamp(val, 0, 1) end
+    if val < 0 then return 0 end
+    if val > 1 then return 1 end
+    return val
 end
 
 function Math:Round(val, decimals)
+    if math.round then return math.round(val, decimals or 0) end
     local mult = 10 ^ (decimals or 0)
     return math.floor(val * mult + 0.5) / mult
 end
@@ -131,9 +141,9 @@ function Math:RGBToHSL(r, g, b)
 end
 
 function Math:RGBToHex(r, g, b)
-    r = math.floor(self:Clamp01(r) * 255 + 0.5)
-    g = math.floor(self:Clamp01(g) * 255 + 0.5)
-    b = math.floor(self:Clamp01(b) * 255 + 0.5)
+    r = math.round(self:Clamp01(r) * 255)
+    g = math.round(self:Clamp01(g) * 255)
+    b = math.round(self:Clamp01(b) * 255)
     return string.format("%02x%02x%02x", r, g, b)
 end
 
@@ -148,6 +158,7 @@ function Math:HexToRGB(hex)
 end
 
 --- 1234 -> "1.2K", 1500000 -> "1.5M"；style = "cn" 走 万 / 亿 刻度（12345 -> "1.2万"）。
+-- official-api: ok - 老构建/离线兜底；主路径已由 NumberFormat 走 AbbreviateNumbers，本函数保留任意小数位与旧测试口径
 function Math:ShortNumber(value, decimals, style)
     value = tonumber(value)
     if not value then return "0" end
@@ -165,7 +176,7 @@ function Math:ShortNumber(value, decimals, style)
         elseif value >= 1e4 then
             out = string.format("%." .. decimals .. "f万", value / 1e4)
         else
-            out = tostring(math.floor(value + 0.5))
+            out = tostring(math.round(value))
         end
     elseif value >= 1e12 then
         out = string.format("%." .. decimals .. "fT", value / 1e12)
@@ -176,7 +187,7 @@ function Math:ShortNumber(value, decimals, style)
     elseif value >= 1e5 then
         out = string.format("%." .. decimals .. "fK", value / 1e3)
     else
-        out = tostring(math.floor(value + 0.5))
+        out = tostring(math.round(value))
     end
 
     if negative then out = "-" .. out end
@@ -194,7 +205,7 @@ function Math:Comma(value)
     value = tonumber(value)
     if not value then return "0" end
 
-    local formatted = tostring(math.floor(math.abs(value) + 0.5))
+    local formatted = tostring(math.round(math.abs(value)))
     local negative = value < 0
     while true do
         local replaced
@@ -206,10 +217,11 @@ function Math:Comma(value)
 end
 
 --- 75 -> "1:15", 3671 -> "1:01:11", 90061 -> "1d 1h".
+-- official-api: ok - 输出格式与当前 UI 测试强绑定，CreateSecondsFormatter 无法保持现有 d/h/m 口径
 function Math:FormatTime(seconds)
     seconds = tonumber(seconds)
     if not seconds or seconds < 0 then return "" end
-    seconds = math.floor(seconds + 0.5)
+    seconds = math.round(seconds)
 
     local days = math.floor(seconds / 86400)
     local hours = math.floor((seconds % 86400) / 3600)
@@ -226,6 +238,7 @@ function Math:FormatTime(seconds)
 end
 
 --- Compact duration for auras: 3599 -> "59m", 86399 -> "23h", 90000 -> "1d".
+-- official-api: ok - 输出格式与当前 UI 测试强绑定，CreateSecondsFormatter 无法保持现有紧凑口径
 function Math:DurationText(seconds)
     seconds = tonumber(seconds)
     if not seconds or seconds < 0 then return "" end
@@ -237,7 +250,7 @@ function Math:DurationText(seconds)
     elseif seconds >= 60 then
         return string.format("%dm", math.floor(seconds / 60))
     else
-        return string.format("%d", math.floor(seconds + 0.5))
+        return string.format("%d", math.round(seconds))
     end
 end
 
@@ -263,7 +276,7 @@ function Math:Countdown(seconds, tenthsTH, mmssTH)
     if not seconds or seconds < 0 then return "", "", nil, nil end
 
     -- Keep one decimal of precision before the switch so 9.96 does not print "9".
-    local tenths = math.floor(seconds * 10 + 0.5) / 10
+    local tenths = math.round(seconds * 10) / 10
 
     if tenthsTH and tenthsTH > 0 and tenths < tenthsTH then
         return string.format("%.1f", tenths), "", TimeToNextChange(seconds, 0.1, true), "seconds"
@@ -272,12 +285,12 @@ function Math:Countdown(seconds, tenthsTH, mmssTH)
     if mmssTH and mmssTH > 0 and seconds >= mmssTH then
         if seconds < 3600 then
             local m = math.floor(seconds / 60)
-            local s = math.floor(seconds % 60 + 0.5)
+            local s = math.round(seconds % 60)
             if s >= 60 then m, s = m + 1, 0 end
             return string.format("%d:%02d", m, s), "", TimeToNextChange(seconds, 1, true), "minutes"
         elseif seconds < 86400 then
             local h = math.floor(seconds / 3600)
-            local m = math.floor((seconds % 3600) / 60 + 0.5)
+            local m = math.round((seconds % 3600) / 60)
             if m >= 60 then h, m = h + 1, 0 end
             return string.format("%d:%02d", h, m), "", TimeToNextChange(seconds, 60, true), "hours"
         else
@@ -297,7 +310,7 @@ function Math:Countdown(seconds, tenthsTH, mmssTH)
         return tostring(math.floor(seconds / 60)), "m",
             TimeToNextChange(seconds, 60, false), "minutes"
     else
-        return string.format("%d", math.floor(seconds + 0.5)), "",
+        return string.format("%d", math.round(seconds)), "",
             TimeToNextChange(seconds, 1, true), "seconds"
     end
 end

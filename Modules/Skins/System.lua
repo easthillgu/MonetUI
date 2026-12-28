@@ -491,7 +491,7 @@ local function DressMenu(menu)
     if not ok then return end
     -- 高度可能机密（保护菜单）：`math.floor(h + 0.5)` 一样会抛 ⇒ 读不出来就让签名只按子控件数走。
     local height = 0
-    if SizeReadable(menu) then height = math.floor(menu:GetHeight() + 0.5) end
+    if SizeReadable(menu) then height = math.round(menu:GetHeight()) end
     local sig = #kids .. "x" .. height
     if s.sig == sig then return end
     s.sig = sig

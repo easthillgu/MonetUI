@@ -25,15 +25,15 @@ local function Lower(s)
     return type(s) == "string" and s:lower() or ""
 end
 
-local function Contains(hay, needle)
-    return hay ~= "" and hay:find(needle, 1, true) ~= nil
+local function ContainsText(hay, needle)
+    return hay ~= "" and string.contains(hay, needle)
 end
 
 --- 把输入切成词（中文没有空格，整串就是一个词；英文 / 多词按空格 AND）。
 local function Tokens(text)
     local out = {}
     local s = type(text) == "string" and text or ""
-    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    s = string.trim(s, " \t\r\n\v\f")
     for word in s:gmatch("%S+") do
         out[#out + 1] = Lower(word)
     end
@@ -60,10 +60,10 @@ function Search:Query(text)
         for t = 1, #tokens do
             local word = tokens[t]
             local hit = 0
-            if Contains(label, word) then hit = 3
-            elseif Contains(section, word) then hit = 2
-            elseif Contains(caption, word) then hit = 2
-            elseif Contains(alias, word) then hit = 1 end
+            if ContainsText(label, word) then hit = 3
+            elseif ContainsText(section, word) then hit = 2
+            elseif ContainsText(caption, word) then hit = 2
+            elseif ContainsText(alias, word) then hit = 1 end
             if hit == 0 then ok = false break end
             score = score + hit
         end
@@ -159,7 +159,7 @@ local function EnsureUI()
         empty:SetShown(#hits == 0 and eb:GetText() ~= "")
         -- 浮层按"显示出来的条数"收高：命中可能几十条，最多只画 MAX_RESULTS 行；
         -- 用 #hits 会让浮层比面板还高一截（2026-12-09 实机：26 条命中 → 680px）。
-        f:SetHeight(40 + math.max(1, math.min(#hits, MAX_RESULTS)) * ROW_H + 16)
+        f:SetHeight(40 + math.clamp(#hits, 1, MAX_RESULTS) * ROW_H + 16)
     end
 
     for i = 1, MAX_RESULTS do

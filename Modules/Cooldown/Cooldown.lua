@@ -136,7 +136,7 @@ local function UpdateScale(cd, state)
     -- 像素字体（super-effective）必须落在 12px 网格上；PingFangPixel 这类矢量字体不吸附，
     -- 否则 8-10px 的光环时长会被顶到 10 或 12 而撑出格子。
     local raw = (state.size or BASE_SIZE) * scale
-    state.fontPx = (state.font == "cooldown") and Media:SnapSize(raw) or math.max(8, math.floor(raw + 0.5))
+    state.fontPx = (state.font == "cooldown") and Media:SnapSize(raw) or math.max(8, math.round(raw))
     return scale
 end
 
@@ -200,7 +200,7 @@ local function ApplyLook(cd, state, tight)
         local width = cd:GetWidth()
         if width and width > 0 then
             -- Small bars would rather keep the readable size than overflow.
-            size = math.min(size, math.max(base, math.floor(width * ALERT_WIDTH)))
+            size = math.clamp(math.floor(width * ALERT_WIDTH), base, size)
         end
         Widget:SetFont(fs, size, state.font or "cooldown", state.flags, true)
         local r, g, b = Color:GetDanger()
@@ -343,7 +343,7 @@ local function Tick(cd, elapsed)
     end
 
     local tight = alert and remain < 60
-        and math.floor(remain + 0.5) <= alertSeconds
+        and math.round(remain) <= alertSeconds
     local lookChanged = state.look ~= (tight and true or false)
     ApplyLook(cd, state, tight and true or false)
 

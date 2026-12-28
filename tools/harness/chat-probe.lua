@@ -89,6 +89,25 @@ end
 local function world()
     local env = setmetatable({}, { __index = _G })
     env._G = env
+    -- 宿主机 Lua 没有客户端的官方扩展：按 1.60 语义补最小桩。
+    env.math = setmetatable({
+        round = function(v, d)
+            local mult = 10 ^ (d or 0)
+            local x = v * mult
+            if x >= 0 then return math.floor(x + 0.5) / mult end
+            return math.ceil(x - 0.5) / mult
+        end,
+        clamp = function(v, lo, hi)
+            if v < lo then return lo end
+            if v > hi then return hi end
+            return v
+        end,
+    }, { __index = _G.math })
+    env.string = setmetatable({
+        contains = function(hay, needle) return string.find(hay, needle, 1, true) ~= nil end,
+        startswith = function(s, p) return #p <= #s and s:sub(1, #p) == p end,
+        endswith = function(s, p) return #p <= #s and (#p == 0 or s:sub(-#p) == p) end,
+    }, { __index = _G.string })
     local state = {
         objects = {}, prints = {}, listeners = {}, filters = {},
         invites = {}, bnInvites = {}, notifications = {},

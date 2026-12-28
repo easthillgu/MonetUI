@@ -218,7 +218,7 @@ local function LfgArtWalk(root, force)
     Skin:WalkFrames(root, { depth = 5, visibleOnly = not force }, function(host, atlases, name, carry)
         -- 我们自己的板（`ownPlate` / `skinPlate`）：整棵跳过，别把自己的 1px 边当暴雪美术压掉。
         if Marked(host, "skinPlate") or Marked(host, "ownPlate") then return "stop" end
-        local isRole = carry or (name and name:find("RoleButton", 1, true)) or nil
+        local isRole = carry or (name and string.contains(name, "RoleButton")) or nil
         local kind = select(2, pcall(host.GetObjectType, host)) or "?"
 
         -- 逐张 region 处理（`FadeHold` 要贴图对象本身）：atlas 命中名单，或职责钮子树里那两张**无 atlas** 的
@@ -289,7 +289,7 @@ local function LfgControlWalk(host, depth)
             if okA and ReadableString(a) then
                 local low = a:lower()
                 if low:find("^common%-dropdown%-") then isDropdown = true end
-                if low:find("icon%-search", 1, true) then isSearch = true end
+                if string.contains(low, "icon%-search") then isSearch = true end
             end
         end
         if isDropdown then
@@ -421,7 +421,7 @@ local function LfgKeepBanner(region)
     local okA, atlas = pcall(region.GetAtlas, region)
     if not okA or not ReadableString(atlas) then return false end
     local low = atlas:lower()
-    return low:find("^groupfinder%-button%-") ~= nil and low:find("cover", 1, true) == nil
+    return low:find("^groupfinder%-button%-") ~= nil and not string.contains(low, "cover")
 end
 
 local function SkinLFG()

@@ -287,9 +287,9 @@ local function EnsureAuraTexts(button, cd, spec)
     local okH, iconH = pcall(button.GetHeight, button)
     if not (okW and type(iconW) == "number" and iconW > 0) then iconW = TARGET_AURA_ICON_W end
     if not (okH and type(iconH) == "number" and iconH > 0) then iconH = TARGET_AURA_ICON_H end
-    local textSize = math.max(4, math.min(
-        math.floor(iconH * 0.45 + 0.5),
-        math.floor(iconW / 3.4 + 0.5)))
+    local fitH, fitW = math.round(iconH * 0.45), math.round(iconW / 3.4)
+    local textSize = math.min(fitH, fitW)
+    if textSize < 4 then textSize = 4 end
     -- 调用方可以强制字号（BuffFrame 要跟它自绘那套的 12px 对齐）。
     if type(spec) == "table" and type(spec.textSize) == "number" then
         textSize = spec.textSize
@@ -306,7 +306,7 @@ local function EnsureAuraTexts(button, cd, spec)
     local iconWNum = Secrets.Number(iconW) or TARGET_AURA_ICON_W
     local fitSize = ReferenceSize(fontKey, textSize, iconWNum * 0.72)
     if type(fitSize) == "number" and fitSize > 0 then textSize = fitSize end
-    local inset = math.max(2, math.floor(textSize * 0.55 + 0.5))
+    local inset = math.max(2, math.round(textSize * 0.55))
     local okRegions, regions = pcall(function() return { cd:GetRegions() } end)
     if okRegions then
         for i = 1, #regions do

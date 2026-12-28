@@ -338,12 +338,12 @@ local function ApplyOne(entry)
             if sw > 0 and sh > 0 then
                 if type(x) ~= "number" then x = 0 end
                 if type(y) ~= "number" then y = 0 end
-                local qx = (string.find(point, "LEFT", 1, true) and -sw * 0.25)
-                    or (string.find(point, "RIGHT", 1, true) and sw * 0.25) or 0
-                local qy = (string.find(point, "TOP", 1, true) and sh * 0.25)
-                    or (string.find(point, "BOTTOM", 1, true) and -sh * 0.25) or 0
-                x = qx + math.max(-sw * 0.15, math.min(sw * 0.15, x))
-                y = qy + math.max(-sh * 0.15, math.min(sh * 0.15, y))
+                local qx = (string.contains(point, "LEFT") and -sw * 0.25)
+                    or (string.contains(point, "RIGHT") and sw * 0.25) or 0
+                local qy = (string.contains(point, "TOP") and sh * 0.25)
+                    or (string.contains(point, "BOTTOM") and -sh * 0.25) or 0
+                x = qx + math.clamp(x, -sw * 0.15, sw * 0.15)
+                y = qy + math.clamp(y, -sh * 0.15, sh * 0.15)
                 point, relativePoint = "CENTER", "CENTER"
             end
         end

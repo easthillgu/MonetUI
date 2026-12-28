@@ -191,7 +191,7 @@ function Share:Import(text)
     local sawHeader = false
 
     for line in text:gmatch("[^\n]+") do
-        line = line:gsub("^%s+", ""):gsub("%s+$", "")
+        line = string.trim(line, " \t\r\n\v\f")
         if line == Share.HEADER then
             sawHeader = true
         elseif line ~= "" and not line:match("^#") then

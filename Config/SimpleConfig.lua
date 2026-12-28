@@ -1088,7 +1088,7 @@ function SimpleConfig:Build()
     end
 
     local function SetOffset(value)
-        scrollOffset = math.max(0, math.min(MaxOffset(), value))
+        scrollOffset = math.clamp(value, 0, MaxOffset())
         -- 同时移动两个锚点，避免固定锚点拉扯内容尺寸。
         root:ClearAllPoints()
         root:SetPoint("TOPLEFT", view, "TOPLEFT", 0, scrollOffset)

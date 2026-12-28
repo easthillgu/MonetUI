@@ -1597,8 +1597,8 @@ function M:PrintTemplates(raw)
         local names = {}
         for name, entry in pairs(db) do
             local skinAs = type(entry.skinAs) == "string" and entry.skinAs or ""
-            if string.find(string.lower(name), filter, 1, true)
-                or string.find(string.lower(skinAs), filter, 1, true) then
+            if string.contains(string.lower(name), filter)
+                or string.contains(string.lower(skinAs), filter) then
                 names[#names + 1] = name
             end
         end

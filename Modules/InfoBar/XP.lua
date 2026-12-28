@@ -23,8 +23,7 @@ if not M then return end
 
 local EventBus = ns.EventBus
 local Color    = ns.Color
-local Scheduler = ns.Scheduler
-local xpSubId = nil
+local Fx       = ns.Fx
 local Secrets  = ns.Secrets
 local Media    = ns.Media
 local Widget   = ns.Widget
@@ -372,7 +371,7 @@ local function Draw(percent, restEnd)
     end
 
     -- 锚点算像素：FontString 不能锚到父框架的百分比位置。
-    local x = math.floor(percent * width + 0.5)
+    local x = math.round(percent * width)
     local half = MarkerSize() / 2
     local markerX = x
     if markerX < half then markerX = half end
@@ -400,47 +399,46 @@ end
 
 local Apply   -- 前向声明：动画收尾要回头再对一次目标值
 
-local function Tick(elapsed)
-    if not anim or not root then return end
+local function StepAnim(current, t)
+    if not root or not current then return end
 
-    anim.t = anim.t + elapsed
-    local t = anim.t / anim.dur
-    if t > 1 then t = 1 end
-
-    if anim.kind == "gain" then
+    if current.kind == "gain" then
         -- Smoothstep：起步和收尾都软，中段快，和施法条火花的走法一致。
         local eased = t * t * (3 - 2 * t)
-        local percent = anim.from + (anim.to - anim.from) * eased
+        local percent = current.from + (current.to - current.from) * eased
         displayed = percent
-        Draw(percent, anim.restEnd)
+        Draw(percent, current.restEnd)
 
         -- 三角越接近终点越白（白热），落定回本色
         local hot = (1 - eased) * 0.8
-        marker:SetVertexColor(anim.r + (1 - anim.r) * hot,
-                              anim.g + (1 - anim.g) * hot,
-                              anim.b + (1 - anim.b) * hot, 1)
+        marker:SetVertexColor(current.r + (1 - current.r) * hot,
+                              current.g + (1 - current.g) * hot,
+                              current.b + (1 - current.b) * hot, 1)
     else
         -- 升级：整段短促地闪两下，alpha 呼吸而不是变色
         local pulse = 0.35 + 0.65 * math.abs(math.cos(t * math.pi * 1.5))
-        fill:SetVertexColor(anim.r, anim.g, anim.b, pulse)
-        marker:SetVertexColor(anim.r, anim.g, anim.b, pulse)
-        rested:SetVertexColor(anim.r, anim.g, anim.b, 0.35 * pulse)
-    end
-
-    if t >= 1 then
-        if xpSubId then Scheduler:Unregister(xpSubId); xpSubId = nil end
-        anim = nil
-        Apply()
+        fill:SetVertexColor(current.r, current.g, current.b, pulse)
+        marker:SetVertexColor(current.r, current.g, current.b, pulse)
+        rested:SetVertexColor(current.r, current.g, current.b, 0.35 * pulse)
     end
 end
 
+--- 经验动画走统一 Fx（共享 Scheduler 主循环）；收尾再 Apply 对一次目标值。
 local function StartAnim(spec)
     if not root then return end
-    anim = spec
-    anim.t = 0
-    if not xpSubId then xpSubId = Scheduler:EveryFrame(Tick, "信息条:经验动画") end
+    local current = spec
+    anim = current
+    Fx:Tween("infobar:xp", 0, 1, spec.dur, function(_, t)
+        if anim ~= current then return end
+        StepAnim(current, t)
+    end, {
+        onDone = function()
+            if anim ~= current then return end
+            anim = nil
+            if root then Apply() end
+        end,
+    })
 end
-
 --- 涨了：从当前画到的值滑到新值。动画中途又涨一次就从半路接着滑。
 local function StartGain(data, from, to)
     local r, g, b = ColourOf(data)
@@ -460,7 +458,7 @@ end
 --- 停下动画并把画布交回 Apply（它会把颜色重置回本色）。
 local function StopAnim()
     if not root then return end
-    if xpSubId then Scheduler:Unregister(xpSubId); xpSubId = nil end
+    Fx:Cancel("infobar:xp")
     anim = nil
 end
 
@@ -814,3 +812,4 @@ M:AddDecoration({
     -- InfoBar 关掉时把暴雪经验条还回去（我们是 alpha 0 接管的，不还原它会一直透明）。
     remove = ShowBlizzardXP,
 })
+

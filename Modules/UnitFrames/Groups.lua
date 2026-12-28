@@ -183,34 +183,10 @@ end
 
 -- ===== 按钮外观 =====
 
--- 名字显示：窄团队框只放得下 3 个字，超长截前 3 个字（旧口径"只缩不裁"在 48px 上仍挤成一团）；小队框交给 FitText 缩字号。
+-- 名字显示：不再按字符数硬截；交给 FitName → Widget:FitText(preferAbbrev) 先用官方缩写，仍超宽才缩字号。
 
 --- 按钮名字的基础字号（FitText 的 baseSize 用；small 框 9 / 普通 10）。
 local function NameBaseSize(small) return small and 9 or 10 end
-
---- 名字最多几个字：窄团队框 3；小队框仍按原来的宽松上限。
-local function NameCap(cfg)
-    local wide = (cfg.width or 72) >= 100
-    if GetLocale() == "zhCN" then return wide and 7 or 3 end
-    return wide and 10 or 3
-end
-
---- UTF-8 安全截取前 N 个字：本客户端没有 utf8 库，string.sub 按字节会切碎汉字。
-local function HeadChars(text, limit)
-    if type(text) ~= "string" or limit == nil then return text end
-    local out, count, i, n = {}, 0, 1, #text
-    while i <= n and count < limit do
-        local b = string.byte(text, i)
-        local step = 1
-        if b >= 0xF0 then step = 4
-        elseif b >= 0xE0 then step = 3
-        elseif b >= 0xC0 then step = 2 end
-        out[#out + 1] = string.sub(text, i, math.min(i + step - 1, n))
-        i = i + step
-        count = count + 1
-    end
-    return table.concat(out)
-end
 
 --- 退路边框：四边各一条 1px 贴图（模板没带 BackdropTemplate 时的兜底；正常路径是 Widget:Theme）。
 --- plain / select 两条构建路径共用本函数，只差宿主与绘制层级，粗细 / 颜色由各自的 Size* 填。
@@ -438,13 +414,13 @@ local RIM_NEUTRAL = { 0.20, 0.20, 0.20 }
 local function DebuffCount(cfg, small)
     local n = cfg and cfg.debuffCount
     if type(n) ~= "number" then n = small and 1 or 3 end
-    return math.max(0, math.min(math.floor(n), 8))
+    return math.clamp(math.floor(n), 0, 8)
 end
 
 local function DebuffSize(cfg, small)
     local s = cfg and cfg.debuffSize
     if type(s) ~= "number" then s = small and 10 or 12 end
-    return math.max(6, math.min(math.floor(s), 24))
+    return math.clamp(math.floor(s), 6, 24)
 end
 
 --- 一排 debuff 图标：**右下角起、往左排**，压着血条下缘。名字左对齐且最多 3 / 7 个字，
@@ -686,14 +662,11 @@ local function UnitClassColor(unit)
 end
 
 local function DisplayName(button)
-    local raw = button.unitName or ""
-    local dash = string.find(raw, "-", 1, true)
-    if dash then raw = string.sub(raw, 1, dash - 1) end
-    -- 只截显示串，不改缓存的 button.unitName（UnitIsUnit / tooltip 仍要全名）。
-    return HeadChars(raw, button.nameCap)
+    -- 全名交给 Widget:FitText：先走 Ambiguate 官方缩写去服务器后缀，再用 SetTextToFit 按宽度缩写，仍超宽才缩字号。
+    return button.unitName or ""
 end
 
---- 名字缩字：占按钮宽最多 70%，超了缩字号、绝不裁字（Widget:FitText 单一入口；框宽在 StyleTexts 里已给血量文字留位）。
+--- 名字缩字：占按钮宽最多 70%；优先官方缩写（Widget:FitText 的 preferAbbrev），缩写后仍超宽才缩字号（框宽在 StyleTexts 里已给血量文字留位）。
 local function FitName(button, text)
     if not button.name then return end
     text = text or ""
@@ -716,7 +689,7 @@ local function FitName(button, text)
     else
         button.fitNameText, button.fitNameLimit, button.fitNameSize, button.fitNameBox = nil, nil, nil, nil
     end
-    Widget:FitText(button.name, text, limit, size, nil, 6, box)
+    Widget:FitText(button.name, text, limit, size, nil, 6, box, true)
 end
 
 local function UpdateHealth(button)
@@ -745,7 +718,7 @@ local function UpdateName(button)
     local unit = button.unit
     if not unit or not UnitExists(unit) then return end
 
-    -- 战斗窗口 UnitName 返回机密串：读到机密就不覆盖缓存（保持上一轮明文），绝不让 DisplayName 的 string.find 碰机密值。
+    -- 战斗窗口 UnitName 返回机密串：读到机密就不覆盖缓存（保持上一轮明文），绝不让 DisplayName / Ambiguate 碰机密值。
     local ok, name = pcall(UnitName, unit)
     if ok and type(name) == "string" and not Secrets.IsSecret(name) then
         button.unitName = name
@@ -874,14 +847,15 @@ local function ShortNum(value)
     return value
 end
 
-local function HealthPercent(unit, current, maximum)
-    local c, m = Secrets.Number(current), Secrets.Number(maximum)
-    if c and m and m > 0 then return c / m * 100 end
+local function HealthPct(unit, current, maximum)
+    -- 官方 C 侧百分比优先（与 HealthFraction 同口径）；受限时返回值可能机密，交给 SetFormattedText。
     local constants = _G.CurveConstants
-    if _G.UnitHealthPercent and constants and constants.ScaleTo100 then
+    if unit and _G.UnitHealthPercent and constants and constants.ScaleTo100 then
         local ok, pct = pcall(UnitHealthPercent, unit, true, constants.ScaleTo100)
         if ok and (Secrets.IsSecret(pct) or pct ~= nil) then return pct end
     end
+    local c, m = Secrets.Number(current), Secrets.Number(maximum)
+    if c and m and m > 0 then return c / m * 100 end
 end
 
 local function UpdateHealthText(button)
@@ -913,7 +887,7 @@ local function UpdateHealthText(button)
 
     local current, maximum = UnitHealth(unit), UnitHealthMax(unit)
     if mode == "percent" then
-        local pct = HealthPercent(unit, current, maximum)
+        local pct = HealthPct(unit, current, maximum)
         if pct == nil or not pcall(fs.SetFormattedText, fs, "%.0f%%", pct) then
             fs:SetText("")
         end
@@ -1151,7 +1125,6 @@ local function CreateHeader(name, parent, cfg, count, kind)
         ns:Mark(button, "groupButton", true)
         ns:Mark(button, "groupKind", kind)   -- 提示模式按小队 / 团队各自设置走；旁表，不写安全按钮字段
         StyleButton(button, cfg, (cfg.width or 72) < 100)
-        button.nameCap = NameCap(cfg)
 
         -- 单位提示：initialConfigFunction 每颗按钮只在出生时跑一次，挂这里天然幂等（StyleButton 会被 Restyle* 反复调用）。
         -- 绝不 SetScript / Widget:UnitTooltip —— 会污染安全按钮（见 TipEnter 上方注释）。
@@ -1799,7 +1772,6 @@ local function RestyleKind(kind, cfg)
     for i = 1, #state.buttons do
         local button = state.buttons[i]
         StyleButton(button, cfg, cfg.width < 100)
-        button.nameCap = NameCap(cfg)
     end
 end
 
@@ -2166,7 +2138,6 @@ end
 
 -- 导出供测试 / 其它单位框样式复用（都是文件局部函数的显式出口）。
 M.StyleButton = StyleButton
-M.NameCap = NameCap
 M.UpdateHealthText = UpdateHealthText
 M.FrameHeight = FrameHeight
 

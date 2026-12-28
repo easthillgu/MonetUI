@@ -53,7 +53,7 @@ end
 local function SyncStanceAnchor()
     local bar = bars.BarStance
     if not bar or not bar.def then return end
-    bar.def.relativeTo = "Bar" .. math.max(1, math.min(BarCount(), 8))
+    bar.def.relativeTo = "Bar" .. math.clamp(BarCount(), 1, 8)
 end
 
 --- 这条是不是"收养暴雪按钮"的条（宠物 / 姿态）：图标、冷却、选中态全由暴雪自己刷，

@@ -1,3 +1,35 @@
+-- 宿主机 Lua 没有客户端的官方 Lua 扩展：加载线上代码前补最小同名桩（仅离线探针用）。
+if not math.round then
+    math.round = function(value, decimalPlaces)
+        local mult = 10 ^ (decimalPlaces or 0)
+        local x = value * mult
+        if x >= 0 then return math.floor(x + 0.5) / mult end
+        return math.ceil(x - 0.5) / mult
+    end
+end
+if not math.clamp then
+    math.clamp = function(value, minimum, maximum)
+        if value < minimum then return minimum end
+        if value > maximum then return maximum end
+        return value
+    end
+end
+if not string.contains then
+    string.contains = function(haystack, needle)
+        return string.find(haystack, needle, 1, true) ~= nil
+    end
+end
+if not string.trim then
+    string.trim = function(s, chars)
+        chars = chars or " \t\r\n"
+        local set = {}
+        for i = 1, #chars do set[chars:sub(i, i)] = true end
+        local a, b = 1, #s
+        while a <= b and set[s:sub(a, a)] do a = a + 1 end
+        while b >= a and set[s:sub(b, b)] do b = b - 1 end
+        return s:sub(a, b)
+    end
+end
 -- tools/test-share.lua
 -- A8 轻量版的离线自测（纯 Lua 5.1，不需要游戏）：
 --   1) 导出串带版本头、白名单外的顶层键（compatReport 等诊断账本）不出现；

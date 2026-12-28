@@ -209,7 +209,7 @@ local function Check()
         if not armed then return end
         armed = false
 
-        local text = string.format("最低剩 %d%%，记得修理", math.floor(pct + 0.5))
+        local text = string.format("最低剩 %d%%，记得修理", math.round(pct))
         local toast = ns:GetModule("Toast")
         if toast and toast.Notify then
             -- 告警族带 ⚠ 图标 + 危险红（2026-11-16 全仓提示/告警接图标的口径）。

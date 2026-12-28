@@ -979,7 +979,7 @@ local function CombatCollapseCounts()
         return 0, 0
     end
     if Secrets.IsSecret(total) or Secrets.IsSecret(hidden) then return 0, 0 end
-    hidden = math.max(0, math.min(hidden, total))
+    hidden = math.clamp(hidden, 0, total)
     return total, hidden
 end
 

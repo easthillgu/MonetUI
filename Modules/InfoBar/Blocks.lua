@@ -334,7 +334,7 @@ local function Latency()
     local ok, _, _, ms = pcall(_G.GetNetStats)
     if not ok then return nil end
     ms = Secrets.Number(ms)
-    return ms and math.floor(ms + 0.5) or nil
+    return ms and math.round(ms) or nil
 end
 
 local function Framerate()
@@ -342,7 +342,7 @@ local function Framerate()
     local ok, value = pcall(_G.GetFramerate)
     if not ok then return nil end
     value = Secrets.Number(value)
-    return value and math.floor(value + 0.5) or nil
+    return value and math.round(value) or nil
 end
 
 -- No "total addon memory" call exists: the total is summed from `GetAddOnMemoryUsage(name)`, and the

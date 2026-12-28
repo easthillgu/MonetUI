@@ -462,7 +462,7 @@ local function SkinClubEntry(entry)
     for _, reg in ipairs(RegionsOf(entry)) do
         if KindOf(reg) == "Texture" and type(reg.GetAtlas) == "function" then
             local ok, atlas = pcall(reg.GetAtlas, reg)
-            if ok and type(atlas) == "string" and atlas:find("pressed", 1, true) then sel = reg break end
+            if ok and type(atlas) == "string" and string.contains(atlas, "pressed") then sel = reg break end
         end
     end
     if sel then Mark(entry, "cfSel", sel) end
@@ -693,6 +693,17 @@ local CHAT_EXTRA_WINDOWS = { "ChannelFrame", "ChatConfigFrame" }
 
 -- 聊天带：只改 ChatFrame1 高度，位置/宽度交给暴雪；页签容器抬回原位。
 -- === CHAT BAND §8.89 BEGIN ===
+-- 统一动效层在正式加载时由 Utils/Fx.lua 提供；离线 chat-band-probe 只截取本段，
+-- 没有 Fx 时退化为"立即落终态"，保证纯 Lua 探针仍能执行 ReleaseEditFade / FadeTo。
+local Fx = ns.Fx
+if not Fx then
+    Fx = { FadeOn = function() return false end, Cancel = function() return false end }
+    function Fx:Tween(_, from, to, _, apply, opts)
+        local _ = from
+        if type(apply) == "function" then apply(to, 1, nil) end
+        if opts and type(opts.onDone) == "function" then opts.onDone(to) end
+    end
+end
 local CHAT_INPUT_BAND = 32        -- 必须等于 EditBox 模板的 `<Size y="32"/>`
 --- 页签**挪到聊天框底边外侧**：输入框已还给客户端（锚回 `ChatFrame1` 顶边），页签若同区必被输入框压住 ⇒ 钉到背板底边、常显。
 local CHAT_TAB_AT_BOTTOM = true   -- 页签落位：true = 框底外侧（常显）；false = 旧的输入带内（悬停淡入）
@@ -716,10 +727,9 @@ local CHAT_CHANNEL_STATE = {}     -- controlBg → 上次频道色；稳定轮�
 local INPUT_LAYER = {}            -- §8.92 名字 → { eb = 原始 frameLevel, cb = 原始背板 level }
 local chatHideToken = 0
 local CHAT_FADE_TARGET           -- 淡入淡出目标 alpha（1 显示 / 0 隐藏）
-local CHAT_FADE_FRAME            -- 承载 OnUpdate 插值的私有帧（仅在真客户端创建）
 --- 输入框渐隐状态：name → { cur, target, idleSince, pollAt }；`cur` 是我们认定的 alpha（不每帧回读，避免抖）。
 local EDIT_FADE = {}
-local EDIT_FADE_FRAME            -- 私有 OnUpdate 帧，仅在存在 fade 档时创建
+local EDIT_FADE_JOB              -- 输入框焦点轮询订阅（只在 fade 档有人时存在）
 
 local ChatBand = {}
 ChatBand.dynamic = {}    -- 运行期新建的临时聊天窗名（FCF_OpenTemporaryWindow，>10）
@@ -799,7 +809,7 @@ function ChatBand:PinEditBox(name)
         pcall(eb.SetPoint, eb, "BOTTOMLEFT", cf, "TOPLEFT", 0, 0)
         pcall(eb.SetPoint, eb, "BOTTOMRIGHT", cf, "TOPRIGHT", 0, 0)
     end
-    -- 暴雪把非活动窗口的输入框整框淡到 0.35，显示着的抬回不透明；`fade` 档的 alpha 归 `EditFadeStep` 管，拉回 1 会永远渐不隐。
+    -- 暴雪把非活动窗口的输入框整框淡到 0.35，显示着的抬回不透明；`fade` 档的 alpha 归 Fx 过渡管，拉回 1 会永远渐不隐。
     local okS, shown = pcall(eb.IsShown, eb)
     if okS and shown and self:EditBoxMode() ~= "fade" then
         local okAl, aRaw = pcall(eb.GetAlpha, eb)
@@ -893,7 +903,7 @@ function ChatBand:HoldEditBox(name)
     local st = EDIT_FADE[name]
     if not st then
         local okA, a = pcall(eb.GetAlpha, eb)
-        local cur = (okA and type(a) == "number") and a or 1
+        local cur = ReadNum(a) or 1
         st = { cur = cur, from = cur, target = cur, idleSince = nil, pollAt = 0 }
         EDIT_FADE[name] = st
     end
@@ -904,8 +914,13 @@ end
 function ChatBand:ReleaseEditFade(name)
     if not EDIT_FADE[name] then return end
     EDIT_FADE[name] = nil
+    Fx:Cancel("social:edit:" .. name)
     self:SetEditAlpha(name, 1)
     self:SyncEditMouse(name)
+    if next(EDIT_FADE) == nil and EDIT_FADE_JOB then
+        ns.Scheduler:Unregister(EDIT_FADE_JOB)
+        EDIT_FADE_JOB = nil
+    end
 end
 
 --- 输入框鼠标仲裁（三档通用）。一次修复（关时 + AnyHover 开回来）实机不够：悬停是点击的前置，悬停即开等于没关；
@@ -946,8 +961,39 @@ function ChatBand:SyncEditMouse(name)
     end
 end
 
---- 私有插值帧：一个 OnUpdate 推进所有输入框（每个 eb 各挂一个会散成十几个脚本）；焦点态每 `CHAT_EDIT_POLL_STEP` 秒判一次。
-local function EditFadeStep(_, dt)
+--- 输入框 alpha 过渡：状态仍按姓名旁表记，过渡交给统一 Fx（共享主循环），不建私有 OnUpdate 帧。
+local function SetEditAlphaState(name, st, a)
+    st.cur = a
+    ChatBand:SetEditAlpha(name, a)
+end
+
+local function SetEditTarget(name, st, want)
+    if st.target == want then return end
+    local cur = st.cur or 1
+    st.from = cur
+    st.target = want
+    local key = "social:edit:" .. name
+    if not Fx:FadeOn() then
+        Fx:Cancel(key)
+        SetEditAlphaState(name, st, want)
+        return
+    end
+    local dur = (want < cur) and CHAT_EDIT_FADE_OUT or CHAT_EDIT_FADE_IN
+    Fx:Tween(key, cur, want, dur, function(v)
+        local live = EDIT_FADE[name]
+        if live ~= st then return end
+        SetEditAlphaState(name, st, v)
+    end, {
+        onDone = function()
+            local live = EDIT_FADE[name]
+            if live ~= st then return end
+            SetEditAlphaState(name, st, want)
+        end,
+    })
+end
+
+--- 焦点态轮询（200ms 一次）：只判断"该显示 / 该淡出"，真正的 alpha 过渡在 Fx:Tween 里。
+local function EditFadePoll()
     local now = 0
     if type(GetTime) == "function" then
         local ok, t = pcall(GetTime)
@@ -956,59 +1002,47 @@ local function EditFadeStep(_, dt)
     local alive = false
     for name, st in pairs(EDIT_FADE) do
         local eb = Skin:Need(name .. "EditBox")
-        local okS, shown = false, false
-        if eb then okS, shown = pcall(eb.IsShown, eb) end
-        if not (eb and okS and shown) then
-            st.pollAt = 0          -- 窗口被藏起来：清掉节流，下次露面立刻重判
-        else
+        local shown = false
+        if eb then
+            local okS, s = pcall(eb.IsShown, eb)
+            shown = okS and s == true
+        end
+        if shown then
             alive = true
             if now >= (st.pollAt or 0) then
                 st.pollAt = now + CHAT_EDIT_POLL_STEP
-                local okF, focused = pcall(eb.HasFocus, eb)
-                focused = okF and focused == true
+                local focused = false
+                if eb then
+                    local okF, f = pcall(eb.HasFocus, eb)
+                    focused = okF and f == true
+                end
                 if focused then
                     st.idleSince = nil
-                    if st.target ~= 1 then st.from = st.cur; st.target = 1 end
+                    SetEditTarget(name, st, 1)
                 else
                     st.idleSince = st.idleSince or now
                     local want = (now - st.idleSince >= CHAT_EDIT_IDLE_DELAY) and CHAT_EDIT_IDLE_ALPHA or 1
-                    if st.target ~= want then st.from = st.cur; st.target = want end
+                    SetEditTarget(name, st, want)
                 end
                 -- 焦点边沿同拍结算层级 + 鼠标（0.2s 节流够快；SyncInputLayer 末尾自带 SyncEditMouse）。
                 ChatBand:SyncInputLayer(name)
             end
-            local cur, tgt = st.cur or 1, st.target or 1
-            if math.abs(cur - tgt) > 0.004 then
-                local dur = (tgt < cur) and CHAT_EDIT_FADE_OUT or CHAT_EDIT_FADE_IN
-                local span = math.abs(tgt - (st.from or cur))
-                local step = (dur > 0) and ((dt or 0) * math.max(span, 0.05) / dur) or 1
-                if tgt > cur then cur = math.min(tgt, cur + step) else cur = math.max(tgt, cur - step) end
-                st.cur = cur
-                ChatBand:SetEditAlpha(name, cur)
-            end
+        else
+            st.pollAt = 0
         end
     end
-    if not alive then EDIT_FADE_FRAME:Hide() end
+    if not alive and EDIT_FADE_JOB then
+        ns.Scheduler:Unregister(EDIT_FADE_JOB)
+        EDIT_FADE_JOB = nil
+    end
 end
-
--- 每帧驱动进 /mui perf 外部账：Profile 壳**不改实参** ⇒ 签名保持 (_, dt)；模块级稳定引用只包一次，摘除侧 Hide 帧即停。
-local EditFadeTracked = ns.Scheduler and ns.Scheduler:Profile("social:inputfade", "聊天:输入框渐隐", EditFadeStep)
-    or EditFadeStep
 
 function ChatBand:EnsureEditFadeFrame()
-    -- 桩环境（回归探针）没有 CreateFrame：不建帧，fade 档退化成"保持 shown、alpha 不动"，断言仍可验。
-    if type(CreateFrame) ~= "function" then return end
-    if EDIT_FADE_FRAME then
-        if not EDIT_FADE_FRAME:IsShown() then EDIT_FADE_FRAME:Show() end
-        return
+    -- 轮询只在存在 fade 档输入框状态时挂；没有 Scheduler 的桩环境直接不挂，fade 档退化成"保持 shown"。
+    if ns.Scheduler and not EDIT_FADE_JOB then
+        EDIT_FADE_JOB = ns.Scheduler:Every(CHAT_EDIT_POLL_STEP * 1000, EditFadePoll, "聊天:输入框轮询")
     end
-    local f = CreateFrame("Frame")
-    f:Hide()
-    f:SetScript("OnUpdate", EditFadeTracked) -- Profile 壳：挂上期间每拍记一笔外部账
-    EDIT_FADE_FRAME = f
-    f:Show()
 end
-
 --- 声明式分发（借鉴 Chattynator 的 `skinner[regionType]`）：按区域类型钉合的逻辑收进 `ChatBand.skinners`，`PinLayout`
 --- 只做分发。表里仍保留 `if name == "ChatFrame1"` 这些字面结构 —— 回归桩 `chat-band-probe.lua` 按串校验，移走会红。
 ChatBand.skinners = {
@@ -1363,56 +1397,41 @@ function ChatBand:SyncChrome()
     if ok and type(cur) == "number" then self:ApplyChromeAlpha(cur) end
 end
 
---- 页签渐隐驱动：模块级稳定引用（Profile 记账要求）；状态在 CHAT_FADE_TARGET / CHAT_FADE_FRAME（全局唯一一条曲线），
---- Profile 壳不改实参 ⇒ 签名保持 (self, dt)（self 是承载插值的私有帧）。
-local function TabFadeStep(self, dt)
-    local tgt = CHAT_FADE_TARGET
-    if not tgt then self:Hide(); return end
-    local g = Skin:Need("GeneralDockManager")
-    if not g then self:Hide(); CHAT_FADE_TARGET = nil; return end
-    local ok2, c = pcall(g.GetAlpha, g)
-    c = (ok2 and type(c) == "number") and c or tgt
-    local step = (dt or 0) / ChatBand:FadeTime()   -- self 是帧，不是 ChatBand；必须显式用表名调
-    if tgt > c then c = math.min(tgt, c + step) else c = math.max(tgt, c - step) end
-    -- 页签容器 + 按钮框写同一条曲线（§8.95）：只写 GDM 会看到"页签淡掉了、喇叭还亮着"。
-    ChatBand:ApplyChromeAlpha(c)
-    if math.abs(c - tgt) < 0.01 then
-        ChatBand:ApplyChromeAlpha(tgt)
-        CHAT_FADE_TARGET = nil
-        self:Hide()
-    end
-end
-
--- 按需挂/摘的每帧驱动进 /mui perf 外部账；所有页签共用一条 GDM 曲线，一个 key 合成一路。
-local TabFadeTracked = ns.Scheduler and ns.Scheduler:Profile("social:tabfade", "聊天:页签渐隐", TabFadeStep)
-    or TabFadeStep
-
---- 页签淡入淡出（借鉴 Chattynator 的 fadeInterpolator）：真帧挂 OnUpdate 线性插值；`SetScript` 不存在的桩环境
---- 直接落到离散目标，行为不变（回归桩走硬切换）。
+--- 页签淡入淡出：统一 Fx:Tween 推 GDM 与按钮框的共享曲线（不碰暴雪脚本槽，不建私有帧）。
+--- `SetScript` 不存在的桩环境直接落到离散目标；fade 关掉时也直接落终态。
 function ChatBand:FadeTo(show)
     local gdm = Skin:Need("GeneralDockManager")
     if not gdm then return end
     if type(gdm.SetScript) ~= "function" then
-        self:SetTabsVisible(show)   -- show 已是布尔（true/false）；桩与真客户端都是标准 Lua，0 都为真，统一用布尔最稳
+        self:SetTabsVisible(show)
         return
     end
-    local want = show and 1 or 0    -- 布尔 → alpha 数值；两种 Lua 里 0 都是真值，这里只把布尔 on/off 拼成 1/0
+    local want = show and 1 or 0
     local ok, cur = pcall(gdm.GetAlpha, gdm)
     cur = (ok and type(cur) == "number") and cur or want
     if math.abs(cur - want) < 0.01 then
+        Fx:Cancel("social:tabfade")
+        CHAT_FADE_TARGET = nil
         -- GDM 已在目标档，但暴雪可能单独把 ButtonFrame 改回 1.0/0.2 ⇒ 顺手同步一次（§8.95）。
         self:ApplyChromeAlpha(want)
         return
     end
-    CHAT_FADE_TARGET = want
-    if not CHAT_FADE_FRAME then
-        CHAT_FADE_FRAME = CreateFrame("Frame")
-        CHAT_FADE_FRAME:Hide()
-        CHAT_FADE_FRAME:SetScript("OnUpdate", TabFadeTracked)
+    if not Fx:FadeOn() then
+        Fx:Cancel("social:tabfade")
+        CHAT_FADE_TARGET = nil
+        self:ApplyChromeAlpha(want)
+        return
     end
-    CHAT_FADE_FRAME:Show()
+    CHAT_FADE_TARGET = want
+    Fx:Tween("social:tabfade", cur, want, self:FadeTime(), function(a)
+        ChatBand:ApplyChromeAlpha(a)
+    end, {
+        onDone = function()
+            CHAT_FADE_TARGET = nil
+            ChatBand:ApplyChromeAlpha(want)
+        end,
+    })
 end
-
 function ChatBand:AnyHover()
     for _, inside in pairs(CHAT_HOVER) do if inside then return true end end
     return false
@@ -1648,3 +1667,6 @@ M:Panel("tabard", {
         "TabardFrameAcceptButton", "TabardFrameCancelButton",
     },
 })
+
+
+

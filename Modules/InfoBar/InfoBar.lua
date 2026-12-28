@@ -9,8 +9,8 @@ local EventBus = ns.EventBus
 local Color    = ns.Color
 local Media    = ns.Media
 local Scheduler = ns.Scheduler
+local Fx       = ns.Fx
 local Secrets  = ns.Secrets
-local infobarSubId = nil
 
 --- 慢刷块（货币 5s / 系统 1s）不各自挂逐帧 OnUpdate，由一条 1 秒订阅统一驱动：
 --- 旧写法两块常驻 OnUpdate，条隐藏 / 模块关闭 / 宠物对战时也每秒空转 120 次。
@@ -40,7 +40,6 @@ local blockAlpha, targetBlockAlpha = 0, 0
 local barAlpha,   targetBarAlpha   = 0, 0
 local pulseColor                   -- nil = no pulse; {r,g,b} = pulsing edge
 local pulseFrame, pulseEdges       -- 闪烁专用覆盖层（bar 的子框，压在 XP 线与其它子框之上）
-local pulsePhase = 0
 local hoverDepth = 0
 local hiddenForPetBattle = false
 -- 战斗状态不在这里维护：统一用 `ns:InCombat()`（Core 用 PLAYER_REGEN_* 事件维护）。
@@ -107,6 +106,23 @@ local function EnsurePulseOverlay()
     return pulseFrame
 end
 
+--- 脉冲循环：原生 AnimationGroup + BOUNCE，在覆盖层自己的箱体上呼吸；没有每帧 Lua，也不碰暴雪对象。
+local function EnsurePulseLoop()
+    if not pulseFrame then return end
+    if Fx:IsActive(pulseFrame, "infobar:pulse") then return end
+    pulseFrame:SetAlpha(PULSE_A1)
+    Fx:Play(pulseFrame, {
+        { type = "Alpha", from = PULSE_A0, to = PULSE_A1, duration = 0.5 / PULSE },
+    }, { key = "infobar:pulse", loop = "BOUNCE" })
+end
+
+local function PausePulseFx()
+    if pulseFrame then
+        Fx:Stop(pulseFrame, "infobar:pulse")
+        pulseFrame:Hide()
+    end
+end
+
 --- Push the current animation state onto the bar; the only place colours/alpha are written, so values cannot drift from what the tick believes.
 local function ApplyColors()
     if not bar then return end
@@ -118,8 +134,8 @@ local function ApplyColors()
     local br, bg, bb, ba = Color:GetEdge()
     if pulseColor then
         br, bg, bb = pulseColor[1], pulseColor[2], pulseColor[3]
-        -- Sine keeps the edge in the light: a slow breath, not a blink.
-        ba = 0.35 + 0.65 * math.abs(math.sin(pulsePhase * math.pi))
+        -- 呼吸由覆盖层的原生 Alpha 动画负责，这里只给静态边框一个中档亮度。
+        ba = 0.65
     end
     Widget:BorderColor(bar, br, bg, bb, ba or 1)
 
@@ -135,14 +151,14 @@ local function ApplyColors()
     if pulseColor then
         EnsurePulseOverlay()
         if pulseFrame then
-            local a = PULSE_A0 + (PULSE_A1 - PULSE_A0) * math.abs(math.sin(pulsePhase * math.pi))
             for i = 1, #pulseEdges do
-                pulseEdges[i]:SetVertexColor(pulseColor[1], pulseColor[2], pulseColor[3], a)
+                pulseEdges[i]:SetVertexColor(pulseColor[1], pulseColor[2], pulseColor[3], 1)
             end
             pulseFrame:Show()
+            EnsurePulseLoop()
         end
     elseif pulseFrame then
-        pulseFrame:Hide()
+        PausePulseFx()
     end
 end
 
@@ -156,51 +172,33 @@ local function PaintTexts()
     end
 end
 
+--- 淡入淡出走 Fx:Tween（共享主循环）；只补 alpha，不每帧重算脉冲（脉冲是原生 AnimationGroup）。
 local function Kick()
     if not bar then return end
-    if blockAlpha ~= targetBlockAlpha or barAlpha ~= targetBarAlpha or pulseColor then
-        if not infobarSubId then
-            infobarSubId = Scheduler:EveryFrame(function(elapsed) M:Tick(elapsed) end, "信息条:淡入淡出")
-        end
+    local b0, a0 = blockAlpha, barAlpha
+    local b1, a1 = targetBlockAlpha, targetBarAlpha
+    if b0 == b1 and a0 == a1 then
+        Fx:Cancel("infobar:fade")
+        return
     end
+    local dur = math.max(math.abs(b1 - b0), math.abs(a1 - a0)) / FADE
+    if not Fx:FadeOn() or dur <= 0 then
+        Fx:Cancel("infobar:fade")
+        blockAlpha, barAlpha = b1, a1
+        ApplyColors()
+        return
+    end
+    Fx:Tween("infobar:fade", 0, 1, dur, function(_, t)
+        blockAlpha = b0 + (b1 - b0) * t
+        barAlpha = a0 + (a1 - a0) * t
+        ApplyColors()
+    end, {
+        onDone = function()
+            blockAlpha, barAlpha = b1, a1
+            ApplyColors()
+        end,
+    })
 end
-
-function M:Tick(elapsed)
-    if not bar then return end
-    local running = false
-
-    if blockAlpha ~= targetBlockAlpha then
-        local step = FADE * elapsed
-        if blockAlpha < targetBlockAlpha then
-            blockAlpha = math.min(blockAlpha + step, targetBlockAlpha)
-        else
-            blockAlpha = math.max(blockAlpha - step, targetBlockAlpha)
-        end
-        running = true
-    end
-
-    if barAlpha ~= targetBarAlpha then
-        local step = FADE * elapsed
-        if barAlpha < targetBarAlpha then
-            barAlpha = math.min(barAlpha + step, targetBarAlpha)
-        else
-            barAlpha = math.max(barAlpha - step, targetBarAlpha)
-        end
-        running = true
-    end
-
-    if pulseColor then
-        pulsePhase = (pulsePhase + elapsed * PULSE) % 2
-        running = true
-    end
-
-    ApplyColors()
-
-    if not running then
-        if infobarSubId then Scheduler:Unregister(infobarSubId); infobarSubId = nil end
-    end
-end
-
 --- Resting / hovered opacities, honouring the "mouseover" setting.
 local function SetFadeTargets(hovering)
     if Setting("mouseover") ~= true then
@@ -716,12 +714,12 @@ function M:Initialize()
     -- Pet battles take over the screen; the strip is furniture, so it goes.
     EventBus:Register("PET_BATTLE_OPENING_START", function()
         hiddenForPetBattle = true
-        if bar and M.active then bar:SetShown(false) end
+        if bar and M.active then bar:SetShown(false); PausePulseFx() end
         M:SyncTicker()
     end)
     EventBus:Register("PET_BATTLE_CLOSE", function()
         hiddenForPetBattle = false
-        if bar and M.active then bar:SetShown(true) end
+        if bar and M.active then bar:SetShown(true); ApplyColors() end
         M:SyncTicker()
     end)
 
@@ -792,7 +790,9 @@ function M:ApplyLayout()
     self:Relayout()
     -- 装饰件跟着条体的尺寸 / 贴边方向走（经验条就挂在底边那条衬线上）。
     self:ApplyDecorations()
-    bar:SetShown(self.active and not hiddenForPetBattle)
+    local shown = self.active and not hiddenForPetBattle
+    bar:SetShown(shown)
+    if shown then ApplyColors() else PausePulseFx() end
     self:SyncTicker()
 end
 
@@ -805,6 +805,8 @@ function M:SetEnabled(enabled)
         -- Hiding the bar suppresses its OnLeave, so reset the hover count or the strip would come back faded-in-but-not-hovered.
         hoverDepth = 0
         SetFadeTargets(false)
+        Fx:Cancel("infobar:fade")
+        PausePulseFx()
         -- 装饰替我们接管的暴雪框（目前是经验条）要还回去，否则它们会一直停在 alpha 0。
         self:RemoveDecorations()
     end
@@ -991,3 +993,6 @@ function M:HandleCommand(rest)
 end
 
 ns:Register("InfoBar", M)
+
+
+

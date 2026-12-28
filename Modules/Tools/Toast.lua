@@ -10,9 +10,9 @@ local Color    = ns.Color
 local Media    = ns.Media
 local Math     = ns.Math
 local EventBus = ns.EventBus
--- 下面 Fill / Tick / ColumnCount 防机密值要用 Secrets.CanRead —— 必须在这里声明：漏了加载期不报错，只弹红字。
+-- 下面 PrimaryDelta / HoldFor / ColumnCount 防机密值要用 Secrets.CanRead —— 必须在这里声明：漏了加载期不报错，只弹红字。
 local Secrets  = ns.Secrets
-local Scheduler = ns.Scheduler
+local Fx       = ns.Fx
 
 local M = { name = "Toast" }
 ns.Toast = M
@@ -31,10 +31,9 @@ local GAP        = 10     -- 列间距
 local COLUMN_X = { 0, WIDTH + GAP, -(WIDTH + GAP) }
 local MAX_COLUMNS = #COLUMN_X
 
--- 每列一个面板：{ frame, accent, title, body, drain, icon, phase, t, holdFor, entry }
+-- 每列一个面板：{ frame, accent, title, body, drain, icon, phase, token, holdFor, entry }
 local panels = {}
 local queue = {}          -- 列都占着时的待播：{ title=, text= }
-local toastSubId = nil    -- 动画订阅只有一份：所有列共用同一拍，没列在动就摘掉
 
 --- 通知总开关 + 各消费者开关的读取口。
 function M:Settings()
@@ -113,34 +112,77 @@ local function HoldFor(entry)
     return entry.hold or math.max(1, d)
 end
 
---- A6 动效门：fade 关掉时横幅直接落到终态（alpha 1 / 立刻收列），不排任何过渡。
---- 问 ns.Motion（模块可能关着 / 还没 Initialize），拿不到就按"允许"处理，行为与旧版一致。
-local function FadeOn()
-    local Motion = ns.Motion
-    if not Motion or type(Motion.Fade) ~= "function" then return true end
-    return Motion:Fade()
+--- A6 动效门：统一走 Fx:FadeOn()（Motion.fade）。关掉时横幅直接出现、停留、消失，不建过渡动画。
+local FadeOn = function() return Fx:FadeOn() end
+
+--- 前向声明：收列 / 停留 / 淡出。
+local Finish
+local HoldThenDismiss
+local StartFadeOut
+
+--- 进入淡出段：停排空线、把底部排空线收完，再播 FADE_OUT 的 alpha 淡出。
+--- 注意不要用单个原生动画的 SetStartDelay 兼做“停留计时”：1.60 的组时长按动画本身算，
+--- OnFinished 可能在 delay 到期前就触发（实机表现就是横幅闪一下就消失）。
+StartFadeOut = function(p, token)
+    p.phase = "out"
+    Fx:Stop(p.drain, "toast:drain")
+    -- Texture:SetScale 在 1.60 校验必须 > 0（传 0 会报 "Scale must be > 0"）；收排空线用 Hide。
+    p.drain:SetScale(1)
+    p.drain:Hide()
+    if FadeOn() then
+        Fx:Alpha(p.frame, 1, 0, FADE_OUT, {
+            key = "toast:alpha",
+            onDone = function()
+                if p.token == token and p.phase == "out" then Finish(p) end
+            end,
+        })
+    else
+        Finish(p)
+    end
 end
 
---- 填满一列并开始播：每列自己的阶段计时，互不影响。
+--- 进入停留段：排空线线性缩短；走完停留时长后（排空线的正常 duration/OnFinished）
+--- 再切淡出。两段动画分别挂在 frame / drain 上，也避开“在自己的 OnFinished 里重建同组”的重入。
+HoldThenDismiss = function(p, token)
+    p.phase = "hold"
+    Fx:ScaleX(p.drain, 1, 0, p.holdFor, {
+        key = "toast:drain",
+        onDone = function()
+            if p.token == token and p.phase == "hold" then
+                if FadeOn() then StartFadeOut(p, token) else Finish(p) end
+            end
+        end,
+    })
+end
+
+--- 填满一列并开始播：每列自己的阶段回调，互不影响（全部走原生 AnimationGroup，不再排每帧订阅）。
 local function Fill(p, entry)
     Dress(p, entry)
 
     local frame = p.frame
-    frame:SetAlpha(0)
-    -- 先读宽度并检查是否为机密值（防止 SetWidth 里的机密值拦截）
-    local fw = frame:GetWidth() or WIDTH
-    if not Secrets.CanRead(fw) then fw = WIDTH end
-    p.drain:SetWidth(fw)
-    frame:Show()
-
+    p.token = (p.token or 0) + 1
+    local token = p.token
+    p.drain:SetScale(1)
+    p.drain:Show()
     p.holdFor = HoldFor(entry)
+
     if FadeOn() then
-        p.phase, p.t = "in", 0
+        frame:SetAlpha(0)
+        frame:Show()
+        p.phase = "in"
+        Fx:Alpha(frame, 0, 1, FADE_IN, {
+            key = "toast:alpha",
+            onDone = function()
+                if p.token ~= token or p.phase ~= "in" then return end
+                HoldThenDismiss(p, token)
+            end,
+        })
     else
         frame:SetAlpha(1)
-        p.phase, p.t = "hold", 0
+        frame:Show()
+        p.phase = "hold"
+        HoldThenDismiss(p, token)
     end
-    if not toastSubId then toastSubId = Scheduler:EveryFrame(M.Tick, "提示条:动画") end
 end
 
 --- 同 kind 的旧条目只该留一条：排队里的删掉，正在播的那列**就地换内容**（不重播淡入，否则每次换区域都闪）。
@@ -158,11 +200,14 @@ local function RetargetKind(entry)
             Dress(p, entry)
             p.holdFor = HoldFor(entry)
             if p.phase ~= "in" then
-                p.phase, p.t = "hold", 0
-                local fw = p.frame:GetWidth() or WIDTH
-                if not Secrets.CanRead(fw) then fw = WIDTH end
-                p.drain:SetWidth(fw)
+                p.token = (p.token or 0) + 1
+                local token = p.token
+                Fx:Stop(p.frame, "toast:alpha")
+                Fx:Stop(p.drain, "toast:drain")
+                p.drain:SetScale(1)
+                p.drain:Show()
                 p.frame:SetAlpha(1)
+                HoldThenDismiss(p, token)
             end
             return true
         end
@@ -188,68 +233,16 @@ local function Dispatch()
 end
 
 --- 一列播完：收掉自己，然后立刻看队列里有没有下一条。
-local function Finish(p)
+Finish = function(p)
+    Fx:Stop(p.frame, "toast:alpha")
+    Fx:Stop(p.drain, "toast:drain")
+    p.token = (p.token or 0) + 1
     p.entry = nil
     p.phase = nil
     p.frame:Hide()
-    p.drain:SetWidth(0)
+    p.drain:SetScale(1)
     Dispatch()
 end
-
---- 动画步进：每列各自走"淡入 → 停留（排空线变短）→ 淡出"，三列共用这一拍；一列都不在动就摘掉订阅。
-function M.Tick(elapsed)
-    local dt = elapsed or 0
-
-    for i = 1, #panels do
-        local p = panels[i]
-        if p.phase then
-            p.t = p.t + dt
-
-            if p.phase == "in" then
-                local a = p.t / FADE_IN
-                if a >= 1 then
-                    p.frame:SetAlpha(1)
-                    p.phase, p.t = "hold", 0
-                else
-                    p.frame:SetAlpha(a)
-                end
-            elseif p.phase == "hold" then
-                local progress = 1 - (p.t / p.holdFor)
-                if progress <= 0 then
-                    if FadeOn() then
-                        p.phase, p.t = "out", 0
-                        p.drain:SetWidth(0)
-                    else
-                        Finish(p)   -- fade 关掉：不排淡出这一段
-                    end
-                else
-                    -- 同样在 Tick 防止机密值 SetWidth 失败
-                    local fw = p.frame:GetWidth() or WIDTH
-                    if not Secrets.CanRead(fw) then fw = WIDTH end
-                    p.drain:SetWidth(fw * progress)
-                end
-            else -- out
-                local a = 1 - (p.t / FADE_OUT)
-                if a <= 0 then
-                    Finish(p)
-                else
-                    p.frame:SetAlpha(a)
-                end
-            end
-        end
-    end
-
-    -- 这一拍里可能刚补位（phase 又变成 "in"），所以按**现在的**状态判空闲，别用循环前那个快照。
-    local animating = false
-    for i = 1, #panels do
-        if panels[i].phase then animating = true; break end
-    end
-    if not animating and toastSubId then
-        Scheduler:Unregister(toastSubId)
-        toastSubId = nil
-    end
-end
-
 --- 弹一条通知。opts 可带 icon / tint / hold / kind：
 --   icon = Media 键（monet_combat_sword / monet_combat_shield / monet_info / monet_warning）；
 --   tint = { r, g, b }（色条、标题、图标同色）；hold = 停留秒数（覆盖全局 duration）；
@@ -311,11 +304,13 @@ local function NewPanel(index)
 
     p.drain = frame:CreateTexture(nil, "ARTWORK")
     p.drain:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+    p.drain:SetWidth(WIDTH)
     p.drain:SetHeight(Media:SnapUnit(1))
     p.drain:SetColorTexture(1, 1, 1, 1)
 
     frame:SetScript("OnMouseUp", function()
-        if p.phase == "hold" then p.phase, p.t = "out", 0 end
+        if p.phase ~= "hold" then return end
+        StartFadeOut(p, p.token)
     end)
 
     return p
@@ -497,11 +492,18 @@ function M:SetEnabled(value)
         queue = {}
         for i = 1, #panels do
             local p = panels[i]
-            p.entry, p.phase, p.t = nil, nil, 0
+            Fx:Stop(p.frame, "toast:alpha")
+            Fx:Stop(p.drain, "toast:drain")
+            p.token = (p.token or 0) + 1
+            p.drain:SetScale(1)
+            p.drain:Show()
+            p.frame:SetAlpha(1)
+            p.entry, p.phase = nil, nil
             p.frame:Hide()
         end
-        if toastSubId then Scheduler:Unregister(toastSubId); toastSubId = nil end
     end
 end
 
 ns:Register("Toast", M)
+
+

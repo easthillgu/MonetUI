@@ -13,6 +13,11 @@ by hand.
 Libraries (Libs/)
 - LibStub - public domain. Included unmodified.
   See Libs/NOTICE.md.
+- TaintLess (Libs/TaintLess/TaintLess.xml) - by townlong-yak
+  (https://www.townlong-yak.com/addons/taintless). All rights reserved; the
+  file header grants permission to distribute unmodified copies only. Included
+  verbatim (byte-identical) and must not be edited or excerpted.
+  See Libs/NOTICE.md.
 - LibMonetColor-1.0, LibMonetColor-Anim-1.0, MonetColorMapData-1.0 - built from
   the author's own "monetcolors" project (github.com/easthillgu/monetcolors),
   not third-party code. They are bundled only so the add-on needs no separate
@@ -69,8 +74,9 @@ Blizzard.
 ---
 中文摘要
 - 插件本身的代码 / 材质全部是自写或本项目脚本生成，按 MIT 发布（LICENSE）。
-- 随包第三方只有 LibStub（公有领域，未修改）；Libs/ 下其余三份是作者自家
-  `monetcolors` 仓库的产物，不算第三方。
+- 随包第三方只有 LibStub（公有领域，未修改）与 TaintLess.xml（作者许可仅限原样分发，
+  `Libs/TaintLess/TaintLess.xml` 未修改）；Libs/ 下其余三份是作者自家 `monetcolors`
+  仓库的产物，不算第三方。
 - 字体：**随包只有三份**（Assets/Fonts/ 目录实测）：
   * Pingfangpixel.ttf（点阵苹方）：文件内没有 license 字段，但作者已于 2026-11-01
     授予我们再分发的许可，条款记在 Assets/Fonts/NOTICE.md 的「点阵苹方授权」一节

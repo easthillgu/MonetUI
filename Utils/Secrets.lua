@@ -84,27 +84,27 @@ function Secrets.Number(value)
 end
 
 --- 把血量百分比写进 FontString —— **机密值也画得出来**。
---- C_Secrets 的预测查询不能当值级准入门：预测结果与真实返回值会**不一致**（实测 player 的预测与 UnitHealth 机密状态相反，
---- target / nameplate1 报 false 又把整条路挡掉）⇒ 血量文字全空白、零报错、纯静默失效。机密期改走 `UnitHealthPercent()`：
---- 它返回机密数字，但 `SetFormattedText` 吃得下（引擎侧格式化），小队 / 团队 / 首领一直这么画。
+--- 官方 `UnitHealthPercent(unit, true, CurveConstants.ScaleTo100)` 优先：C 侧百分比，普通 / 受限同一路径，
+--- 结果即使机密也能由 `SetFormattedText` 格式化。只有接口缺失或被拒时才退回 Lua c/m。
 --- @param fs 要有 SetFormattedText；fmt 默认 "%.0f%%"；current / maximum 可能机密或 nil。@return true = 已写入，false = 现在拿不到百分比。
 function Secrets.FormatHealthPercent(fs, unit, current, maximum, fmt)
     if not fs or type(fs.SetFormattedText) ~= "function" then return false end
     fmt = fmt or "%.0f%%"
 
-    -- 1) 能算就算：普通值下 c/m 最准，也顺带让调用方还能拿到这个比值去上色
-    local c, m = Secrets.Number(current), Secrets.Number(maximum)
-    if c and m and m > 0 then
-        return pcall(fs.SetFormattedText, fs, fmt, c / m * 100)
-    end
-
-    -- 2) 机密值：交给客户端的百分比曲线。**值级判**（IsSecret 在比较之前），因为 `pct ~= nil` 本身在旧构建上就是一次被拦的比较。
+    -- 1) 官方百分比 API 优先（**值级判**：IsSecret 在比较之前）
     local constants = _G.CurveConstants
     if unit and _G.UnitHealthPercent and constants and constants.ScaleTo100 then
         local ok, pct = pcall(_G.UnitHealthPercent, unit, true, constants.ScaleTo100)
         if ok and (Secrets.IsSecret(pct) or pct ~= nil) then
-            return pcall(fs.SetFormattedText, fs, fmt, pct)
+            local written = pcall(fs.SetFormattedText, fs, fmt, pct)
+            if written then return true end
         end
+    end
+
+    -- 2) 兜底：普通值 c/m
+    local c, m = Secrets.Number(current), Secrets.Number(maximum)
+    if c and m and m > 0 then
+        return pcall(fs.SetFormattedText, fs, fmt, c / m * 100)
     end
     return false
 end

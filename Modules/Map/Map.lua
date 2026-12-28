@@ -160,9 +160,7 @@ local function OnGripUpdate()
     local dist = CursorToTopLeft(wm)
     if not dist or not dragStartDist or dragStartDist <= 0 then return end
     local pct = dragStartPct * dist / dragStartDist
-    pct = math.floor(pct / STEP_PCT + 0.5) * STEP_PCT
-    if pct < MIN_PCT then pct = MIN_PCT end
-    if pct > MAX_PCT then pct = MAX_PCT end
+    pct = math.clamp(math.round(pct / STEP_PCT) * STEP_PCT, MIN_PCT, MAX_PCT)
     DB().percent = pct
     SetMapScale(MapScale(pct))
 end

@@ -14,6 +14,9 @@
     <Script file="EventBus.lua"/>
     <Script file="Color.lua"/>
     <Script file="Scheduler.lua"/>
+    <!-- A9 统一动效层：原生 AnimationGroup + Lua 补间 / 连续帧效果共用一条 Scheduler 订阅；
+         只依赖 Scheduler / Math，必须在 Widget 之前加载。 -->
+    <Script file="Fx.lua"/>
     <!-- A5：光环过滤串规范化 + 按精确串共享一次扫描。只用 Secrets + EventBus（都在上面），
          失效订阅必须在加载期注册（要早于 Modules 里的消费方，EventBus 按注册序派发）。 -->
     <Script file="AuraKit.lua"/>

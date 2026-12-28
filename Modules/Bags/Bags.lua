@@ -130,7 +130,7 @@ local function IsTravelItem(it)
     local name = it.name
     if type(name) ~= "string" or Secrets.IsSecret(name) or name == "" then return false end
     for i = 1, #TRAVEL_NAME_PATTERNS do
-        if name:find(TRAVEL_NAME_PATTERNS[i], 1, true) then return true end
+        if string.contains(name, TRAVEL_NAME_PATTERNS[i]) then return true end
     end
     return false
 end
@@ -1230,7 +1230,7 @@ local function LayoutWindows(mode)
     end
     -- 整列右边界 = originX + columnW：钳到屏幕内，左边界至少留 margin。
     local maxX = math.max(margin, screenW - columnW - margin)
-    originX = math.max(margin, math.min(originX, maxX))
+    originX = math.clamp(originX, margin, maxX)
     local originY = math.min(anchor.y or -28, -margin)
     local rowH = 0
     for _, cat in ipairs(ORDERED) do

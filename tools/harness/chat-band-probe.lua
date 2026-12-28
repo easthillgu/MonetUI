@@ -659,7 +659,7 @@ check("§8.107 角色窗 FADE_CHARACTER_ATLAS 收 gamepad-uiframemetal",
 check("§8.107 技能页 SPELLBOOK_BACKDROP_ATLAS 同条仍在",
     fadeSpell:find('"gamepad%-uiframemetal"', 1, true) ~= nil)
 check("§8.107 角色窗 fade 走每趟都写的显式 alpha=0 通道",
-    characterSrc:find("Skin:FadeAtlasBackdrop(f, FADE_CHARACTER_ATLAS, nil, 0)", 1, true) ~= nil)
+    characterSrc:find("Skin:FadeAtlasBackdrop(f, FADE_CHARACTER_ATLAS, nil, 0, hits)", 1, true) ~= nil)
 
 -- ---------------------------------------------------------------- §8.110 静态防回归
 -- 飞行点地图：档只在登录 / Apply 跑一次，且 `Skin:Fade` 是"隐藏一次 + 标记" ⇒ 暴雪开窗重设

@@ -396,7 +396,7 @@ local function KeepDMArt(region)
     if not region or type(region.GetTexture) ~= "function" then return true end
     local ok, path = pcall(region.GetTexture, region)
     if not ok then return true end
-    return type(path) == "string" and path:find("DungeonMaster", 1, true) ~= nil
+    return type(path) == "string" and string.contains(path, "DungeonMaster")
 end
 
 --- DM 的金色描边是一圈 1px 的 BackdropTemplate 子框（`f.dmBorders`）：换主题色，粗细不动。

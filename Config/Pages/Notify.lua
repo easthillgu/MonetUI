@@ -162,13 +162,13 @@ SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = functi
                 apply = RefreshMotion,
             }))
 
-        MakeCheckbox(content, "通知横幅的淡入淡出", row(T.rowH),
+        MakeCheckbox(content, "界面淡入淡出（横幅 / 信息栏 / 聊天 / 悬停）", row(T.rowH),
             Bind("motion.fade", {
                 get = function() return motion:GetSetting("fade") end,
                 apply = RefreshMotion,
             }))
 
-        Hint(content, row, "关掉呼吸 / 闪光后，动画库的共享 ticker 会自己停（不是「还在跑但看不见」）；关掉淡入淡出后横幅直接出现、停留、消失。命令：/mui motion status。")
+        Hint(content, row, "关掉呼吸 / 闪光后，动画库的共享 ticker 会自己停（不是「还在跑但看不见」）；关掉淡入淡出后通知横幅、信息栏显隐、按键反馈、经验线、聊天页签 / 输入框与控件悬停都直接落终态，不排过渡。命令：/mui motion status。")
     end
 
     local toast = ns:GetModule("Toast")

@@ -495,3 +495,49 @@ function M:HideBlizzardCastBars(enable)
         end
     end
 end
+
+-- 暴雪旧团队面板 Blizzard_RaidUI（LoD）的 RaidGroupButton1..40 继承了 SecureUnitButtonTemplate，
+-- 但 1.60 的 RaidGroupButton_OnLoad 只写 Lua 字段 .unit，没写安全属性 type/unit，左键走
+-- SecureUnitButton_OnClick 时读不到属性 ⇒ 点击不选目标。这里补 type="target" / unit=btn.unit；
+-- 不往暴雪按钮写字段（旁表记已修），受限/战斗中排队到脱战再做（NDui BlizzFix 同款修复的安全版）。
+local function CanTouchProtected()
+    if type(ns.CanRunProtectedWork) == "function" then return ns:CanRunProtectedWork() end
+    if type(ns.IsRestricted) == "function" and ns:IsRestricted() then return false end
+    if type(InCombatLockdown) == "function" and InCombatLockdown() then return false end
+    if type(UnitAffectingCombat) == "function" and UnitAffectingCombat("player") == true then return false end
+    return true
+end
+
+local function HasRaidAttr(button, key)
+    if type(button.GetAttribute) ~= "function" then return false end
+    local ok, value = pcall(button.GetAttribute, button, key)
+    if not ok then return false end
+    if Secrets.IsSecret(value) then return true end
+    return value ~= nil and value ~= ""
+end
+
+function M:FixBlizzardRaidButtons()
+    if not CanTouchProtected() then
+        if type(ns.AfterCombat) == "function" then
+            ns:AfterCombat("blizzard-raid-buttons", function() M:FixBlizzardRaidButtons() end)
+        end
+        return false
+    end
+
+    for i = 1, 40 do
+        local button = _G["RaidGroupButton" .. i]
+        if button and button.SetAttribute and not Marked(button, "raidClickFixed") then
+            local unit = button.unit
+            if type(unit) == "string" and not Secrets.IsSecret(unit) then
+                if not HasRaidAttr(button, "type") then
+                    pcall(button.SetAttribute, button, "type", "target")
+                end
+                if not HasRaidAttr(button, "unit") then
+                    pcall(button.SetAttribute, button, "unit", unit)
+                end
+                Mark(button, "raidClickFixed", true)
+            end
+        end
+    end
+    return true
+end

@@ -1,6 +1,6 @@
 -- Modules/Tools/KeyFeeder.lua
 -- 施法成功反馈：屏幕中央显示刚成功释放的技能图标（64px），0.3s 线性渐隐，不碰任何暴雪框体。
--- 监听 UNIT_SPELLCAST_SUCCEEDED(player) → C_Spell.GetSpellTexture；只在动画活着时挂一条每帧回调，空闲零开销。
+-- 监听 UNIT_SPELLCAST_SUCCEEDED(player) → C_Spell.GetSpellTexture；渐隐走统一 Fx 的原生 AnimationGroup，空闲零 Lua 每帧。
 -- 值级守卫：本客户端在受限状态下把 spellID 标机密（不能当表键 / 比较 / 进 format），读不出就这一拍不画，绝不猜。
 -- 过滤（防"屏幕上一直闪"）：① 自动攻击类 ID 拉黑；② **只显示玩家学会的法术**
 -- （服务端区域 / 城镇 / 飞行点法术每秒自己施放，不进口袋书）；③ 同一法术 0.5s 内只播一次；
@@ -11,7 +11,7 @@ local ADDON_NAME, ns = ...
 local Widget    = ns.Widget
 local Media     = ns.Media
 local EventBus  = ns.EventBus
-local Scheduler = ns.Scheduler
+local Fx        = ns.Fx
 local Secrets   = ns.Secrets
 
 local M = { name = "KeyFeeder" }
@@ -48,8 +48,7 @@ local NOISE_WINDOW  = 6
 local NOISE_LIMIT   = 4
 local MUTE_SECONDS  = 45
 
-local frame, icon, driverId
-local startedAt     -- 绝对起始时刻；nil = 不在播
+local frame, icon
 local lastID, lastAt = nil, 0
 local logRing, logAt = {}, 0
 local dumps = 0      -- 累计触发次数（诊断里看"到底有没有在刷"）
@@ -60,28 +59,11 @@ local announced = {} -- 已经播过"已静音"说明的法术（同一条只说
 local SpellLabel   -- 前向声明：OnCast 的静音提示要用它
 
 local function Stop()
-    if driverId then
-        Scheduler:Unregister(driverId)
-        driverId = nil
+    if frame then
+        Fx:Stop(frame, "keyfeeder:fade")
+        frame:Hide()
     end
-    startedAt = nil
-    if frame then frame:Hide() end
 end
-
---- 每帧只推 alpha。用绝对时钟（GetTime）而不是累加 elapsed：订阅刚挂上时 master frame 从隐藏转显示，
---- 第一拍 elapsed 会异常大（实机抓到 0.295s），累加口径会把 0.3s 动画一拍跑完。驱动壳不 pcall、不改实参。
-local function Tick()
-    if not frame or not startedAt then return end
-    local now = GetTime and GetTime() or nil
-    if type(now) ~= "number" then return end
-    local left = 1 - (now - startedAt) / FADE
-    if left <= 0 then
-        Stop()
-        return
-    end
-    frame:SetAlpha(left)
-end
-
 local function EnsureFrame()
     if frame then return true end
     if not Widget or not Widget.CreateFrame then return false end
@@ -106,18 +88,21 @@ local function Play(spellID)
     local ok, texture = pcall(getter, spellID)
     if not ok or texture == nil then return end
     icon:SetTexture(texture)
+    Fx:Stop(frame, "keyfeeder:fade")
+    if not Fx:FadeOn() then
+        frame:SetAlpha(0)
+        frame:Hide()
+        return
+    end
     frame:SetAlpha(1)
     frame:Show()
-    startedAt = GetTime and GetTime() or 0
-    if not driverId then
-        local tick = Tick
-        if Scheduler and type(Scheduler.Profile) == "function" then
-            tick = Scheduler:Profile("keyfeeder:fade", "按键反馈:渐隐", Tick)
-        end
-        driverId = Scheduler:EveryFrame(tick, "按键反馈:渐隐")
-    end
+    Fx:Alpha(frame, 1, 0, FADE, {
+        key = "keyfeeder:fade",
+        onDone = function()
+            if frame then frame:Hide() end
+        end,
+    })
 end
-
 local function OnCast(_, unit, _, spellID)
     -- 只看玩家自己：其它单位 / 宠物的成功施法不该弹我们屏幕中间的图标。
     if unit ~= "player" then return end
@@ -222,3 +207,4 @@ function M:HandleCommand(rest)
 end
 
 ns:Register("KeyFeeder", M)
+

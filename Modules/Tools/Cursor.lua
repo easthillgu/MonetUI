@@ -1,10 +1,10 @@
 -- Modules/Tools/Cursor.lua
 -- 光标拖尾 + 速度光（纯装饰）：拖尾是一串 Line 段，速度光是横竖两条 ADD 线。
 -- 只用文档化的 GetCursorPosition()（本客户端没有 GetScaledCursorPosition），不碰受保护对象 / 暴雪帧，
--- 战斗 / 载具 / PvP 下均安全；关模块即摘 OnUpdate。自写实现，不引入任何暴雪 / 第三方贴图。
+-- 战斗 / 载具 / PvP 下均安全；关模块即摘 Fx:Track。自写实现，不引入任何暴雪 / 第三方贴图。
 
 local ADDON_NAME, ns = ...
-local Scheduler = ns.Scheduler
+local Fx = ns.Fx
 
 local Color = ns.Color
 local Media = ns.Media
@@ -36,7 +36,7 @@ end
 local function ResetSamples()
     for i = #samples, 1, -1 do FreeSample(samples[i]); samples[i] = nil end
 end
-local enabled, trailOn, glowOn, cursorSubId
+local enabled, trailOn, glowOn
 local acc                        -- 采样累加器
 local clock = 0                  -- 自己的秒表（累加 OnUpdate 的 elapsed，不依赖 GetTime）
 local speed                      -- 平滑后的光标速度（UI 单位/秒）
@@ -165,7 +165,7 @@ local function UpdateTrail(now)
     end
 end
 
-local function OnUpdate(elapsed)   -- 由 Scheduler:EveryFrame 驱动，只收一个 elapsed（不是 SetScript 的 self, elapsed）
+local function OnUpdate(elapsed)   -- 由 Fx:Track 的主循环驱动，只收一个 elapsed（不是 SetScript 的 self, elapsed）
     if not host then return end
 
     local x, y = CursorUI()
@@ -229,9 +229,9 @@ function M:Apply()
 
     if not (enabled and host) then return end
     if trailOn or glowOn then
-        if not cursorSubId then cursorSubId = Scheduler:EveryFrame(OnUpdate, "光标:拖尾") end
+        if not Fx:IsTracking("cursor") then Fx:Track("cursor", OnUpdate) end
     else
-        if cursorSubId then Scheduler:Unregister(cursorSubId); cursorSubId = nil end
+        if Fx:IsTracking("cursor") then Fx:Untrack("cursor") end
         HideAll()
     end
 end
@@ -261,7 +261,7 @@ function M:SetEnabled(value)
         Paint()
         self:Apply()
     else
-        if cursorSubId then Scheduler:Unregister(cursorSubId); cursorSubId = nil end
+        if Fx:IsTracking("cursor") then Fx:Untrack("cursor") end
         HideAll()
         ResetSamples()
         speed, lastX, lastY, acc = 0, nil, nil, 0
@@ -269,3 +269,5 @@ function M:SetEnabled(value)
 end
 
 ns:Register("Cursor", M)
+
+

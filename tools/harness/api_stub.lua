@@ -1626,36 +1626,68 @@ function ApiStub.New(config)
     KIND_METHODS.Texture.CreateMaskTexture = nil
     KIND_METHODS.FontString.CreateMaskTexture = nil
 
-    -- AnimGroup：`Utils/Scheduler` 在没有每帧订阅时用 AnimationGroup 的 OnLoop 每 0.05s 驱动一次
-    -- （Scheduler.lua:170 `masterFrame:CreateAnimationGroup()`）。以前替身缺这一类，
-    -- 只要有一条 `Every` 订阅在登录阶段建起来就抛红（2026-12-07：「提示框:内容重绘」撞上）。
-    -- 客户端本身有这个 API，补桩是为了让替身和客户端一致，不是放过缺陷。
+    -- AnimGroup：`Utils/Scheduler` 与统一动效层 `Utils/Fx` 用 1.60 原生 AnimationGroup
+    -- （Alpha / Scale / OnFinished / BOUNCE）。桩对象按文档提供整套方法（无操作），
+    -- 并给 Texture / FontString 等可动画区域补 CreateAnimationGroup —— 它们在真客户端也是 AnimatableObject。
+    local function newStubAnim()
+        return setmetatable({}, {
+            __index = function() return function() end end,
+        })
+    end
     local ANIM = {
-        CreateAnimation = function() return { SetDuration = function() end } end,
-        SetLooping = function() end,
-        SetScript = function() end,
-        GetScript = function() return nil end,
+        CreateAnimation = function(o, kind)
+            need(o, "CreateAnimation")
+            STATE[o].animations = STATE[o].animations or {}
+            local a = newStubAnim()
+            STATE[o].animations[#STATE[o].animations + 1] = a
+            return a
+        end,
+        RemoveAnimations = function(o)
+            need(o, "RemoveAnimations")
+            STATE[o].animations = {}
+        end,
+        SetLooping = function(o, kind)
+            need(o, "SetLooping")
+            STATE[o].loop = kind or "NONE"
+        end,
+        SetAnimationSpeedMultiplier = function(o, mul)
+            STATE[o].speed = mul
+        end,
+        SetScript = function(o, name, fn)
+            STATE[o].scripts[name] = fn
+        end,
+        GetScript = function(o, name)
+            return STATE[o].scripts[name]
+        end,
         HookScript = function() end,
-        Play = function() end,
-        Stop = function() end,
-        Finish = function() end,
-        Pause = function() end,
-        Restart = function() end,
-        IsPlaying = function() return false end,
-        SetPlaying = function() end,
-        GetLooping = function() return "REPEAT" end,
+        Play = function(o)
+            need(o, "Play")
+            STATE[o].playing = true
+        end,
+        Stop = function(o) STATE[o].playing = false end,
+        Finish = function(o) STATE[o].playing = false end,
+        Pause = function(o) STATE[o].playing = false end,
+        Restart = function(o) STATE[o].playing = true end,
+        IsPlaying = function(o) return STATE[o].playing == true end,
+        SetPlaying = function(o, on) STATE[o].playing = on and true or false end,
+        GetLooping = function(o) return STATE[o].loop or "NONE" end,
+        SetToFinalAlpha = function(o, on) STATE[o].toFinalAlpha = on and true or false end,
     }
     KIND_METHODS.AnimationGroup = extend(ANIM, BASE)
-    for _, kind in ipairs({ "Frame", "Button", "CheckButton", "StatusBar", "EditBox", "Slider", "ScrollFrame", "Minimap", "ScrollMessage" }) do
+    local ANIMATABLE_KINDS = {
+        "Frame", "Button", "CheckButton", "StatusBar", "EditBox", "Slider", "ScrollFrame",
+        "Minimap", "ScrollMessage", "Texture", "Line", "AtlasTexture", "MaskTexture",
+        "FontString", "AnimatedTexture", "MaskedTexture",
+    }
+    for _, kind in ipairs(ANIMATABLE_KINDS) do
         local m = KIND_METHODS[kind]
-        if m then
+        if m and not m.CreateAnimationGroup then
             m.CreateAnimationGroup = function(o)
                 need(o, "CreateAnimationGroup")
                 return api.NewObject("AnimationGroup", nil, o, {})
             end
         end
     end
-
     ---------------------------------------------------------------- 保护闸门（断言二的执行面）
     -- 上面每个方法各自记得不记得调 need()，是这条断言最脆的地方：漏一个（CD.SetCooldown、
     -- BTN.SetEnabled、SF.SetVerticalScroll 这类文档标了 fl.pm 的），受限窗口里真会被拦的写入
@@ -1724,7 +1756,55 @@ function ApiStub.New(config)
     -- 5.1 别名：客户端里没有的也不该让 harness 先炸
     base.table.getn = function(t) return #t end
     base.math.pow = function(a, b) return a ^ b end
+    -- 1.60 官方 Lua 数学扩展（luamathextensionsdocumentation.lua）：clamp / round；
+    -- 宿主 Lua 没有这两个字段，harness 里不补会让 Skin 的字形尺码计算在加载期抛 nil。
+    base.math.clamp = function(value, minimum, maximum)
+        if value < minimum then return minimum end
+        if value > maximum then return maximum end
+        return value
+    end
+    base.math.round = function(value, decimalPlaces)
+        local places = tonumber(decimalPlaces) or 0
+        local mult = 10 ^ places
+        local x = value * mult
+        if x >= 0 then return math.floor(x + 0.5) / mult end
+        return math.ceil(x - 0.5) / mult
+    end
+    base.math.lerp = function(a, b, t) return a + (b - a) * t end
     base.string.gfind = base.string.gmatch
+    -- 1.60 官方 string 扩展（luastringextensionsdocumentation.lua）。
+    local function InCharSet(ch, chars)
+        return #chars > 0 and string.find(chars, ch, 1, true) ~= nil
+    end
+    base.string.contains = function(haystack, needle)
+        if type(haystack) ~= "string" or type(needle) ~= "string" then return false end
+        return string.find(haystack, needle, 1, true) ~= nil
+    end
+    base.string.trim = function(s, characters)
+        characters = characters or " \t\r\n"
+        local first, last = 1, #s
+        while first <= last and InCharSet(s:sub(first, first), characters) do first = first + 1 end
+        while last >= first and InCharSet(s:sub(last, last), characters) do last = last - 1 end
+        return s:sub(first, last)
+    end
+    base.string.ltrim = function(s, characters)
+        characters = characters or " \t\r\n"
+        local first = 1
+        while first <= #s and InCharSet(s:sub(first, first), characters) do first = first + 1 end
+        return s:sub(first)
+    end
+    base.string.rtrim = function(s, characters)
+        characters = characters or " \t\r\n"
+        local last = #s
+        while last >= 1 and InCharSet(s:sub(last, last), characters) do last = last - 1 end
+        return s:sub(1, last)
+    end
+    base.string.startswith = function(s, prefix)
+        return #prefix <= #s and s:sub(1, #prefix) == prefix
+    end
+    base.string.endswith = function(s, suffix)
+        return #suffix <= #s and (#suffix == 0 or s:sub(-#suffix) == suffix)
+    end
     base.strtrim = function(s, t)
         t = t or " \255"
         return (string.gsub(string.gsub(s, "^" .. t .. "+", ""), t .. "+$", ""))
@@ -2613,6 +2693,22 @@ function ApiStub.New(config)
             return MakeColor(t[1], t[2], t[3], 1)
         end,
     })
+    local function ColorCodeOf(color)
+        local r, g, b = 1, 1, 1
+        if type(color) == "table" then
+            r, g, b = tonumber(color.r) or 1, tonumber(color.g) or 1, tonumber(color.b) or 1
+        end
+        return string.format("|cff%02x%02x%02x",
+            math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
+    end
+    defC("C_ColorUtil", {
+        GenerateTextColorCode = function(color) return ColorCodeOf(color) end,
+        WrapTextInColor = function(text, color) return ColorCodeOf(color) .. tostring(text) .. "|r" end,
+    })
+    defC("C_ColorOverrides", {
+        GetColorForQuality = function(q) return MakeColor(0.72, 0.46, 0.98, 1) end,
+        GetDefaultColorForQuality = function(q) return MakeColor(0.72, 0.46, 0.98, 1) end,
+    })
     defC("C_Item", {
         GetItemInfo = function() return nil end,
         GetItemQuality = function() return nil end,
@@ -3093,3 +3189,5 @@ api.KNOWN_EVENTS = {}
 end
 
 return ApiStub
+
+

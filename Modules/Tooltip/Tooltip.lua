@@ -1339,6 +1339,16 @@ end
 --- Andromeda 的 F:UnitColor：玩家职业色 / 被抢怪灰 / NPC 声望反应色。
 local function UnitColorOf(unit)
     if type(unit) ~= "string" or Secrets.IsSecret(unit) then return nil end
+    local okT, tap = pcall(_G.UnitIsTapDenied, unit)
+    if okT and Secrets.Bool(tap, false) then return 0.60, 0.60, 0.60 end
+    -- 官方单位选色：玩家职业色 / NPC 声望反应色一次取齐；失败再走下面的手写兜底。
+    if type(_G.UnitSelectionColor) == "function" then
+        local okS, sr, sg, sb = pcall(_G.UnitSelectionColor, unit)
+        if okS then
+            local r, g, b = Secrets.Number(sr), Secrets.Number(sg), Secrets.Number(sb)
+            if r and g and b then return r, g, b end
+        end
+    end
     local okP, isPlayer = pcall(_G.UnitIsPlayer, unit)
     if okP and Secrets.Bool(isPlayer, false) then
         local okC, _, classFile = pcall(_G.UnitClass, unit)
@@ -1349,8 +1359,6 @@ local function UnitColorOf(unit)
         end
         return nil
     end
-    local okT, tap = pcall(_G.UnitIsTapDenied, unit)
-    if okT and Secrets.Bool(tap, false) then return 0.60, 0.60, 0.60 end
     local okR, reaction = pcall(_G.UnitReaction, unit, "player")
     local idx = okR and Secrets.Number(reaction) or nil
     local palette = _G.FACTION_BAR_COLORS
@@ -1422,8 +1430,8 @@ local function PaintUnitSections(tip)
             prefix, value = labelEN, text:sub(#labelEN + 1)
         end
         if prefix then
-            value = value:gsub("^%s+", "")
-            if value ~= "" and not value:find("|c", 1, true) then
+            value = string.ltrim(value, " \t\r\n\v\f")
+            if value ~= "" and not string.contains(value, "|c") then
                 local tr, tg, tb = UnitColorOf(unit .. "target")
                 local rebuilt
                 if tr then
@@ -1518,7 +1526,7 @@ local function OwnerParked(tip)
     local okN, name = pcall(owner.GetName, owner)
     if okN and type(name) == "string" and Secrets.CanRead(name) then
         for i = 1, #PARKED_NAME do
-            if string.find(name, PARKED_NAME[i], 1, true) then
+            if string.contains(name, PARKED_NAME[i]) then
                 parkedVerdict = true
                 return true
             end
@@ -2201,7 +2209,7 @@ function M:Which()
         while frame do
             scanned = scanned + 1
             local okN, name = pcall(frame.GetName, frame)
-            if okN and name and string.find(name, "Tooltip", 1, true) then
+            if okN and name and string.contains(name, "Tooltip") then
                 Describe(frame)
             end
             frame = enum(frame)

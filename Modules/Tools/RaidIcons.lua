@@ -107,8 +107,8 @@ end
 
 local function FormatLeft(sec)
     if sec <= 0 then return "" end
-    if sec >= 3600 then return string.format("%dh", math.floor(sec / 3600 + 0.5)) end
-    if sec >= 60 then return string.format("%dm", math.floor(sec / 60 + 0.5)) end
+    if sec >= 3600 then return string.format("%dh", math.round(sec / 3600)) end
+    if sec >= 60 then return string.format("%dm", math.round(sec / 60)) end
     return string.format("%d", math.ceil(sec))
 end
 

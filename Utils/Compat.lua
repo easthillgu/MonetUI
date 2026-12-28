@@ -423,7 +423,7 @@ local function Note(bag, node)
     bag.done[node] = true
     bag.n = bag.n + 1
     local okName, name = pcall(node.GetName, node)
-    if okName and type(name) == "string" and string.find(string.lower(name), bag.needle, 1, true) then
+    if okName and type(name) == "string" and string.contains(string.lower(name), bag.needle) then
         bag.hits[#bag.hits + 1] = name
     end
 end

@@ -27,6 +27,7 @@ local WESTERN_ROWS = {
     { breakpoint = 1,   abbreviation = "",  significandDivisor = 1,   fractionDivisor = 1,  abbreviationIsGlobal = false },
 }
 local CJK_ROWS = {
+    { breakpoint = 1e12, abbreviation = "万亿", significandDivisor = 1e11, fractionDivisor = 10, abbreviationIsGlobal = false },
     { breakpoint = 1e8, abbreviation = "亿", significandDivisor = 1e7, fractionDivisor = 10, abbreviationIsGlobal = false },
     { breakpoint = 1e4, abbreviation = "万", significandDivisor = 1000, fractionDivisor = 10, abbreviationIsGlobal = false },
     { breakpoint = 1,   abbreviation = "",   significandDivisor = 1,    fractionDivisor = 1,  abbreviationIsGlobal = false },
@@ -58,11 +59,11 @@ function NF.Style()
     return (db and db.numberFormat == "cn") and "cn" or "auto"
 end
 
---- 缩写：12345 → "12.3K" / "1.2万"（风格跟随设置）。value 可以是机密数字。
+--- 缩写：12345 → "12.3K" / "1.2万"（style 省略时跟随设置）。value 可以是机密数字。
 --- 返回 string（可能是机密字符串，调用点不得 concat）或 nil（API 缺失 / 调用被拒 / 入参 nil）。
-function NF.Abbrev(value)
+function NF.Abbrev(value, style)
     if value == nil or not AbbreviateNumbers then return nil end
-    local cfg = Config(NF.Style())
+    local cfg = Config(style or NF.Style())
     local ok, text
     if cfg then
         ok, text = pcall(AbbreviateNumbers, value, cfg)

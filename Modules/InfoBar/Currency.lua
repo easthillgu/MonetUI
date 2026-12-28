@@ -254,7 +254,7 @@ end
 function C:Available(extraIDs)
     local key = AvailableKey(extraIDs)
     local hit = availableCache[key]
-    local now = GetTime() or 0
+    local now = type(GetTime) == "function" and (GetTime() or 0) or 0
     if hit and (now - hit.at) < AVAILABLE_TTL then
         return hit.list, hit.byID
     end
@@ -372,10 +372,18 @@ end
 function C:FormatQuantity(value)
     local n = Num(value)
     if not n then return "?" end
-    n = math.floor(n + 0.5)
-    if n >= 100000000 then return string.format("%.1f亿", n / 100000000) end
-    if n >= 10000 then return string.format("%.1f万", n / 10000) end
-    return tostring(n)
+    n = math.round(n)
+    if n < 1e4 then return string.format("%d", n) end
+    -- 货币块固定中文刻度（万 / 亿 / 万亿），复用 NumberFormat 里的官方 AbbreviateNumbers 配置。
+    local NF = ns.NumberFormat
+    if NF and type(NF.Abbrev) == "function" then
+        local text = NF.Abbrev(n, "cn")
+        if text ~= nil then return text end
+    end
+    if ns.Math and type(ns.Math.ShortNumber) == "function" then
+        return ns.Math:ShortNumber(n, 1, "cn")
+    end
+    return string.format("%d", n)
 end
 
 --- 图标模式的短数量：名称交给 tooltip，标题行只留「图标 + 数字」。
@@ -622,7 +630,7 @@ local function BuildPanel()
     panel:SetScript("OnMouseWheel", function(_, delta)
         local total = cachedList and #cachedList or 0
         local maxOffset = math.max(0, total - VISIBLE)
-        local next = math.max(0, math.min(maxOffset, scrollOffset - delta))
+        local next = math.clamp(scrollOffset - delta, 0, maxOffset)
         if next ~= scrollOffset then
             scrollOffset = next
             C:RefreshPanel()
@@ -735,7 +743,7 @@ local function Resolve(text)
     for i = 1, #list do
         local name = list[i].name
         if type(name) == "string"
-           and string.find(string.lower(name), needle, 1, true) then
+           and string.contains(string.lower(name), needle) then
             return list[i].id, name
         end
     end
