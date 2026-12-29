@@ -667,8 +667,9 @@ end
 -- 按 taint / 版本规则**明确不做**的 Andromeda 功能：
 --   · 快捷滚动（Ctrl/Shift+滚轮）：1.60 的滚轮是 ChatFrameOverrides 装在匿名闭包里的，全局
 --     `FloatingChatFrame_OnMouseScroll` 没绑到聊天框，且 MonetUI 绝不往暴雪框 HookScript → 不做。
---   · 频道名缩写（改 `CHAT_*_GET` 全局）/ 替换 CHAT_FONT_HEIGHTS / hook FCF_* / hook AddMessage：
---     规范里全是污染源（EUI doctrine 同样警告），不做。
+--   · 频道名缩写（改 `CHAT_*_GET` 全局）、替换 CHAT_FONT_HEIGHTS / hook FCF_* / hook AddMessage：
+--     规范里全是污染源（EUI doctrine 同样警告）。这里走 NDui 式「整条过滤器 + self:AddMessage」，
+--     不碰全局模板、不替换 AddMessage；helper 不在或受限值时原样放行。
 --   · 密语 sticky 默认值、战斗隐藏聊天窗、自动切换聊天泡泡、关脏话过滤、斜杠命令拼写记忆 → 不做。
 
 local PLAYER_CHAT_EVENTS = {
@@ -776,14 +777,9 @@ local function UrlColorCode()
         local nr, ng, nb = Secrets.Number(cr), Secrets.Number(cg), Secrets.Number(cb)
         if ok and nr and ng and nb then r, g, b = nr, ng, nb end
     end
-    local util = _G.C_ColorUtil
-    if util and type(util.GenerateTextColorCode) == "function" then
-        local color = _G.CreateColor and _G.CreateColor(r, g, b) or { r = r, g = g, b = b, a = 1 }
-        local ok, code = pcall(util.GenerateTextColorCode, color)
-        if ok and type(code) == "string" then return code end
-    end
-    return string.format("|cff%02x%02x%02x",
-        math.round(r * 255), math.round(g * 255), math.round(b * 255))
+    -- 统一走 ns.Math:TextColorCode：1.60 的 GenerateTextColorCode 返回裸十六进制，
+    -- 直接拼进链接会显示字面色值（与任务追踪进度同源问题）。
+    return ns.Math:TextColorCode(r, g, b)
 end
 
 --- 把一行聊天文本里的裸网址包成 `|Hmoneturl:<url>|h<url>|h`；已有超链接（|H…|h）原样跳过。
@@ -1214,6 +1210,179 @@ local function ShowChatCopy()
     return true
 end
 
+-- ---------------------------- 频道名称缩写（参考 NDui ChannelRename 的思路）
+-- 聊天事件过滤器只能改正文，改不了 CHAT_*_GET 拼出的频道前缀；这里不写暴雪全局、
+-- 不替换 AddMessage，只在缩写开启且事件确实带频道前缀时，使用客户端现有 helper
+-- 重建这一行并 self:AddMessage，返回 true 抑制默认输出。任何 helper 缺失、机密值、
+-- 窗口不接收该消息或异常，一律交回暴雪默认路径（最坏只是不缩写，不会丢消息/报错）。
+local CHANNEL_ABBR_EVENTS = {
+    "CHAT_MSG_CHANNEL", "CHAT_MSG_GUILD", "CHAT_MSG_OFFICER",
+    "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_PARTY_GUIDE",
+    "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER",
+    "CHAT_MSG_INSTANCE_CHAT", "CHAT_MSG_INSTANCE_CHAT_LEADER",
+}
+local CHANNEL_ABBR_LETTERS = {
+    PARTY = "P", PARTY_LEADER = "PL", PARTY_GUIDE = "PG",
+    RAID = "R", RAID_LEADER = "RL",
+    INSTANCE_CHAT = "I", INSTANCE_CHAT_LEADER = "IL",
+    GUILD = "G", OFFICER = "O",
+}
+local CHANNEL_ABBR_SHORT = {
+    PARTY = "队", PARTY_LEADER = "队", PARTY_GUIDE = "队",
+    RAID = "团", RAID_LEADER = "团",
+    INSTANCE_CHAT = "副", INSTANCE_CHAT_LEADER = "副",
+    GUILD = "公", OFFICER = "官",
+}
+
+local function ChannelAbbrMode()
+    local mode = ChatDB().channelAbbr
+    if mode == "off" or mode == "letters" or mode == "short" then return mode end
+    return "letters"
+end
+
+--- 只替换 formatKey 里那个 `|Hchannel:...|h[频道名]|h` 的方括号文字，保留链接目标与颜色。
+local function AbbreviateFormatKey(formatKey, abbr)
+    local prefix, target, suffix = string.match(formatKey, "^(.-)|Hchannel:([^|]+)|h%[[^%]]*%]|h(.*)$")
+    if not target then return formatKey end
+    return prefix .. "|Hchannel:" .. target .. "|h[" .. abbr .. "]|h" .. suffix
+end
+
+--- 与暴雪/FCF 同样的“这一扇窗是否不该收这条消息”判断；返回 true = 丢弃。
+local function ShouldSuppressForFrame(frame, chatType, chatGroup, channelString,
+    channelIndex, sender, channelBaseName, zoneChannelID)
+    if chatType == "CHANNEL" then
+        local cs = ReadText(channelString)
+        if not cs or cs == "" then return false end
+        local list = frame and frame.channelList or nil
+        if type(list) ~= "table" then return false end
+        local base = ReadText(channelBaseName)
+        local zid = Secrets.Number(zoneChannelID)
+        for index, value in pairs(list) do
+            local v = ReadText(value)
+            if v and #cs > #v then
+                local zoneHit = zid and zid > 0 and type(frame.zoneChannelList) == "table"
+                    and frame.zoneChannelList[index] == zid
+                if zoneHit or (base and string.upper(v) == string.upper(base)) then
+                    return false
+                end
+            end
+        end
+        return true
+    end
+    local fn = _G.FCFManager_ShouldSuppressMessage
+    if type(fn) ~= "function" then return false end
+    local target
+    if chatGroup == "CHANNEL" then
+        local idx = ReadNumber(channelIndex)
+        if idx then target = tostring(idx) end
+    elseif chatGroup == "WHISPER" or chatGroup == "BN_WHISPER" then
+        if type(sender) == "string" and Secrets.CanRead(sender) then
+            target = string.upper(sender)
+        end
+    end
+    local ok, suppress = pcall(fn, frame, chatGroup, target)
+    if not ok or Secrets.IsSecret(suppress) then return false end
+    return Secrets.Bool(suppress, false) == true
+end
+
+local function RenderChannelAbbr(frame, event, text, sender, language, channelString,
+    target, flags, zoneChannelID, channelIndex, channelBaseName, languageID, lineID,
+    senderGUID, bnSenderID, isMobile, isSubtitle, hideSenderInLetterbox, suppressRaidIcons)
+    local mode = ChannelAbbrMode()
+    if mode == "off" then return nil end
+    local abbrMap = mode == "short" and CHANNEL_ABBR_SHORT or CHANNEL_ABBR_LETTERS
+    if not frame then return nil end
+    local addMessage = frame.AddMessage
+    if type(addMessage) ~= "function" then return nil end
+    if type(event) ~= "string" or #event <= 9 then return nil end
+
+    local chatType = string.sub(event, 10)
+    local isCustom = chatType == "CHANNEL"
+    local abbr = abbrMap[chatType]
+    if not isCustom and not abbr then return nil end
+
+    local msg = ReadText(text)
+    local who = ReadText(sender)
+    if not msg or not who then return nil end
+
+    local cfu = _G.ChatFrameUtil
+    if type(cfu) ~= "table"
+        or type(cfu.GetChatCategory) ~= "function"
+        or type(cfu.GetDecoratedSenderName) ~= "function"
+        or type(cfu.GetPFlag) ~= "function"
+        or type(cfu.ResolvePrefixedChannelName) ~= "function"
+        or type(_G.GetPlayerLink) ~= "function"
+        or type(_G.FCFManager_ShouldSuppressMessage) ~= "function"
+    then
+        return nil
+    end
+
+    local chatGroup = cfu.GetChatCategory(chatType)
+    if type(chatGroup) ~= "string" or not Secrets.CanRead(chatGroup) then return nil end
+    if ShouldSuppressForFrame(frame, chatType, chatGroup, channelString,
+        channelIndex, who, channelBaseName, zoneChannelID) then
+        return true
+    end
+
+    local formatKey = _G["CHAT_" .. chatType .. "_GET"]
+    if type(formatKey) ~= "string" or not Secrets.CanRead(formatKey) then return nil end
+    if not isCustom then
+        formatKey = AbbreviateFormatKey(formatKey, abbr)
+    end
+
+    local decorated = cfu.GetDecoratedSenderName(event, msg, who, language, channelString,
+        target, flags, zoneChannelID, channelIndex, channelBaseName, languageID, lineID,
+        senderGUID, bnSenderID, isMobile)
+    if type(decorated) ~= "string" or not Secrets.CanRead(decorated) then return nil end
+
+    local pflag = cfu.GetPFlag(flags, zoneChannelID, channelIndex)
+    if pflag == nil then pflag = "" end
+    if type(pflag) ~= "string" or not Secrets.CanRead(pflag) then return nil end
+
+    local playerLink = _G.GetPlayerLink(who, "[" .. decorated .. "]", lineID, chatGroup, 0)
+    if type(playerLink) ~= "string" or not Secrets.CanRead(playerLink) then return nil end
+
+    local safeMsg = string.gsub(msg, "%%", "%%%%")
+    local chatInfo = _G.C_ChatInfo
+    if type(chatInfo) == "table" and type(chatInfo.ReplaceIconAndGroupExpressions) == "function" then
+        local okRep, replaced = pcall(chatInfo.ReplaceIconAndGroupExpressions, safeMsg, suppressRaidIcons)
+        if okRep and type(replaced) == "string" and Secrets.CanRead(replaced) then
+            safeMsg = replaced
+        end
+    end
+    local outMsg = string.format(formatKey .. safeMsg, pflag .. playerLink)
+
+    local channelIdx = ReadNumber(channelIndex)
+    if isCustom then
+        local cs = ReadText(channelString)
+        if not cs or cs == "" then return nil end
+        local channelName = cfu.ResolvePrefixedChannelName(cs)
+        if type(channelName) ~= "string" or not Secrets.CanRead(channelName) then return nil end
+        local label = (channelIdx and channelIdx > 0) and tostring(channelIdx) or channelName
+        outMsg = "|Hchannel:channel:" .. tostring(channelIdx or 0) .. "|h[" .. label .. "]|h " .. outMsg
+    end
+
+    local info = _G.ChatTypeInfo
+    if type(info) ~= "table" then return nil end
+    local color = (isCustom and channelIdx and channelIdx > 0 and info["CHANNEL" .. channelIdx])
+        or info[chatType] or info.SYSTEM
+    if type(color) ~= "table" then return nil end
+
+    local okAdd = pcall(addMessage, frame, outMsg, color.r, color.g, color.b, color.id)
+    if not okAdd then return nil end
+    if type(cfu.FlashTabIfNotShown) == "function" then
+        pcall(cfu.FlashTabIfNotShown, frame, color, chatType, chatGroup,
+            isCustom and channelIdx and tostring(channelIdx) or target)
+    end
+    return true
+end
+
+local function ChannelAbbrFilter(self, event, text, ...)
+    if not active then return end
+    local ok, handled = pcall(RenderChannelAbbr, self, event, text, ...)
+    if ok then return handled end
+end
+
 -- ---------------------------- 安装 / 卸载
 local enhanceBound = false
 local hooksBound = false
@@ -1241,6 +1410,9 @@ local function InstallEnhance()
         AddMessageEventFilter(event, AddonSpamFilter)
     end
     AddMessageEventFilter("CHAT_MSG_LOOT", LootFilter)
+    for _, event in ipairs(CHANNEL_ABBR_EVENTS) do
+        AddMessageEventFilter(event, ChannelAbbrFilter)
+    end
     local api = _G.ChatFrameUtil
     if not senderFilterBound and type(api) == "table" and type(api.AddSenderNameFilter) == "function" then
         senderFilterBound = pcall(api.AddSenderNameFilter, SenderNameFilter)
@@ -1257,6 +1429,9 @@ local function RemoveEnhance()
         RemoveMessageEventFilter(event, AddonSpamFilter)
     end
     RemoveMessageEventFilter("CHAT_MSG_LOOT", LootFilter)
+    for _, event in ipairs(CHANNEL_ABBR_EVENTS) do
+        RemoveMessageEventFilter(event, ChannelAbbrFilter)
+    end
     local api = _G.ChatFrameUtil
     if senderFilterBound and type(api) == "table" and type(api.RemoveSenderNameFilter) == "function" then
         pcall(api.RemoveSenderNameFilter, SenderNameFilter)
@@ -1508,6 +1683,9 @@ function M:HandleCommand(rest)
     local function State(key) return db[key] == false and "关" or "开" end
     ns:Print(("聊天增强：网址链接=%s · 角色图标=%s · Tab切频道=%s · Alt邀请=%s · 拾取过滤=%s"):format(
         State("linkUrl"), State("roleIcon"), State("tabSwitch"), State("altInvite"), State("filterLoot")))
+    local abbr = ChannelAbbrMode()
+    local abbrText = abbr == "off" and "关" or (abbr == "short" and "中文字" or "首字母")
+    ns:Print("频道名称缩写：" .. abbrText)
     local cf = _G.ChatFrame1
     if type(cf) == "table" then
         local fd

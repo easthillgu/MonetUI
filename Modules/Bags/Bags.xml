@@ -1,4 +1,6 @@
 <Ui xmlns="http://www.blizzard.com/wow/ui/">
-    <!-- MonetUI · Modules/Bags — 分类背包 / 银行（全自绘，C_Container / C_Bank）。单文件模块。 -->
+    <!-- MonetUI · Modules/Bags — 分类背包 / 银行（全自绘，C_Container / C_Bank）。
+         Filters.lua 先加载：分类表 / 排序序号 / 归属判定单源放在那里，Bags.lua 只消费。 -->
+    <Script file="Filters.lua"/>
     <Script file="Bags.lua"/>
 </Ui>

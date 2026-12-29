@@ -24,11 +24,7 @@ end
 local ICON_GAP    = 6    -- Andromeda Aura.Margin: horizontal gap between icons
 local ROW_GAP     = 12   -- Andromeda Aura.Offset: vertical gap between wrapped rows
 local MAX_AURAS   = 32
--- 折叠：与暴雪同一条 90 秒门槛（AuraUtil.BUFF_DURATION_WARNING_TIME），机密期只读暴雪自己
--- 算好的 numHideableBuffs，不碰光环字段。战斗里引擎容器按这个上限收窄到短时 buff。
-local COLLAPSE_THRESHOLD  = 90
-local COLLAPSE_VISIBLE_CAP = 4
-local COLLAPSE_GROUP_KEY  = "monetPlayerCombatBuffs"
+local COMBAT_GROUP_KEY = "monetPlayerCombatBuffs"
 
 -- Andromeda's default aura sizes (BuffSize 40 / DebuffSize 50, Margin 6, Offset 12). The 554px budget
 -- fits 12 buffs (12*46-6 = 546) and 10 debuffs (10*56-6 = 554) per row, so full rows still share a
@@ -36,11 +32,8 @@ local COLLAPSE_GROUP_KEY  = "monetPlayerCombatBuffs"
 local BUFF_SIZE   = 40
 local DEBUFF_SIZE = 50
 local ROW_WIDTH   = 554
--- 折叠/展开按钮：只画大号粗描边 "+N" / "-"，不加底板或边框；点击热区略大于一格图标
-local COLLAPSE_BTN_SIZE = 56
 
 local AURA_GAP    = 33   -- Andromeda's UI_GAP, used for the top-left inset（垂直顶距）
--- 折叠/展开按钮跟在最后一个 buff 右侧 ⇒ 左边不用给它留位，光环行回到 33 的顶距。
 local AURA_LEFT   = AURA_GAP
 -- 分块间距：buff / debuff / 附魔三块各拉开一个 SECTION_GAP（不再有 proc 单独一行）。
 local SECTION_GAP = ROW_GAP * 2
@@ -66,121 +59,27 @@ end
 
 local buffButtons, debuffButtons = {}, {}
 local buffContainer, debuffContainer
-local combatBuffs   -- 前置声明：折叠上限的 helper 在容器创建之前就引用它
+local combatBuffs   -- 前置声明：引擎容器格数上限的 helper 在容器创建之前就引用它
 local combatAurasEnabled = false -- 只有完整容器组真正 Enable 后才为真；失败/模块禁用时必须是 false
-local collapseButton
 
---- 折叠状态的唯一真源是存档；只用暴雪账本（`auraInfo` / `numHideableBuffs`）取**数量**，
---- 绝不写 `BuffFrame:SetBuffsExpandedState()` / 点 `CollapseAndExpandButton`。
---- 1.60 实机判例（15:52，2189 次刷错）：从插件栈调 SetBuffsExpandedState(false) ⇒
---- 暴雪 `BuffFrame.lua:825 → Update():816` 在 MonetUI tainted 上下文里挂 `SetScript("OnUpdate", self.OnUpdate)`，
---- 脚本继承 taint；之后 `BuffFrame.lua:553` 对已是 secret 的 `auraInfo.hideUnlessExpanded` 做布尔测试，
---- 每 0.2s 抛一次 `attempt to perform boolean test on ... (a secret boolean value, while execution tainted by 'MonetUI')`。
---- 而且 `HasHiddenBuffs = not isExpanded and numHideableBuffs > 0`，一旦把原生状态写成折叠，
---- 暴雪每次 Update() 都会重挂那个 OnUpdate —— 没有安全写法，只能不碰。
---- 皮替身做法：隐藏原生按钮、由我们的大按钮改存档，再用 `SetAuraGroupMaxFrameCount` 控制引擎格数；
---- 功能等价且不会把 taint 带进暴雪代码。
-local function Collapsed()
-    local db = ns:DB()
-    if type(db.buffFrame) ~= "table" then return true end
-    return db.buffFrame.collapsed ~= false
-end
-
-local function SetCollapsed(on)
-    local db = ns:DB()
-    if type(db.buffFrame) ~= "table" then db.buffFrame = {} end
-    db.buffFrame.collapsed = on and true or false
-end
-
---- 战斗容器的显示上限：折叠时只留短时 buff + 附魔槽，展开时恢复满格。
---- `cap` 显式给出时按它写（常态化路径按实时数量算，见 UpdateEngineCollapse）。
-local function ApplyCombatCap(cap)
+--- 引擎容器格数上限固定满格（已取消折叠/展开功能）：只留 MAX_AURAS - 3 槽给 3 个武器附魔。
+--- 绝不写 `BuffFrame:SetBuffsExpandedState()` / 点 `CollapseAndExpandButton`：1.60 实机会把 taint
+--- 灌进暴雪 BuffFrame 的 OnUpdate（`auraInfo.hideUnlessExpanded` 机密布尔测试每 0.2s 抛错）。
+local function ApplyCombatCap()
     if not combatAurasEnabled or not combatBuffs then return end
-    if cap == nil then
-        cap = Collapsed() and COLLAPSE_VISIBLE_CAP or (MAX_AURAS - 3)
-    end
-    pcall(combatBuffs.SetAuraGroupMaxFrameCount, combatBuffs, COLLAPSE_GROUP_KEY, cap)
+    pcall(combatBuffs.SetAuraGroupMaxFrameCount, combatBuffs, COMBAT_GROUP_KEY, MAX_AURAS - 3)
 end
 
---- "+N" / "-" 按钮：收起时显示 "+N"（点击展开），展开且存在可折叠 buff 时显示 "-"（点击收回）。
---- 位置按**当前显示的格数**推算（不锚引擎容器，它的矩形在机密期读不出来）；
---- 按钮比一格大，按差值居中到那个格位，避免压到相邻格。
-local function UpdateCollapseButton(visible, hidden, foldable)
-    if not collapseButton then return end
-    -- 没有任何可折叠的 buff（永久 / 长时 / 读不出）就整颗藏起来：展开态下没东西可收。
-    if (foldable or 0) <= 0 or visible < 0 then
-        collapseButton:Hide()
-        return
-    end
-    -- 文字框与按钮热区同心：1.60 实机 1:1 量测（yOffset=0 时横杠 UI y≈52.7，
-    -- 40px 图标行中心 UI y=53）已对齐；负偏移会把横杠往下推，别再加基线补偿。
-    collapseButton.text:ClearAllPoints()
-    collapseButton.text:SetPoint("CENTER", collapseButton, "CENTER", 0, 0)
-    if hidden > 0 then
-        collapseButton.text:SetText("+" .. tostring(hidden))
-    else
-        collapseButton.text:SetText("-")
-    end
-    -- 跟在最后一个 buff 右侧：第 visible 格（0 基的"下一格"）。格距 / 折行距与
-    -- ApplyCombatFlow 用的 ICON_GAP / ROW_GAP / BUFF_SIZE 是同一套常量，不会跟引擎布局错位。
-    -- 0 格时落在第一行第一格，收起态的 "+N" 仍在；热区 56 比格位 40 大，减 offset 居中。
-    local perRow = PerRow(BUFF_SIZE)
-    local slot = math.max(0, visible)
-    local row = math.floor(slot / perRow)
-    local col = slot % perRow
-    local offset = (COLLAPSE_BTN_SIZE - BUFF_SIZE) / 2
-    collapseButton:ClearAllPoints()
-    collapseButton:SetPoint("TOPLEFT", UIParent, "TOPLEFT",
-        AURA_LEFT + col * (BUFF_SIZE + ICON_GAP) - offset,
-        -(AURA_GAP + row * (BUFF_SIZE + ROW_GAP) - offset))
-    -- 引擎容器与按钮同在 MEDIUM/level 1，绘制顺序靠后时会盖住 "+N" / "-"；抬 10 层保可见。
-    local baseLevel = combatBuffs and combatBuffs:GetFrameLevel() or 1
-    collapseButton:SetFrameLevel(baseLevel + 10)
-    collapseButton:Show()
-end
-
-local function CreateCollapseButton()
-    -- kind 必须是 "Button"：Frame 不支持 OnClick 脚本（会中断整个模块初始化）。
-    local b = Widget:CreateFrame("MonetUICollapseButton", UIParent, COLLAPSE_BTN_SIZE, COLLAPSE_BTN_SIZE, nil, "Button")
-    -- 纯文字：border 走 Color:GetBorder()（RGB 无 alpha，主题互补色，alpha=1），
-    -- 40px 走大字轨（Nowar）：无硬描边，可读性交给 Media 大字轨政策的 2,-2 黑阴影；旧 THICKOUTLINE 在矢量字上发毛糊粗。
-    -- 随主题自动重涂（Widget:Font 已登记 themed）。
-    b.text = Widget:Font(b, 40, "pixel", "border", "CENTER", "OVERLAY")
-    -- exact=true 绕开 SnapSize 的 12px 档（否则 40 会被吸到 36）
-    Widget:SetFont(b.text, 40, "pixel", nil, true)
-    b.text:SetPoint("CENTER", b, "CENTER", 0, 0)
-    b:EnableMouse(true)
-    b:RegisterForClicks("AnyUp")
-    b:SetScript("OnClick", function()
-        SetCollapsed(not Collapsed())
-        M:Update()
-    end)
-    b:SetScript("OnEnter", function(self)
-        local tip = _G.GameTooltip
-        if not tip then return end
-        pcall(tip.SetOwner, tip, self, "ANCHOR_RIGHT")
-        pcall(tip.SetText, tip, Collapsed() and "展开增益" or "折叠增益")
-        pcall(tip.Show, tip)
-    end)
-    b:SetScript("OnLeave", function()
-        local tip = _G.GameTooltip
-        if tip then pcall(tip.Hide, tip) end
-    end)
-    b:Hide()
-    return b
-end
 local pending
 -- 上一轮成功渲染的结果：读取被机密光环打断时用它兜底，免得整块 Buff 跟着触发类一起闪没。
 local lastBuffs, lastDebuffs = {}, {}
--- 折叠分流只在一次 Update 内使用；复用容器，避免 UNIT_AURA burst 时每趟再造两张表。
-local collapseVisible, collapseHidden = {}, {}
 
 --- Read + sort the auras of one unit.
 --- 逐索引 pcall：机密光环（不少触发类）会让 GetAuraDataByIndex 直接抛。
 --- 撞上坏索引就停在原地、交出已读部分，第二个返回值标记"这轮没读全"（整轮 pcall 会让
 --- 一块坏索引清空整行 = "战斗中一出触发类整块 Buff 消失"）。
 ---
---- A5（Utils/AuraKit.lua）：一次 Update 里这函数被叫 2~3 遍（折叠计数 / 主更新 / 附魔行），
+--- A5（Utils/AuraKit.lua）：一次 Update 里这函数被叫 2~3 遍（主更新 / 附魔行 / 特效扫描），
 --- 交给 ns.Auras:Scan 之后同一个 `unit + 规范过滤串` 只真扫一次；UNIT_AURA 到达时那份缓存已失效。
 --- 返回的表是**只读**的共享表：调用点不要原地排序 / 增删（本文件只遍历）。
 local function CollectAuras(unit, filter)
@@ -420,27 +319,6 @@ end
 local function SetExternalAuraFit(on)
     if type(ns.AuraFitMounted) ~= "function" then return end
     pcall(ns.AuraFitMounted, on and true or false, "external")
-end
-
---- 可折叠 buff 的**个数**（暴雪 hideUnlessExpanded 同款门槛）：duration == 0（永久）/
---- expirationTime == 0 / 剩余 > COLLAPSE_THRESHOLD(=90s)。读不出数值按可折叠处理。
---- 「触发类单独一行」已取消（作者 12-26 定为非必须目标）：所有增益共用一行，这里只给
---- 折叠按钮报"有没有东西可收"，不再据此分行、也不再建第二个容器。
-local function FoldableCount(buffs)
-    local now, count = GetTime(), 0
-    for i = 1, #buffs do
-        local aura = buffs[i]
-        local duration = Secrets.Number(aura.duration)
-        local expiration = Secrets.Number(aura.expirationTime)
-        local foldable = true
-        if duration ~= nil and expiration ~= nil then -- TAINT-OK: CanReadAuras 总闸明文值
-            if duration > 0 and expiration > 0 then -- TAINT-OK: 同上
-                foldable = (expiration - now) > COLLAPSE_THRESHOLD
-            end
-        end
-        if foldable then count = count + 1 end
-    end
-    return count
 end
 
 -- ============================================================================
@@ -967,100 +845,6 @@ local function SetCombatMode(on)
     end
 end
 
---- 机密期只从暴雪自己的 BuffFrame 账本取**数量**：它仍在后台更新 auraInfo /
---- numHideableBuffs，我们既不读光环字段也不碰它的脚本，所以不会触发机密拦截。
---- 返回 总格数, 可折叠数（numHideableBuffs 与折叠状态无关，始终是"可折叠"的计数）。
-local function CombatCollapseCounts()
-    local b = _G.BuffFrame
-    if not b then return 0, 0 end
-    local okTotal, total = pcall(function() return b.auraInfo and #b.auraInfo or 0 end)
-    local okHidden, hidden = pcall(function() return b.numHideableBuffs end)
-    if not okTotal or not okHidden or type(total) ~= "number" or type(hidden) ~= "number" then
-        return 0, 0
-    end
-    if Secrets.IsSecret(total) or Secrets.IsSecret(hidden) then return 0, 0 end
-    hidden = math.clamp(hidden, 0, total)
-    return total, hidden
-end
-
---- 引擎容器自己接管的 TempEnchant 槽（AddItemEnchantment）不受 aura 组的格数上限约束，
---- 折叠后仍显示。1.60 实机：槽号 1..3，`IsItemEnchantmentEnabled(slot)` 返回普通布尔（不机密），
---- 未注册的槽会抛 "item enchantment was not found with this slot"，故逐槽 pcall。
---- 用作战斗机密期读不到 auraInfo[i].auraType 时的保守近似（宁可多留一格，别把按钮压到图标上）。
-local function EnabledEnchantSlots()
-    local cb = combatBuffs
-    if not cb or type(cb.IsItemEnchantmentEnabled) ~= "function" then return 0 end
-    local n = 0
-    for slot = 1, 3 do
-        local ok, enabled = pcall(cb.IsItemEnchantmentEnabled, cb, slot)
-        if ok and enabled == true then n = n + 1 end
-    end
-    return n
-end
-
---- 常态化引擎容器下的折叠计数：总数取 #BuffFrame.auraInfo（含 TempEnchant 附魔，与引擎
---- 实际显示的格数一致；CollectAuras 会漏附魔）。可折叠数按 auraInfo.hideUnlessExpanded 统计，
---- 并排除 TempEnchant —— 附魔走独立槽位，不受 SetAuraGroupMaxFrameCount 的 cap 限制，
---- 折叠后仍显示，所以收起态的可见格数 = 附魔数，而不是 total - numHideableBuffs(=0)。
---- 字段不可读（战斗机密）时退回 numHideableBuffs + 启用附魔槽数。
---- 返回 总数, 可折叠数, 独立附魔槽数。
-local function EngineCollapseCounts()
-    local b = _G.BuffFrame
-    local okTotal, total = false, 0
-    if b then okTotal, total = pcall(function() return b.auraInfo and #b.auraInfo or 0 end) end
-    if not okTotal or type(total) ~= "number" or Secrets.IsSecret(total) or total <= 0 then
-        if not Secrets.CanReadAuras() then return 0, 0 end
-        local list = CollectAuras("player", "HELPFUL")
-        local long = 0
-        for i = 1, #list do
-            local aura = list[i]
-            local duration = Secrets.Number(aura.duration)
-            local expiration = Secrets.Number(aura.expirationTime)
-            local longer = true
-            if duration ~= nil and expiration ~= nil then -- TAINT-OK: Secrets.Number 已过 canaccessvalue
-                if duration > 0 and expiration > 0 then
-                    longer = (expiration - GetTime()) > COLLAPSE_THRESHOLD
-                end
-            end
-            if longer then long = long + 1 end
-        end
-        return #list, long, EnabledEnchantSlots()
-    end
-    local foldable, tempCount, known, okLoop = 0, 0, 0, true
-    okLoop = pcall(function()
-        for i = 1, total do
-            local a = b.auraInfo[i]
-            if type(a) ~= "table" then okLoop = false; return end
-            local hide, kind = a.hideUnlessExpanded, a.auraType
-            if not Secrets.CanRead(hide) or not Secrets.CanRead(kind) then okLoop = false; return end
-            known = known + 1
-            if kind == "TempEnchant" then tempCount = tempCount + 1
-            elseif hide then foldable = foldable + 1 end
-        end
-    end)
-    if okLoop and known == total then return total, foldable, tempCount end
-    local _, hidden = CombatCollapseCounts()
-    return total, hidden, EnabledEnchantSlots()
-end
-
---- 引擎容器常态化之后的折叠：开关状态跟着暴雪原生 BuffFrame:IsExpanded()，
---- "+N" / "-" 由我们引擎容器自己的**格数上限**实现（暴雪原生折叠不作用于外部 aura 组）。
---- 折叠时上限 = 非折叠数量（引擎按到期时间排，长时的落在末尾，收掉的就是它们）；
---- 展开时放开到满格。按钮按实际显示格数落在第 visible 格之后。
-local function UpdateEngineCollapse()
-    local total, foldable, tempCount = EngineCollapseCounts()
-    local collapsed = Collapsed()
-    -- 画面格数 = aura 组格数(cap) + 独立附魔槽(tempCount)；按钮必须落在这个总数之后。
-    -- 1.60 实机反例：total=9 / foldable=8 / temp=1 时若 cap=visible=1，引擎显示 2 格
-    -- （1 个 Buff + 1 个附魔），按钮按 visible=1 落第 2 格 ⇒ 正好压住附魔图标。
-    -- 正解：cap 只给 aura 组用，cap = visible - tempCount；此时 cap=0 ⇒ 只剩附魔 1 格。
-    -- 机密期 tempCount 是保守近似（启用槽数 ≥ 实际有附魔的槽数），故 visible 取其下限。
-    local visible = collapsed and math.max(tempCount, total - foldable) or total
-    local cap = collapsed and math.max(0, visible - tempCount) or (MAX_AURAS - 3)
-    ApplyCombatCap(cap)
-    UpdateCollapseButton(visible, collapsed and foldable or 0, foldable)
-end
-
 -- ============================================================================
 -- 常态化引擎容器（本轮交互性改造）
 -- ----------------------------------------------------------------------------
@@ -1069,8 +853,7 @@ end
 -- 引擎容器里的按钮是客户端自己的 aura 按钮：时长由冷却帧直写（**准确**），左键提示 /
 -- 右键取消由 SetMouseClickEnabled(true) 一次打开（**快而准**）。
 -- 所以常态化：脱战也走引擎容器，自绘网格整段保留为"引擎不可用时的兜底"。
--- 代价（明确取舍）：脱战不再折进 "+N"、附魔行与折叠按钮退场 —— 引擎容器自己接管了
--- 三个武器槽（AddItemEnchantment，仅临时附魔）。
+-- 取消折叠/展开后，脱战与战斗都显示满格，引擎容器自己接管三个武器槽（AddItemEnchantment）。
 -- ============================================================================
 local engineAlways = false
 
@@ -1086,8 +869,6 @@ local function UseEngineAlways()
     HideContainer(debuffContainer)
     HideContainer(enchantContainer)
     StopEnchantPoll()
-    -- 折叠按钮**保留**：常态化之后它是"格数上限"的唯一开关（见 UpdateEngineCollapse），
-    -- 藏掉它就等于把长时 buff 永久收进一个看不见的口袋 —— 实机表现是"buff 显示不全"。
 
     -- 交互闸门：这是左键提示 / 右键取消**唯一**的入口。创建时为了"脱战不吃鼠标"关掉了，
     -- 常态化之后必须打开，否则按钮看得见点不着。容器本体也放开（alpha 1 时它才吃鼠标）。
@@ -1112,7 +893,6 @@ function M:Update()
     -- —— 脱战、战斗都走它，下面那套"自绘 ↔ 战斗引擎"的互斥切换整段不再执行。
     if not EngineCombatReady() and not InCombat() then EnsureCombatAuras() end
     if UseEngineAlways() then
-        UpdateEngineCollapse()
         return
     end
 
@@ -1121,13 +901,6 @@ function M:Update()
         -- 不是"返回机密字段"。所以战斗显示只能交给客户端自己：首选引擎 AuraContainer
         -- （我们的皮肤），不可用时退回暴雪原生框。
         SetCombatMode(true)
-        local total, hideable = CombatCollapseCounts()
-        if Collapsed() then
-            -- 同 UpdateEngineCollapse：附魔槽不受格数上限约束，按钮至少落在它们后面。
-            UpdateCollapseButton(math.max(EnabledEnchantSlots(), total - hideable), hideable, hideable)
-        else
-            UpdateCollapseButton(total, 0, hideable)
-        end
         return
     end
     SetCombatMode(false)
@@ -1144,36 +917,7 @@ function M:Update()
     if buffsComplete then lastBuffs = buffs end
     if debuffsComplete then lastDebuffs = debuffs end
 
-    -- 脱战折叠：与暴雪同款 90 秒门槛，长时增益收进 "+N"，短时 / 临时 buff 照常显示。
-    for i = #collapseVisible, 1, -1 do collapseVisible[i] = nil end
-    for i = #collapseHidden, 1, -1 do collapseHidden[i] = nil end
-    local hiddenBuffs = collapseHidden
-    if Collapsed() then
-        local visibleBuffs = collapseVisible
-        for i = 1, #buffs do
-            local aura = buffs[i]
-            local duration = Secrets.Number(aura.duration)
-            local expiration = Secrets.Number(aura.expirationTime)
-            -- 初始 true：永久光环（duration==0）与读不出数值的按"可折叠"处理，
-            -- 与 FoldableCount 的判据保持同一口径（暴雪 hideUnlessExpanded 同款）。
-            local longer = true
-            if duration ~= nil and expiration ~= nil then -- TAINT-OK: Secrets.Number 已过 canaccessvalue
-                if duration > 0 then
-                    if expiration > 0 then
-                        longer = (expiration - GetTime()) > COLLAPSE_THRESHOLD
-                    end
-                end
-            end
-            if longer then
-                hiddenBuffs[#hiddenBuffs + 1] = aura
-            else
-                visibleBuffs[#visibleBuffs + 1] = aura
-            end
-        end
-        buffs = visibleBuffs
-    end
-
-    -- 所有增益共用一行（含触发类 / 临时 buff），不再拆第二排。
+    -- 所有增益共用一行（含触发类 / 临时 buff），全部显示，不再折叠。
     UpdateRow(buffButtons, buffContainer, buffs, BUFF_SIZE, "HELPFUL")
     FitContainer(buffContainer, #buffs, BUFF_SIZE)
     UpdateRow(debuffButtons, debuffContainer, debuffs, DEBUFF_SIZE, "HARMFUL")
@@ -1193,10 +937,6 @@ function M:Update()
 
     -- buffContainer 常显（空的时候被 FitContainer 压成 0 高，什么都不画），只切换 debuff 行。
     debuffContainer:SetShown(#debuffs > 0)
-    -- 收起态：foldable = 被收进 "+N" 的数量；展开态：foldable = 长时/永久增益个数
-    -- （FoldableCount 用同一条 90 秒门槛）。没有可折叠的 buff 时按钮整颗隐藏。
-    local foldableTotal = Collapsed() and #hiddenBuffs or FoldableCount(buffs)
-    UpdateCollapseButton(#buffs, #hiddenBuffs, foldableTotal)
 
     -- 附魔行：数据刷新 + 按上面记下的实际行高累加锚点（同样不锚可能为空的行）。
     UpdateEnchants()
@@ -1265,7 +1005,6 @@ function M:Initialize()
     enchantActive = true
     StartEnchantPoll()
 
-    collapseButton = CreateCollapseButton()
     ApplyCombatCap()
 
     SuppressBlizzard()
@@ -1333,7 +1072,6 @@ function M:SetEnabled(enabled)
         enchantActive = false
         StopEnchantPoll()
         if enchantContainer then enchantContainer:Hide() end
-        if collapseButton then collapseButton:Hide() end
         for _, button in ipairs(enchantButtons) do button:Hide() end
         for _, button in ipairs(buffButtons) do button:Hide() end
         for _, button in ipairs(debuffButtons) do button:Hide() end

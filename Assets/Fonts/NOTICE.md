@@ -9,7 +9,7 @@
 
 | 文件 | 字体 | 版权 / 作者 | 授权 | 用在何处 |
 |---|---|---|---|---|
-| `Nowar-UI-GB18030.ttf` | 有愛銳方 UI GB18030 Condensed Medium | Nowar Typeface（https://github.com/nowar-fonts），保留字名 `Nowar` / `有爱` / `有愛` | **SIL OFL 1.1**，全文见 `OFL-Nowar.txt`——**允许原样再分发**；改了内容（含子集化 / 改名）才能避开保留字名 | **`M.font.large`（大字轨 >14px）**，2026-12-11 由霞鹜文楷换入，文件从本机 `Fonts\2.ttf` 原样复制 |
+| `Nowar-UI-GB18030.ttf` | 有愛銳方 UI GB18030 Condensed Medium | Nowar Typeface（https://github.com/nowar-fonts），保留字名 `Nowar` / `有爱` / `有愛` | **SIL OFL 1.1**，全文见 `OFL-Nowar.txt`——**允许原样再分发**；改了内容（含子集化 / 改名）才能避开保留字名 | **`M.font.large`（大字轨 >13px）**，2026-12-11 由霞鹜文楷换入，文件从本机 `Fonts\2.ttf` 原样复制 |
 | `Pingfangpixel.ttf` | 点阵苹方 | © 2015 DynaComware；PingFang 为 Apple Inc. 商标 | **字人自用许可**（作者授权，2026-11-01 取得；条款见下方「点阵苹方授权」一节）——**允许随公开 Release 分发** | **`M.font.pixel`（正文默认）+ 小字轨**（<12px 一律走它）。2026-11-01 起 `pixel` 键改指本文件（原先名不副实指向文楷），任务追踪 / Toast / 战斗文字 / 信息栏 / 单位框正文 / 名牌小字 / 光环时长都走它 |
 | `super-effective.ttf` | Super Effective v1.0 | © The Ender 2012（FontStruct） | **CC BY-SA 3.0**（http://creativecommons.org/licenses/by-sa/3.0/）—— 使用需署名，字体文件本身须以同协议分发 | 倒计时数字 `M.font.cooldown`（任何字号都用它自己） |
 
@@ -31,8 +31,8 @@
   需要额外维护 10px 下限与 FontFor 特例，字体文件已删除）。
 - **字体政策**（2026-11-01 玩家定，执行点是 `Media:FontFor`，**字号说了算、key 不再决定字体**）：
   - **冷却时间** —— 唯一例外，任何字号都用 `super-effective.ttf`；
-  - **≤ 14px**（偏小的字体）—— `Pingfangpixel.ttf`，描边 `OUTLINE, MONOCHROME`（**非抗锯齿**硬边）；
-  - **> 14px** —— `Nowar-UI-GB18030.ttf`（有愛銳方，OFL 1.1 + 保留字名），**无硬描边** + 2,-2 纯黑阴影
+  - **≤ 13px**（偏小的字体）—— `Pingfangpixel.ttf`，描边 `OUTLINE, MONOCHROME`（**非抗锯齿**硬边）；
+  - **> 13px** —— `Nowar-UI-GB18030.ttf`（有愛銳方，OFL 1.1 + 保留字名），**无硬描边** + 2,-2 纯黑阴影
     （2026-12-27 按 Andromeda 口径修正：`OUTLINE` / `THICKOUTLINE` 在抗锯齿矢量字上会发毛糊粗，硬边轨才保留描边）。
     **必须放在插件目录里**：实测本客户端不认 `Fonts\` 根目录的路径（`SetFont("Fonts\\2.ttf")` 不报错但
     拿到的是默认字体），只有 `Interface\AddOns\` 下的文件生效；新加的字体文件还要**整客户端重启**才进文件索引。
@@ -51,7 +51,7 @@
   （`LICENSE-OFL`，SIL OFL 1.1，Copyright (c) 2021 TakWolf）替换 —— 之前误置的是 Fusion
   那份的复制（头部写 "Fusion Pixel Font"、年份 2022），已修正。Ark Pixel 尚未接线
   （仍是像素轨替代候选），此前"接线前要换"的提醒已落地，接线时再说。
-- 渲染口径：`pixel` / 小字轨 = `OUTLINE, MONOCHROME`（硬边）；`large` >14px = 无描边 + 2,-2 黑阴影（抗锯齿）。
+- 渲染口径：`pixel` / 小字轨 = `OUTLINE, MONOCHROME`（硬边）；`large` >13px = 无描边 + 2,-2 黑阴影（抗锯齿）。
   实机验收：15px / 24px 大字标题边缘干净（不再有粗黑边），小字点阵仍然清晰。
 
 ## 点阵苹方授权（2026-11-01 取得）

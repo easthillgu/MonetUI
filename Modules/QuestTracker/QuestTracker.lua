@@ -31,25 +31,23 @@ local M = { name = "QuestTracker" }
 -- The window measures the same as the minimap PANEL (264), not the 256 map canvas, so the two outer
 -- frames stack at one width and one right edge.
 local WIDTH     = 264
-local PAD       = 8
+local PAD       = 9
 local TEXT_W    = WIDTH - PAD * 2
-local HEADER_H  = 18
-local LINE_GAP  = 2
-local TITLE_GAP = 2        -- 标题与第一条目标之间多留 2px（Andromeda 的标题行 +2 高）
-local ENTRY_GAP = 8
+local INDENT    = 8        -- 目标条目缩进：和任务标题拉开层级，扫读更快
+local HEADER_H  = 22
+local LINE_GAP  = 3
+local TITLE_GAP = 3        -- 标题与第一条目标之间多留 3px
+local ENTRY_GAP = 10
 local HEADER_RULE_GAP = 6  -- 区域标题下的 1px 线 + 它与下一条任务之间的留白
-local FOLD_W    = 16
-local MAX_LINES = 3
+local FOLD_W    = 18       -- 折叠指示按钮的占位（同时给整行点击区留位置）
+local MAX_LINES = 4        -- 超过 4 行才折叠：默认展示更多目标，减少反复点开
 local BIG       = 999      -- "unlimited" for SetMaxLines (0's meaning varies)
 
--- Content colours: the difficulty ramp is quest data, not a theme slot.
--- 2026-12-26（对齐 Andromeda 的任务追踪配色）：标题金 #D8C588（其 Header 改写的 216,197,136）、
--- 完成绿 (0.18,0.835,0.451)；进度数字另走 Andromeda 的 ColorfulProgression —— 0% 橙 → 100% 绿。
-local GREEN   = { r = 0.18, g = 0.835, b = 0.451 }
-local RED     = { r = 0.85, g = 0.35, b = 0.30 }
-local ORANGE  = { r = 0.90, g = 0.55, b = 0.25 }
-local YELLOW  = { r = 0.847, g = 0.773, b = 0.533 }
-local GREY    = { r = 0.72, g = 0.70, b = 0.66 }  -- 提亮：原 0.55 在深底上对比度不够
+-- 正文色固定为暖白 / 标题金 / 完成绿 / 失败红；不再按任务难度把标题染成橙灰等低对比色。
+local TITLE_COLOR = { r = 0.88, g = 0.81, b = 0.61 }   -- 接近 Andromeda 的标题金 #D8C588，但略提亮
+local OBJ_COLOR   = { r = 0.93, g = 0.91, b = 0.86 }   -- 暖白正文：深色半透明底上保证对比度
+local GREEN       = { r = 0.25, g = 0.90, b = 0.43 }
+local RED         = { r = 0.95, g = 0.38, b = 0.32 }
 local PROGRESS_START = { r = 1.000, g = 0.647, b = 0.008 }   -- Andromeda progressColors.start
 
 --- 进度色：0% 橙 → 100% 绿（线性插值，完成时正好收在 GREEN）。
@@ -61,15 +59,10 @@ local function ProgressRGB(progress)
            PROGRESS_START.b + (GREEN.b - PROGRESS_START.b) * t
 end
 
---- `|cffRRGGBB` 色码：进度数字与同一 FontString 里的正文用两种颜色，只能靠富文本转义。
+--- `|cAARRGGBB` 色码：进度数字与同一 FontString 里的正文用两种颜色，只能靠富文本转义。
+--- 统一走 Math:TextColorCode（1.60 的 GenerateTextColorCode 返回裸十六进制，需补 `|c`）。
 local function HexColor(r, g, b)
-    local util = _G.C_ColorUtil
-    if util and type(util.GenerateTextColorCode) == "function" then
-        local color = _G.CreateColor and _G.CreateColor(r, g, b) or { r = r, g = g, b = b, a = 1 }
-        local ok, code = pcall(util.GenerateTextColorCode, color)
-        if ok and type(code) == "string" then return code end
-    end
-    return "|cff" .. Math:RGBToHex(r, g, b)
+    return Math:TextColorCode(r, g, b)
 end
 
 local enabled = true       -- Core only calls SetEnabled on runtime toggles
@@ -79,7 +72,7 @@ local LINE_H  = 12         -- measured line pitch of the pixel font
 local minH = HEADER_H + PAD   -- 最小化后只剩标题栏
 local minimized = false
 
-local titlePool, objPool, foldPool, headerPool = {}, {}, {}, {}
+local titlePool, objPool, foldPool, headerPool, hitPool = {}, {}, {}, {}, {}
 local entries = {}         -- per-quest records for the current render pass
 local headers = {}         -- 区域分组标题按钮（当前渲染 pass）
 local display = {}         -- 本 pass 的显示顺序：{kind="h",btn=..} / {kind="q",entry=..}
@@ -221,17 +214,7 @@ end
 local function TitleColor(questID, complete, failed)
     if failed then return RED end
     if complete then return GREEN end
-    local ok, qLevel = pcall(C_QuestLog.GetQuestDifficultyLevel, questID)
-    local pLevel = (UnitLevel and UnitLevel("player")) or 0
-    if not ok or not qLevel or pLevel <= 0 then
-        local r, g, b = Color:GetEdge()
-        return { r = r, g = g, b = b }
-    end
-    local d = qLevel - pLevel
-    if d >= 5 then return RED end
-    if d >= 3 then return ORANGE end
-    if d >= -2 then return YELLOW end
-    return GREY
+    return TITLE_COLOR
 end
 
 local function ClearRowCache()
@@ -243,8 +226,15 @@ end
 --- 读到的行数可信。实测值按文本存进 rowCache，之后文本没变的 pass 直接命中、一次布局到位。
 --- 命中不了就记 NEED_SETTLE，让数据 pass 末尾再排一次纯布局。
 local function RowsOf(fs, text, measure)
-    if text then
-        local cached = rowCache[text]
+    -- 宽度也进缓存键：标题出现折叠按钮时会缩窄，同一文本在不同宽度下的行数不同。
+    local width = TEXT_W
+    if type(fs.GetWidth) == "function" then
+        local okW, w = pcall(fs.GetWidth, fs)
+        if okW and type(w) == "number" and w > 0 then width = w end
+    end
+    local cacheKey = text and (string.format("%.0f", width * 100) .. "\1" .. text) or nil
+    if cacheKey then
+        local cached = rowCache[cacheKey]
         if cached then return cached end
     end
     -- 量之前先放开裁剪：被 SetMaxLines(budget) 夹过的串高度只有 budget 行。
@@ -256,11 +246,11 @@ local function RowsOf(fs, text, measure)
     else
         rows = math.max(1, math.ceil(h / LINE_H - 0.2))
     end
-    if measure and text then
+    if measure and cacheKey then
         -- 高度读不出来（父框还藏着 / 还没布局）时不要缓存：缓存一个 1 行会把错值固化下来。
         if h and h > 0 then
             if rowCacheSize >= ROWS_CACHE_MAX then ClearRowCache() end
-            rowCache[text] = rows
+            rowCache[cacheKey] = rows
             rowCacheSize = rowCacheSize + 1
         end
     else
@@ -269,7 +259,7 @@ local function RowsOf(fs, text, measure)
     return rows
 end
 
-local function AcquireFont(pool)
+local function AcquireFont(pool, width)
     local fs = table.remove(pool)
     if not fs then
         fs = Widget:Font(content or tracker, 12, "pixel", "neutral", "LEFT", nil, Media.outlineFlags)
@@ -277,7 +267,7 @@ local function AcquireFont(pool)
         fs:SetNonSpaceWrap(true)   -- CJK has no spaces: must wrap mid-"word"
     end
     fs:SetParent(content or tracker)
-    fs:SetWidth(TEXT_W)
+    fs:SetWidth(width or TEXT_W)
     fs:SetMaxLines(BIG)
     fs:Show()
     return fs
@@ -341,12 +331,13 @@ local function AcquireHeader(name, count, folded)
     local btn = table.remove(headerPool)
     if not btn then
         btn = CreateFrame("Button", nil, content or tracker)
-        btn:SetHeight(LINE_H + 2)
+        btn:SetHeight(LINE_H + 4)
         btn.text = Widget:Font(btn, 12, "pixel", "edge", "LEFT", nil, Media.outlineFlags)
         btn.text:SetWordWrap(false)
         btn.text:SetMaxLines(1)
+        btn.text:SetWidth(TEXT_W - 36)
         btn.text:SetPoint("LEFT", btn, "LEFT", 0, 0)
-        btn.text:SetAlpha(0.8)
+        btn.text:SetAlpha(0.9)
         btn.count = Widget:Font(btn, 12, "pixel", "edge", "RIGHT", nil, Media.outlineFlags)
         btn.count:SetWordWrap(false)
         btn.count:SetMaxLines(1)
@@ -355,11 +346,11 @@ local function AcquireHeader(name, count, folded)
         btn.rule = btn:CreateTexture(nil, "ARTWORK")
         btn.rule:SetColorTexture(1, 1, 1, 1)
         btn.rule:SetHeight(Media:SnapUnit(1))
-        btn.rule:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -1)
-        btn.rule:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", 0, -1)
+        btn.rule:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -2)
+        btn.rule:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", 0, -2)
         Widget:Highlight(btn, 0.9)
         Widget:HoverWatch(btn, function(self) self.text:SetAlpha(1) end,
-                               function(self) self.text:SetAlpha(0.8) end)
+                               function(self) self.text:SetAlpha(0.9) end)
     end
     btn:SetParent(content or tracker)
     btn:SetScript("OnClick", function() ToggleZone(name) end)
@@ -381,7 +372,7 @@ local function PaintZoneState()
         local r, g, b = Color:GetEdge()
         zoneGlyph:SetTextColor(r, g, b, 1)
     else
-        zoneGlyph:SetTextColor(0.55, 0.55, 0.55, 1)
+        zoneGlyph:SetTextColor(0.72, 0.70, 0.66, 1)
     end
 end
 
@@ -401,15 +392,38 @@ local function AcquireFold(questID, expanded)
     local btn = table.remove(foldPool)
     if not btn then
         btn = CreateFrame("Button", nil, content or tracker)
-        btn:SetSize(13, 13)
-        Widget:Theme(btn, { thickness = 1, bgAlpha = 0.7 })
-        btn.glyph = Widget:Font(btn, 12, "pixel", "edge", "CENTER", nil, Media.outlineFlags)
+        btn:SetSize(15, 15)
+        pcall(btn.SetFrameLevel, btn, ((content or tracker):GetFrameLevel() or 1) + 3)
+        Widget:Theme(btn, { thickness = 1, bgAlpha = 0.55 })
+        btn.glyph = Widget:IconGlyph(btn, "expand", 9, "edge")
         btn.glyph:SetPoint("CENTER", btn, "CENTER", 0, 0)
-        Widget:Highlight(btn, 0.9)
+        btn.glyph:SetAlpha(0.9)
     end
     btn:SetParent(content or tracker)
     btn:SetScript("OnClick", function() ToggleFold(questID) end)
-    btn.glyph:SetText(expanded and "-" or "+")
+    local glyph = expanded and "collapse" or "expand"
+    local text = Media:GlyphText(glyph)
+    if text then btn.glyph:SetText(text) end
+    btn:Show()
+    return btn
+end
+
+--- 整条任务标题的点击区：有折叠按钮时点标题任意位置都能展开/收起，
+--- 不用再去戳右上角那颗 13px 的小按钮（不好用的主要来源之一）。
+local function AcquireHit(questID)
+    local btn = table.remove(hitPool)
+    if not btn then
+        btn = CreateFrame("Button", nil, content or tracker)
+        pcall(btn.SetFrameLevel, btn, (((content or tracker):GetFrameLevel() or 1) + 2))
+        btn.bg = btn:CreateTexture(nil, "BACKGROUND")
+        btn.bg:SetColorTexture(1, 1, 1, 0.045)
+        btn.bg:SetAllPoints(btn)
+        btn.bg:Hide()
+        btn:SetScript("OnEnter", function(self) self.bg:Show() end)
+        btn:SetScript("OnLeave", function(self) self.bg:Hide() end)
+    end
+    btn:SetParent(content or tracker)
+    btn:SetScript("OnClick", function() ToggleFold(questID) end)
     btn:Show()
     return btn
 end
@@ -451,9 +465,13 @@ local function LayoutDisplay(measure)
             btn:ClearAllPoints()
             btn:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, y - 4)
             btn:SetWidth(TEXT_W)
-            y = y - 4 - LINE_H - HEADER_RULE_GAP
+            y = y - 5 - LINE_H - HEADER_RULE_GAP
         else
             local e = it.entry
+            -- 标题恒定留出右上角折叠位：折叠件出现/消失不会改变换行宽度，
+            -- 行数缓存与两趟布局才对得上。
+            local titleWidth = TEXT_W - FOLD_W
+            e.title:SetWidth(titleWidth)
             local fullRows = RowsOf(e.title, e.titleText, measure)
             for j = 1, #e.objs do
                 fullRows = fullRows + RowsOf(e.objs[j].fs, e.objs[j].text, measure)
@@ -462,12 +480,23 @@ local function LayoutDisplay(measure)
             local expanded = not not e.expanded
             local showFold = fullRows > MAX_LINES
             local clamped = (not expanded) and showFold
-            -- the fold takes the corner
-            e.title:SetWidth(showFold and (TEXT_W - FOLD_W) or TEXT_W)
+
+            -- settle pass / 重复布局会再走这里：先回收上一 pass 的点击区与折叠件，避免叠加。
+            if e.hit then
+                e.hit:Hide()
+                hitPool[#hitPool + 1] = e.hit
+                e.hit = nil
+            end
+            if e.fold then
+                e.fold:Hide()
+                foldPool[#foldPool + 1] = e.fold
+                e.fold = nil
+            end
 
             local titleTop = y
             local budget = clamped and MAX_LINES or BIG
-            local function place(fs, text)
+            local function place(fs, text, x, width)
+                fs:SetWidth(width)
                 local r = RowsOf(fs, text, measure)
                 if budget <= 0 then
                     fs:Hide()                    -- beyond the fold: hide, don't cut
@@ -482,29 +511,30 @@ local function LayoutDisplay(measure)
                     budget = budget - r
                 end
                 fs:ClearAllPoints()
-                fs:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, y)
+                fs:SetPoint("TOPLEFT", content, "TOPLEFT", x, y)
                 fs:Show()
                 return r
             end
 
-            y = y - place(e.title, e.titleText) * LINE_H - TITLE_GAP
+            local titleRows = place(e.title, e.titleText, PAD, titleWidth)
+            y = y - titleRows * LINE_H - TITLE_GAP
             for j = 1, #e.objs do
                 local o = e.objs[j]
-                y = y - place(o.fs, o.text) * LINE_H - LINE_GAP
+                local r = place(o.fs, o.text, PAD + INDENT, TEXT_W - INDENT)
+                y = y - r * LINE_H - LINE_GAP
             end
 
-            -- settle pass 会再走一遍这里：先把这个任务上一 pass 的折叠件收回池子，
-            -- 否则每补一次布局就多一颗叠在同一点上的按钮（看不见，但点谁都不对）。
-            if e.fold then
-                e.fold:Hide()
-                foldPool[#foldPool + 1] = e.fold
-                e.fold = nil
-            end
             if showFold then
                 local btn = AcquireFold(e.questID, expanded)
                 btn:ClearAllPoints()
                 btn:SetPoint("TOPRIGHT", content, "TOPRIGHT", -PAD, titleTop)
                 e.fold = btn
+                local hit = AcquireHit(e.questID)
+                hit:ClearAllPoints()
+                hit:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, titleTop)
+                hit:SetPoint("TOPRIGHT", content, "TOPRIGHT", -PAD, titleTop)
+                hit:SetHeight(math.max(LINE_H, titleRows * LINE_H) + TITLE_GAP)
+                e.hit = hit
             end
 
             y = y - ENTRY_GAP
@@ -555,6 +585,73 @@ local function ApplyGeometry(y)
     end
 end
 
+--- 取当前观看列表：优先走 C_QuestLog 的 watch 索引（原生追踪器用的同一份数据，
+--- 包含任务日志里没有独立条目的追踪项），再补上日志里标记为观看的条目。
+--- 返回记录保留日志顺序；读不到 watch API 时自动退回旧日志遍历。
+local function CollectWatched()
+    local byID, logOrder, logIndex = {}, {}, {}
+    local okNum, num = pcall(C_QuestLog.GetNumQuestLogEntries)
+    if okNum and type(num) == "number" then
+        for i = 1, num do
+            local ok, info = pcall(C_QuestLog.GetInfo, i)
+            if ok and info and not info.isHeader and info.questID then
+                if not byID[info.questID] then
+                    byID[info.questID] = info
+                    logIndex[info.questID] = i
+                    logOrder[#logOrder + 1] = info
+                end
+            end
+        end
+    end
+
+    local function IsWatched(questID)
+        local ok, watchType = pcall(C_QuestLog.GetQuestWatchType, questID)
+        return ok and watchType ~= nil
+    end
+
+    local function TitleOf(questID)
+        local info = byID[questID]
+        if info and info.title and info.title ~= "" then return info.title end
+        local okT, title = pcall(C_QuestLog.GetTitleForQuestID, questID)
+        if okT and type(title) == "string" and title ~= "" then return title end
+        local idx = logIndex[questID]
+        if idx then
+            local okG, logTitle = pcall(C_QuestLog.GetTitleForLogIndex, idx)
+            if okG and type(logTitle) == "string" and logTitle ~= "" then return logTitle end
+        end
+        return "#" .. tostring(questID)
+    end
+
+    local list, used = {}, {}
+    local okCount, watchCount = pcall(C_QuestLog.GetNumQuestWatches)
+    if okCount and type(watchCount) == "number" and watchCount > 0
+        and type(C_QuestLog.GetQuestIDForQuestWatchIndex) == "function" then
+        for i = 1, watchCount do
+            local okID, questID = pcall(C_QuestLog.GetQuestIDForQuestWatchIndex, i)
+            if okID and type(questID) == "number" and questID > 0 and not used[questID] then
+                used[questID] = true
+                local info = byID[questID]
+                if not info then
+                    info = { questID = questID, title = TitleOf(questID), isHeader = false }
+                    byID[questID] = info
+                end
+                list[#list + 1] = info
+            end
+        end
+    end
+
+    -- 补漏：有些追踪项不在 watch 索引里（或旧客户端没有上面两个 API），
+    -- 按日志顺序补上，保证不会漏任务。
+    for i = 1, #logOrder do
+        local info = logOrder[i]
+        if not used[info.questID] and IsWatched(info.questID) then
+            used[info.questID] = true
+            list[#list + 1] = info
+        end
+    end
+    return list
+end
+
 --- 一条任务的目标读数（只读公共 API，字段名防御式取）。
 local function ReadObjectives(questID)
     local texts = {}
@@ -585,20 +682,19 @@ local function MakeEntry(rec)
     local entry = { questID = rec.questID, titleText = rec.title, expanded = rec.expanded, objs = {} }
     entries[#entries + 1] = entry
 
-    entry.title = AcquireFont(titlePool)
+    entry.title = AcquireFont(titlePool, TEXT_W - FOLD_W)
     entry.title:SetText(rec.title)
     local tc = TitleColor(rec.questID, rec.complete, rec.failed)
     entry.title:SetTextColor(tc.r, tc.g, tc.b, 1)
 
     for j = 1, #rec.objs do
         local o = rec.objs[j]
-        local fs = AcquireFont(objPool)
+        local fs = AcquireFont(objPool, TEXT_W - INDENT)
         fs:SetText(o.text)
         if o.done or rec.complete then
             fs:SetTextColor(GREEN.r, GREEN.g, GREEN.b, 1)
         else
-            -- 对比度增强：中灰在中深色背景上看不清，改用亮灰（不受主题 neutral 约束）
-            fs:SetTextColor(0.82, 0.80, 0.76, 1)
+            fs:SetTextColor(OBJ_COLOR.r, OBJ_COLOR.g, OBJ_COLOR.b, 1)
         end
         entry.objs[#entry.objs + 1] = { fs = fs, text = o.text }
     end
@@ -631,6 +727,7 @@ Render = function(settle)
         ReleaseFont(titlePool, e.title)
         for _, o in ipairs(e.objs) do ReleaseFont(objPool, o.fs) end
         if e.fold then e.fold:Hide() foldPool[#foldPool + 1] = e.fold end
+        if e.hit then e.hit:Hide() hitPool[#hitPool + 1] = e.hit end
     end
     entries = {}
     for i = 1, #headers do
@@ -642,18 +739,8 @@ Render = function(settle)
     display = {}
     wipe(zoneCache)
 
-    -- watched quests, in log order (headers never carry a watch)
-    local list = {}
-    local okNum, num = pcall(C_QuestLog.GetNumQuestLogEntries)
-    if okNum and num then
-        for i = 1, num do
-            local ok, info = pcall(C_QuestLog.GetInfo, i)
-            if ok and info and not info.isHeader and info.questID
-                and C_QuestLog.GetQuestWatchType(info.questID) ~= nil then
-                list[#list + 1] = info
-            end
-        end
-    end
+    -- watched quests, in log / watch order (headers never carry a watch)
+    local list = CollectWatched()
 
     local qt = ns:DB().questTracker
     local expDB = (qt and qt.expanded) or {}
@@ -802,36 +889,37 @@ function M:Skin()
     tracker:SetMovable(true)
     tracker:SetClampedToScreen(true)
 
+    -- 头部小按钮：平时 75% 不抢任务文字，悬停变亮并弹提示；点击区统一 16×16。
+    local function QuietButton(btn, tipFn)
+        btn:SetAlpha(0.75)
+        btn:SetScript("OnEnter", function(self)
+            self:SetAlpha(1)
+            local tip = _G.GameTooltip
+            if not tip then return end
+            local text = type(tipFn) == "function" and tipFn() or tipFn
+            if not text then return end
+            pcall(tip.SetOwner, tip, self, "ANCHOR_BOTTOM", 0, -4)
+            pcall(tip.SetText, tip, text)
+            pcall(tip.Show, tip)
+        end)
+        btn:SetScript("OnLeave", function(self)
+            self:SetAlpha(0.75)
+            local tip = _G.GameTooltip
+            if tip then pcall(tip.Hide, tip) end
+        end)
+    end
+
     -- Minimize / Restore glyph button.  Clicking it flips minimized state and triggers a re-render.
     -- 必须先创建，handle 会锚在它左边（handle 不覆盖它的点击区）。
     local toggleBtn = CreateFrame("Button", nil, tracker)
-    toggleBtn:SetSize(13, 13)
-    Widget:Theme(toggleBtn, { thickness = 1, bgAlpha = 0.7 })
+    toggleBtn:SetSize(16, 16)
+    Widget:Theme(toggleBtn, { thickness = 1, bgAlpha = 0.55 })
     toggleBtn:SetPoint("TOPRIGHT", tracker, "TOPRIGHT", -PAD, -3)
-    -- 两个小按钮"安静"一点：平时半透明、移上去才亮 —— 头上那两个 chrome 不该抢过任务文字。
-    local function QuietButton(btn)
-        btn:SetAlpha(0.55)
-        Widget:HoverWatch(btn, function(self) self:SetAlpha(1) end,
-                               function(self) self:SetAlpha(0.55) end)
-    end
-    QuietButton(toggleBtn)
-    local toggleGlyph = Widget:Font(toggleBtn, 12, "pixel", "edge", "CENTER", nil, Media.outlineFlags)
+    local toggleGlyph = Widget:IconGlyph(toggleBtn, "chevron_down", 10, "edge")
     toggleGlyph:SetPoint("CENTER", toggleBtn, "CENTER", 0, 0)
-    Widget:Highlight(toggleBtn, 0.9)
-
-    -- 折叠 / 展开的三角是**画出来的**（顶点偏移，不需要材质文件）：不占新区域、不改锚点。
-    -- 折叠时朝下（点它往下展开），展开时朝上。客户端没有 SetVertexOffset 时才退回文字
-    -- （1.60 有，见 docs/api）。
-    local toggleArrow = Widget:Icon(toggleBtn, 9, "ARTWORK")
-    toggleArrow:SetPoint("CENTER", toggleBtn, "CENTER", 0, 0)
-    local canDraw = type(toggleArrow.SetVertexOffset) == "function"
     local function PaintToggle()
-        if canDraw then
-            Widget:Shape(toggleArrow, minimized and "down" or "up", { color = "edge", span = 0.9 })
-            toggleGlyph:SetText("")
-        else
-            toggleGlyph:SetText(minimized and "+" or "-")
-        end
+        local text = Media:GlyphText(minimized and "chevron_right" or "chevron_down")
+        if text then toggleGlyph:SetText(text) end
     end
     EventBus:Register("MONETUI_THEME_CHANGED", PaintToggle)   -- 换主题重画（顶点色吃的是主题色）
 
@@ -848,16 +936,14 @@ function M:Skin()
     minimized = not not qtDB.minimized
     PaintToggle()
 
-    -- 区域分组开关（Z）：字亮 = 按区域分组，字暗 = 日志序。只重排视图，不动观看列表。
+    -- 区域分组开关（区）：字亮 = 按区域分组，字暗 = 日志序。只重排视图，不动观看列表。
     local zoneBtn = CreateFrame("Button", nil, tracker)
-    zoneBtn:SetSize(13, 13)
-    Widget:Theme(zoneBtn, { thickness = 1, bgAlpha = 0.7 })
+    zoneBtn:SetSize(16, 16)
+    Widget:Theme(zoneBtn, { thickness = 1, bgAlpha = 0.55 })
     zoneBtn:SetPoint("RIGHT", toggleBtn, "LEFT", -4, 0)
     zoneGlyph = Widget:Font(zoneBtn, 12, "pixel", "edge", "CENTER", nil, Media.outlineFlags)
     zoneGlyph:SetPoint("CENTER", zoneBtn, "CENTER", 0, 0)
-    zoneGlyph:SetText("Z")
-    Widget:Highlight(zoneBtn, 0.9)
-    QuietButton(zoneBtn)
+    zoneGlyph:SetText("区")
     zoneBtn:SetScript("OnClick", function()
         local sv = ns:DB(); sv.questTracker = sv.questTracker or {}
         sv.questTracker.groupByZone = not sv.questTracker.groupByZone or nil
@@ -874,18 +960,17 @@ function M:Skin()
     end)
 
     -- Lock glyph: clicking toggles movable / locked.  Locked = SetMovable(false), handle 不响应拖动。
-    -- 和 zoneBtn 同高度左对齐。
+    -- 和 zoneBtn 同高度左对齐；用锁头图标替代难懂的 L/U 字母，并加悬停提示。
     local lockBtn = CreateFrame("Button", nil, tracker)
-    lockBtn:SetSize(13, 13)
-    Widget:Theme(lockBtn, { thickness = 1, bgAlpha = 0.7 })
+    lockBtn:SetSize(16, 16)
+    Widget:Theme(lockBtn, { thickness = 1, bgAlpha = 0.55 })
     lockBtn:SetPoint("RIGHT", zoneBtn, "LEFT", -4, 0)
-    local lockGlyph = Widget:Font(lockBtn, 12, "pixel", "edge", "CENTER", nil, Media.outlineFlags)
-    lockGlyph:SetPoint("CENTER", lockBtn, "CENTER", 0, 0)
-    Widget:Highlight(lockBtn, 0.9)
-    QuietButton(lockBtn)
+    local lockIcon = Widget:Icon(lockBtn, 9, "ARTWORK")
+    lockIcon:SetPoint("CENTER", lockBtn, "CENTER", 0, 0)
+    lockIcon:SetTexture(Media:Texture("monet_lock"))
 
     -- The header row doubles as the drag handle.  End anchor is lockBtn.LEFT so handle
-    -- never covers the two glyph buttons on the right.
+    -- never covers the three glyph buttons on the right.
     local handle = CreateFrame("Button", nil, tracker)
     handle:SetPoint("TOPLEFT", tracker, "TOPLEFT", 0, 0)
     handle:SetPoint("TOPRIGHT", lockBtn, "LEFT", -4, 0)
@@ -901,7 +986,7 @@ function M:Skin()
 
     local headText = Widget:Font(tracker, 12, "pixel", "edge", "LEFT", nil, Media.outlineFlags)
     ns.Skin:TextTier(headText, "section") -- section 档（12/edge）：追踪框头 = 分区头，走统一入口
-    headText:SetPoint("TOPLEFT", tracker, "TOPLEFT", PAD, -3)
+    headText:SetPoint("TOPLEFT", tracker, "TOPLEFT", PAD, -4)
     headText:SetText("任务追踪")
 
     local function ApplyLock()
@@ -910,7 +995,8 @@ function M:Skin()
         -- 本客户端没有 UnregisterForDrag —— SetMovable(false) 后 StartMoving 被拒就够了，
         -- 不需要从 handle 上卸 drag 注册。
         tracker:SetMovable(not locked)
-        lockGlyph:SetText(locked and "L" or "U")
+        local r, g, b = Color:GetEdge()
+        lockIcon:SetVertexColor(r, g, b, locked and 0.95 or 0.40)
     end
 
     lockBtn:SetScript("OnClick", function()
@@ -920,6 +1006,17 @@ function M:Skin()
         ApplyLock()
     end)
     ApplyLock()
+    EventBus:Register("MONETUI_THEME_CHANGED", ApplyLock)
+
+    QuietButton(toggleBtn, function() return minimized and "展开任务追踪" or "收起任务追踪" end)
+    QuietButton(zoneBtn, function()
+        local on = not not (ns:DB().questTracker or {}).groupByZone
+        return "按区域分组：" .. (on and "开" or "关") .. "（点击切换）"
+    end)
+    QuietButton(lockBtn, function()
+        local locked = not not (ns:DB().questTracker or {}).locked
+        return locked and "已锁定：点击解锁后可拖动标题栏" or "已解锁：点击锁定位置"
+    end)
 
     -- ScrollFrame 占满标题栏下方的内容区。
     scrollFrame = CreateFrame("ScrollFrame", nil, tracker, "UIPanelScrollFrameTemplate")
@@ -1030,17 +1127,7 @@ function M:HandleCommand(rest)
     end
 
     local qt = ns:DB().questTracker or {}
-    local okNum, num = pcall(C_QuestLog.GetNumQuestLogEntries)
-    local watched = 0
-    if okNum and num then
-        for i = 1, num do
-            local ok, info = pcall(C_QuestLog.GetInfo, i)
-            if ok and info and not info.isHeader and info.questID
-                and C_QuestLog.GetQuestWatchType(info.questID) ~= nil then
-                watched = watched + 1
-            end
-        end
-    end
+    local watched = #CollectWatched()
     ns:Print("任务追踪：观看=" .. watched .. " | 区域分组=" .. (qt.groupByZone and "开" or "关")
         .. " | 已完成沉底=" .. (qt.doneLast == false and "关" or "开")
         .. " | 最小化=" .. (minimized and "是" or "否"))

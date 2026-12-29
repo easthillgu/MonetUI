@@ -162,6 +162,10 @@ check("outOfBossCombat：首领战抑制", (function()
     env._G.C_InstanceEncounter.IsEncounterInProgress = function() return true end
     return SuppressedNow() == true
 end)(), "inBoss")
+check("outOfBossCombat：首领旗标黏住但已脱战 ⇒ 不抑制（不锁死提示）", (function()
+    env.ns.InCombat = function() return false end
+    return SuppressedNow() == false
+end)(), "stale-encounter")
 check("首领 API 缺席：不抑制（不卡死提示）", (function()
     env._G.C_InstanceEncounter = nil; return SuppressedNow() == false
 end)(), "no-api")

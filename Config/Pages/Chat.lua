@@ -24,6 +24,7 @@ SimpleConfig:SetKeywords("chat", {
     ["Tab / Shift+Tab 切频道"] = "聊天 Tab 切换 频道 增强",
     ["Alt+点击玩家名字邀请"] = "聊天 Alt 邀请 组队 名字 增强",
     ["过滤低品质拾取提示"] = "聊天 拾取 过滤 绿装 白装 灰装 增强",
+    ["频道名称缩写"] = "聊天 频道 缩写 简写 频道名 队伍 团队 公会 官员 副本 自定义频道",
 })
 
 SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
@@ -164,9 +165,32 @@ SimpleConfig:AddPage({ key = "chat", title = "聊天", build = function()
     MakeCheckbox(content, "Tab / Shift+Tab 切频道", row(T.rowH), Bind("chat.tabSwitch"))
     MakeCheckbox(content, "Alt+点击玩家名字邀请", row(T.rowH), Bind("chat.altInvite"))
     MakeCheckbox(content, "过滤低品质拾取提示", row(T.rowH), Bind("chat.filterLoot"))
+
+    -- 频道缩写不在 Core.lua 的 DEFAULTS 里落键（该文件含本地配色改动、不随本次入库）；
+    -- 直接用自定义读写器，默认值由这里和 Chat.lua 共用同一口径。
+    local function GetChannelAbbr()
+        local db = ns:DB()
+        local chat = type(db) == "table" and db.chat
+        local v = type(chat) == "table" and chat.channelAbbr
+        if v == "off" or v == "letters" or v == "short" then return v end
+        return "letters"
+    end
+    local function SetChannelAbbr(value)
+        local db = ns:DB()
+        if type(db) ~= "table" then return end
+        if type(db.chat) ~= "table" then db.chat = {} end
+        db.chat.channelAbbr = value
+    end
+    MakeDropdown(content, row(T.dropH), "频道名称缩写", {
+        { value = "off",     text = "关闭" },
+        { value = "letters", text = "首字母（P / R / G / O / I）" },
+        { value = "short",   text = "中文单字（队 / 团 / 公 / 官 / 副）" },
+    }, GetChannelAbbr, SetChannelAbbr)
+
     Hint(content, row, "网址：聊天里的 http(s) / www 链接可点，点一下把地址填进输入框（回车可开浏览器或复制）。")
     Hint(content, row, "职责图标：在小队 / 团队 / 说 / 喊 / 密语的行首给队友加坦克 / 治疗 / 输出图标（官方发送者名过滤器）。")
     Hint(content, row, "Alt+邀请：Alt+左键点聊天里的玩家名字 = 邀请入队；战网好友按可协作游戏账号邀请。")
+    Hint(content, row, "频道缩写：只缩 [队伍] / [团队] / [公会] / [官员] / [副本] 及自定义频道（显示为编号 [1]），不碰说 / 喊 / 密语；切换后对新消息立即生效。")
 
     tabs:Done()
     EndPage()

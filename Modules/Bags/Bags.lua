@@ -38,7 +38,7 @@ local BAGS_CARRIED = { 0, 1, 2, 3, 4 }   -- Backpack + Bag_1..Bag_4
 local BAG_REAGENT  = 5                    -- ReagentBag (present only if crafted)
 local BANK_TABS    = { 6, 7, 8, 9, 10, 11, 12, 13, 14 }    -- CharacterBankTab_1..9
 
--- 银行容器索引实测（1.60.1）：`-1` = 钥匙扣（32 槽，**不是银行页**，扫进来会污染空格计数）；
+-- 银行容器索引实测（1.60.1）：-1 是钥匙扣（32 槽，**不是银行页**，扫进来会污染空格计数）；
 -- `-2` / `-3` = Character/Accountbanktab，本客户端 0 槽；真正存储 = `6..14` = CharacterBankTab_1..9，
 -- 索引与物理格子 1:1。候选交给 Scan，只有 `GetContainerNumSlots > 0` 才算数。
 local BANK_PAGE_CANDIDATES = { -2, -3 }
@@ -81,26 +81,6 @@ local function ModeOf(key)
     return tostring(key or ""):sub(1, 5) == "bank:" and "bank" or "bags"
 end
 
--- ItemClass (manual).  Local table so a missing Enum global can never bite.
-local IC = {
-    Consumable      = 0,
-    Container       = 1,
-    Weapon          = 2,
-    Gem             = 3,
-    Armor           = 4,
-    Reagent         = 5,
-    Projectile      = 6,
-    Tradegoods      = 7,
-    ItemEnhancement = 8,
-    Recipe          = 9,
-    Questitem       = 12,
-    Key             = 13,
-    Miscellaneous   = 15,
-    Battlepet       = 17,
-}
-
-local Q_POOR = 0
-
 local function Setting(key)
     -- 迁移：anchor 的默认值我们控制，玩家不需要手工调 anchor.x/y（那是布局内部量）。
     -- 只要 anchor 存在，**无条件覆盖成最新默认值**（玩家显式拖过的窗口 WindowPosition 不受影响）。
@@ -111,108 +91,17 @@ local function Setting(key)
     return ns:Setting("bags", key)
 end
 
--- ============================================================================
--- 传送类物品（炉石 / 传送卷轴 / 传送器 / 传送披风戒指 / 虫洞…）
--- ============================================================================
--- classID 五花八门（消耗品 / 玩具 / 装备），推不出来，只能匹配名单。
--- 两条路都留：
---   * `TRAVEL_ITEMS[itemID]` —— 精确命中，人工维护；
---   * `TRAVEL_NAME_PATTERNS` —— 名字模式兜底（本客户端是中文，模式稳定；
---     物品 ID 会随资料片变，名字不会）。命中 ID 就不过名字。
--- ⚠️ 待实机校对：这组模式是按"传送类应该叫什么"写的，没有逐条对着 1.60 物品库核过。
-local TRAVEL_ITEMS = {}                       -- [itemID] = true
-local TRAVEL_NAME_PATTERNS = { "炉石", "传送", "虫洞", "传送门", "回城", "召集" }
-
-local function IsTravelItem(it)
-    if it.itemID and TRAVEL_ITEMS[it.itemID] then return true end
-    -- 名字可能是**机密串**（受限环境的 GetItemInfo 同理）：机密串上
-    -- `== ""` / `:find()` 都会抛，所以先过 Secrets.IsSecret，判不出来就当不匹配。
-    local name = it.name
-    if type(name) ~= "string" or Secrets.IsSecret(name) or name == "" then return false end
-    for i = 1, #TRAVEL_NAME_PATTERNS do
-        if string.contains(name, TRAVEL_NAME_PATTERNS[i]) then return true end
-    end
-    return false
+-- 分类规则拆在 Modules/Bags/Filters.lua（Bags.xml 先加载它）：这里只取同一张表，
+-- 窗口顺序 / 归属判定 / 剩余空间伪分类都由那边单源维护。
+local Filters = ns.BagsFilters
+if not Filters then
+    error("Bags: Modules/Bags/Filters.lua must load before Bags.lua")
 end
-
--- ============================================================================
--- 分类规则
--- ============================================================================
---
--- 两个序号必须解耦（RealUI `Filters.lua:95-124` 的口径）：
---   * `rank` 决定归属，越小越优先，**与窗口顺序无关**；
---   * `order` 只决定窗口显示顺序，玩家改顺序时不动 rank。
--- 二者合一会让"任务用的消耗品"被 use 抢走（use 的 rank 排在 quest 前面）。
---
--- 判定优先级：垃圾 0 > 新物品 1 > 任务 3 > 传送 4 > 消耗品 10 > 套装 20 > 战团绑 21 >
---   装备 22 > 容器 23 > 材料 30 > 收藏 40 > 心能 50 > 其他 99
--- 显示顺序（order 由小到大 = 从上到下）：新物品 / 战团绑 / 容器 / 收藏 / 心能 /
---   垃圾 / 材料 / 传送 / 其他 / 消耗品 / 任务 / 装备 / 剩余空间。
--- 玩家拖过的窗口走 RestoreDragged 单独还原，不随 order 变。
---
-local CATEGORIES = {
-    -- 灰色**且有卖价**（无卖价的灰装不混进可卖垃圾，与 RealUI:Filters.lua:251 同口径）
-    { key = "junk",  label = "垃圾",   rank = 0,  order = 6,
-      match = function(it) return it.quality == Q_POOR and (it.sellPrice or 0) > 0 end },
-
-    -- 新物品：C_NewItems 的标记只存在于背包格子，不能从 itemID 推
-    { key = "new",   label = "新物品", rank = 1,  order = 1,
-      match = function(it) return it.isNew == true end },
-
-    -- 任务优先于消耗品/材料：任务要交的东西多数也是消耗品或材料
-    { key = "quest", label = "任务",   rank = 3,  order = 11,
-      match = function(it) return it.isQuest or it.classID == IC.Questitem end },
-
-    -- 传送类 classID 五花八门（消耗品 / 玩具 / 装备），只能靠白名单 + 名字模式
-    { key = "travel", label = "传送",  rank = 4,  order = 8,
-      match = function(it) return IsTravelItem(it) end },
-
-    { key = "use",   label = "消耗品", rank = 10, order = 10,
-      match = function(it) return it.classID == IC.Consumable or it.classID == IC.ItemEnhancement end },
-
-    -- 装备方案类暂不做：本客户端没有 `EquipmentManager_GetLocationData`，
-    -- 解不开格子位置就只能按 itemID 匹配，会把同名装备误判成套件。
-    -- 战团绑定（12.x）：能寄给小号、不能卖
-    { key = "warbound", label = "战团绑", rank = 21, order = 2,
-      match = function(it) return it.isWarboundUntilEquip == true end },
-
-    -- 装备：按**装备位**判，不按 classID —— 职业工具 / 可装备法术 / 圣物都在这条路上
-    { key = "gear",  label = "装备",   rank = 22, order = 12,
-      match = function(it) return it.isEquippable == true end },
-
-    -- 空背包 / 箭袋这类"容器"本身
-    { key = "containers", label = "容器", rank = 23, order = 3,
-      match = function(it) return it.isContainer == true end },
-
-    { key = "goods", label = "材料",   rank = 30, order = 7,
-      match = function(it) return it.classID == IC.Tradegoods or it.classID == IC.Reagent end },
-
-    { key = "pets",  label = "收藏",   rank = 40, order = 4,
-      match = function(it)
-          return it.classID == IC.Battlepet
-              or (it.classID == IC.Miscellaneous and (it.subClassID == 2 or it.subClassID == 5))
-      end },
-
-    { key = "anima", label = "心能",   rank = 50, order = 5,
-      match = function(it) return it.isAnima == true end },
-
-    { key = "other", label = "其他",   rank = 99, order = 9,
-      match = function() return true end },
-}
-
-local CATEGORY_BY_KEY = {}
-for _, cat in ipairs(CATEGORIES) do CATEGORY_BY_KEY[cat.key] = cat end
-
---- 「剩余空间」是伪分类，故意不进 `CATEGORIES`（那张是判定表，混进去所有物品都会被它吞掉）。
---- 它只借窗口机制：有 label 就有一扇窗、order 最大排最后。
-local FREE_CAT = { key = "free", label = "剩余空间", order = 100 }
-CATEGORY_BY_KEY[FREE_CAT.key] = FREE_CAT
-
---- 窗口显示顺序只认 `order`，与 rank 无关；列标题/排窗一律走这张表。
-local ORDERED = {}
-for _, cat in ipairs(CATEGORIES) do ORDERED[#ORDERED + 1] = cat end
-ORDERED[#ORDERED + 1] = FREE_CAT
-table.sort(ORDERED, function(a, b) return a.order < b.order end)
+local CATEGORIES    = Filters.CATEGORIES
+local CATEGORY_BY_KEY = Filters.CATEGORY_BY_KEY
+local ORDERED       = Filters.ORDERED
+local FREE_CAT      = Filters.FREE_CAT
+local AssignCategory = Filters.AssignCategory
 
 --- 装备位三段判定：容器 / 箭袋 = 容器，NonEquip = 其它，其余全是装备。
 --- 必须用 `Enum.InventoryType` 数字，别赌 `itemEquipLoc` 字符串 ——
@@ -300,22 +189,6 @@ local function BuildItem(bag, slot, info)
     return it
 end
 
---- 归属判定：rank 最小的赢（与列表顺序无关）。
-local function AssignCategory(it)
-    local bestKey, bestRank = "other", math.huge
-    for i = 1, #CATEGORIES do
-        local cat = CATEGORIES[i]
-        if cat.rank < bestRank then
-            local ok, hit = pcall(cat.match, it)
-            if ok and hit then
-                bestKey, bestRank = cat.key, cat.rank
-                if bestRank == 0 then break end   -- 垃圾已是最高优先，不用再比
-            end
-        end
-    end
-    return bestKey
-end
-
 --- 排序用的标量：**机密值一律退回默认值**，绝不拿它去比较（AGENTS：战斗里
 --- 机密串/数字上的 `==`、`<` 会抛 `attempt to compare ... a secret value`）。
 --- 品质 / 物品等级 / 名字都可能在受限环境变成机密（GetItemInfo 的返回值同理）。
@@ -401,13 +274,27 @@ local function FlattenSlotArt(btn)
     end
 end
 
+-- ============================================================================
+-- 背包物品按钮池：模板按钮（ContainerFrameItemButtonTemplate）只能在**脱战**时新建，
+-- 战斗里新建出来的安全按钮会被标脏，右键使用会被 FORBIDDEN。但**复用**已经建好的
+-- 模板按钮在战斗中是安全的（移动、改尺寸、换图标/数量、Show/Hide 都不污染）。
+-- 所以改成：脱战时分批预热足够覆盖当前背包/银行格数的按钮池，战斗中只从池里取用；
+-- 只有池真的耗尽时才暂时少画，脱战后由 PLAYER_REGEN_ENABLED 的 Rebuild 补齐。
+-- ============================================================================
+local buttonPool = {}
+local buttonPoolCreated = 0
+local buttonActive = 0
+local poolPeakActive = 0
+local poolShortfall = 0
+local poolHolder
+local warmRunning = false
+local WARM_CAP = 320
+local WARM_BUDGET_MS = 4
+
 -- 收养模板按钮：手绘 OnClick 调 UseContainerItem 会被判越权（调用栈是插件上下文），
 -- 所以壳 + `ContainerFrameItemButtonTemplate`，右键使用 / 拖放全原生。
--- 两个硬边界：模板按钮**战斗中不能出生**（建出来即污染，右键 FORBIDDEN）→ 战斗中返回 nil，
--- 脱战后 BAG_UPDATE 自然重排；簿记一律进 ns:Mark 旁表，不写按钮字段。
-local function AcquireButton(parent)
-    if InCombat() then return nil end
-
+-- 簿记一律进 ns:Mark 旁表，不写按钮字段。
+local function CreateButton(parent)
     local shell = CreateFrame("Frame", nil, parent, "BackdropTemplate")
     local btn = CreateFrame("ItemButton", nil, shell, "ContainerFrameItemButtonTemplate")
     -- 内缩 1px：壳的 Monet 边框要露出来（按钮全铺会把背板边线整个盖掉）。
@@ -500,7 +387,89 @@ local function AcquireButton(parent)
         end
     end)
 
+    -- 新建的池件先藏起来：真正要用时由 UpdateButton 统一 Show。
+    btn:Hide()
+    shell:Hide()
     return shell
+end
+
+--- 从池里取一件并挂到目标窗口；战斗中池空才返回 nil（绝不新建模板按钮）。
+--- 活跃/峰值账只用于 `/mui bags pool` 诊断与自适应预热目标，不影响绘制路径。
+local function NoteActive(delta)
+    buttonActive = math.max(0, buttonActive + delta)
+    if buttonActive > poolPeakActive then poolPeakActive = buttonActive end
+end
+
+local function AcquireButton(parent)
+    local shell = table.remove(buttonPool)
+    if shell then
+        if poolHolder and shell:GetParent() == poolHolder then
+            shell:SetParent(parent)
+        end
+        NoteActive(1)
+        return shell
+    end
+    if InCombat() then
+        poolShortfall = poolShortfall + 1
+        return nil
+    end
+    buttonPoolCreated = buttonPoolCreated + 1
+    NoteActive(1)
+    return CreateButton(parent)
+end
+
+--- 预热目标：当前所有背包 + 银行标签页的实际格数，再给背包/银行各留一排「剩余空间」
+--- 的列数（两个模式可能同时开着）；另把**实际观测到的活跃峰值**纳入下限，
+--- 避免槽位数读不到/少报时池子仍按小目标预热。读不到格数按 0 处理，宁少勿多。
+local function WarmTarget()
+    local total = 0
+    local function addSlots(bag)
+        local ok, n = pcall(function()
+            return Secrets.Number(C_Container.GetContainerNumSlots(bag))
+        end)
+        if ok and type(n) == "number" and n > 0 then total = total + n end
+    end
+    for bag = 0, 5 do addSlots(bag) end
+    for _, bag in ipairs(BANK_TABS) do addSlots(bag) end
+    local cols = tonumber(Setting("columns")) or 10
+    total = total + cols * 2 + 4
+    local adaptive = poolPeakActive + cols + 2
+    if adaptive > total then total = adaptive end
+    if total > WARM_CAP then total = WARM_CAP end
+    return total
+end
+
+--- 分批预热：每次最多花 WARM_BUDGET_MS，用 C_Timer.After(0) 续下一批，避免登录卡顿。
+--- 只在脱战时建；战斗中直接停，等 PLAYER_REGEN_ENABLED 再续。
+local function WarmPool(msBudget)
+    if InCombat() or not poolHolder then return true end
+    local target = WarmTarget()
+    if buttonPoolCreated >= target then return true end
+    local t0 = type(debugprofilestop) == "function" and debugprofilestop() or nil
+    while buttonPoolCreated < target do
+        local shell = CreateButton(poolHolder)
+        buttonPoolCreated = buttonPoolCreated + 1
+        buttonPool[#buttonPool + 1] = shell
+        if t0 and debugprofilestop() - t0 >= msBudget then return false end
+    end
+    return true
+end
+
+local function EnsureWarmPool()
+    if warmRunning then return end
+    if InCombat() then return end
+    if buttonPoolCreated >= WarmTarget() then return end
+    warmRunning = true
+    local function step()
+        if not ns:IsModuleEnabled("Bags") then warmRunning = false; return end
+        if InCombat() then warmRunning = false; return end
+        if WarmPool(WARM_BUDGET_MS) then
+            warmRunning = false
+        else
+            C_Timer.After(0, step)
+        end
+    end
+    step()
 end
 
 local function UpdateButton(shell, rec)
@@ -583,6 +552,18 @@ local function UpdateButton(shell, rec)
     -- 壳 Show 不带上按钮，必须显式 Show；自建按钮不受战斗 lockdown 限制。
     btn:Show()
     shell:Show()
+end
+
+--- 把不用的旧格退回池子：不占着窗口，别的分类缺格时能立刻拿去用。
+local function ReleaseButton(shell)
+    if not shell then return end
+    UpdateButton(shell, nil)
+    if poolHolder then
+        shell:SetParent(poolHolder)
+        shell:Hide()
+    end
+    NoteActive(-1)
+    buttonPool[#buttonPool + 1] = shell
 end
 
 -- Each category with items gets its own framed, movable window holding a grid; windows the user dragged keep their spot, the rest tile from the saved anchor.
@@ -960,8 +941,8 @@ local function FillWindow(win, items)
     for i, rec in ipairs(items) do
         local shell = win.buttons[i]
         if not shell then
-            -- 收养案：战斗中模板按钮不能出生，AcquireButton 返回 nil —— 跳过该名额，
-            -- 等脱战后的 BAG_UPDATE 自然重排补齐（Ellesmere 同款 _poolShort 语义）。
+            -- 战斗里不能新建模板按钮；脱战预热池通常够用，池真的空了才少画这一格，
+            -- 脱战后 PLAYER_REGEN_ENABLED 的 Rebuild 会补齐。
             shell = AcquireButton(win)
             if not shell then break end
             win.buttons[i] = shell
@@ -975,8 +956,10 @@ local function FillWindow(win, items)
             -(TITLE_H + row * (size + gap)))
         UpdateButton(shell, rec)
     end
-    for i = #items + 1, #win.buttons do
-        UpdateButton(win.buttons[i], nil)
+    for i = #win.buttons, #items + 1, -1 do
+        local shell = win.buttons[i]
+        win.buttons[i] = nil
+        ReleaseButton(shell)
     end
 
     local rows = math.max(1, math.ceil(#items / columns))
@@ -1009,8 +992,9 @@ local function FillFreeWindow(win, empties, keepTitle)
     for i = 1, draw do
         local shell = win.buttons[i]
         if not shell then
+            -- 池耗尽且正在战斗：这一格暂时不画，脱战后重建补齐
             shell = AcquireButton(win)
-            if not shell then           -- 战斗中模板按钮造不出来：本轮少画几格，脱战重排补齐
+            if not shell then
                 draw = i - 1
                 break
             end
@@ -1035,8 +1019,10 @@ local function FillFreeWindow(win, empties, keepTitle)
         end
         shell:Show()
     end
-    for i = draw + 1, #win.buttons do
-        UpdateButton(win.buttons[i], nil)
+    for i = #win.buttons, draw + 1, -1 do
+        local shell = win.buttons[i]
+        win.buttons[i] = nil
+        ReleaseButton(shell)
     end
 
     local rows = draw > 0 and math.ceil(draw / columns) or 0
@@ -1348,6 +1334,8 @@ local function Rebuild(bagType)
         -- 接管默认 on：只在**真画出银行物品**时停车，零物品绝不接管（否则等于藏了个空框）。
         ParkBlizzardBank((Setting("hideBlizzardBank") and true or false) and bankDrawn > 0)
     end
+    -- 格数变化（买了新包/开了银行页）后把池的备用件补齐，下一趟进战斗也有得用。
+    EnsureWarmPool()
 end
 
 -- ---- 暴雪背包框：常驻停车 -----------------------------------------------------
@@ -1724,12 +1712,13 @@ end
 local pollSubId, bagSig, bankSig
 
 -- 战斗里 reload 的收尾：模板按钮不能出生，窗口只剩标题；而空窗口与满窗口的指纹一样，
--- 脱战后不会自己补 —— 这里强制清指纹重建一次。
+-- 脱战后不会自己补 —— 这里强制清指纹重建一次，并把战斗中可能耗尽的按钮池续满。
 EventBus:Register("PLAYER_REGEN_ENABLED", function()
     if not ns:IsModuleEnabled("Bags") then return end
     bagSig, bankSig = nil, nil
     if shown then Rebuild("bags") end
     if bankOpen then Rebuild("bank") end
+    EnsureWarmPool()
 end)
 
 local function StartPolling()
@@ -1791,6 +1780,15 @@ end
 
 function M:Initialize()
     if not ns:DB().bags then ns:DB().bags = {} end
+
+    -- 物品按钮池的隐藏宿主：池里的壳挂在这里藏着，取用时再 SetParent 到目标窗口。
+    -- 自己建的普通 Frame，不碰任何暴雪对象；建一次就复用。
+    if not poolHolder then
+        poolHolder = CreateFrame("Frame", nil, UIParent)
+        poolHolder:SetSize(1, 1)
+        poolHolder:Hide()
+    end
+    EnsureWarmPool()
 
     -- 只要模块开着，暴雪的背包框一律常驻停车（alpha 0 + 全子树禁鼠标，见上文的模型注释）。
     ParkBlizzardBags(true)
@@ -1877,6 +1875,7 @@ function M:Initialize()
     end)
     -- 读图回来缓存可能失效：开着窗就强制重扫（事件不补发，InfoBar 同款教训）。
     EventBus:Register("PLAYER_ENTERING_WORLD", function()
+        EnsureWarmPool()
         if shown then
             bagSig, bankSig = nil, nil
             Rebuild("bags")
@@ -1912,6 +1911,35 @@ function M:Initialize()
 end
 
 function M:HandleCommand(rest)
+    if rest == "pool" or rest == "pool reset" then
+        -- 物品按钮池诊断：只读账本，不触发建钮。`pool reset` 清空峰值/跳过计数，
+        -- 用于「清一轮 → 进战斗开背包 → 回城看账」这种复测。
+        if rest == "pool reset" then
+            poolShortfall = 0
+            poolPeakActive = buttonActive
+            ns:Print("[mui bags pool] 计数已清零（峰值=当前活跃，池空跳过=0）")
+        end
+        local target = WarmTarget()
+        local idle = #buttonPool
+        local combat = InCombat()
+        ns:Print(("[mui bags pool] 已建=%d｜空闲=%d｜活跃=%d｜峰值=%d｜目标=%d（上限 %d）｜池空跳过=%d｜预热中=%s｜战斗中=%s")
+            :format(buttonPoolCreated, idle, buttonActive, poolPeakActive, target, WARM_CAP,
+                poolShortfall, tostring(warmRunning), tostring(combat)))
+        local verdict
+        if combat and idle == 0 then
+            verdict = "战斗中且池里没有空闲件：此时任何新取件都会少画，脱战后自动补齐"
+        elseif poolShortfall > 0 then
+            verdict = ("池曾跳过 %d 次：若当时在战斗，说明预热未完成或池上限不足；脱战后会按当前格数重算补齐"):format(poolShortfall)
+        elseif buttonPoolCreated < target then
+            verdict = "预热尚未完成（分批进行中），脱战/当前帧结束后会继续"
+        elseif target >= WARM_CAP then
+            verdict = "状态正常，但目标已触顶 WARM_CAP：实际格数超过上限时不会继续预热"
+        else
+            verdict = "状态正常：空闲件可覆盖下一次取用"
+        end
+        ns:Print("[mui bags pool] 判读：" .. verdict)
+        return true
+    end
     if rest == "anchor" then
         -- 报障「追踪栏没有内容后背包停靠位置不对」的实机判据：分支 + 锚框几何 + 首扇窗锚点回读。
         local a = Setting("anchor") or {}
@@ -2272,6 +2300,7 @@ function M:SetEnabled(enabled)
     else
         ParkBlizzardBags(true)
         StartBlizzardGuard()
+        EnsureWarmPool()
     end
 end
 

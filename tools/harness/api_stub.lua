@@ -2702,7 +2702,9 @@ function ApiStub.New(config)
             math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
     end
     defC("C_ColorUtil", {
-        GenerateTextColorCode = function(color) return ColorCodeOf(color) end,
+        -- 1.60 实测：GenerateTextColorCode 返回**裸 8 位十六进制**（ffRRGGBB），不含 `|c` 前缀；
+        -- 任务追踪曾把返回值直接拼进文本，实机显示成字面 `ffffa5020/20`。
+        GenerateTextColorCode = function(color) return string.sub(ColorCodeOf(color), 3) end,
         WrapTextInColor = function(text, color) return ColorCodeOf(color) .. tostring(text) .. "|r" end,
     })
     defC("C_ColorOverrides", {

@@ -147,6 +147,26 @@ function Math:RGBToHex(r, g, b)
     return string.format("%02x%02x%02x", r, g, b)
 end
 
+--- 可直接拼进文本的富文本颜色码（`|cAARRGGBB`）。
+--- 1.60 实测：`C_ColorUtil.GenerateTextColorCode(color)` 返回的是**裸 8 位十六进制**
+--- （如 `ffffa502`，不含 `|c` 前缀）。原样直接拼进文本会显示成字面 `ffffa502...`
+--- （任务追踪进度 `(ffffa5020/20)` 的成因）。这里统一补前缀；若某客户端返回完整
+--- `|c...` 或 6 位 RGB 也一并兼容，最终只交出可被 FontString 解析的标记。
+-- official-api: ok - 1.60 的 GenerateTextColorCode 返回裸十六进制（无 |c 前缀）且各构建格式不一，需归一化再拼富文本
+function Math:TextColorCode(r, g, b)
+    local util = _G.C_ColorUtil
+    if util and type(util.GenerateTextColorCode) == "function" then
+        local color = _G.CreateColor and _G.CreateColor(r, g, b) or { r = r, g = g, b = b, a = 1 }
+        local ok, code = pcall(util.GenerateTextColorCode, color)
+        if ok and type(code) == "string" then
+            if string.sub(code, 1, 2) == "|c" then return code end
+            if string.match(code, "^%x%x%x%x%x%x%x%x$") then return "|c" .. code end
+            if string.match(code, "^%x%x%x%x%x%x$") then return "|cff" .. code end
+        end
+    end
+    return "|cff" .. self:RGBToHex(r, g, b)
+end
+
 --- "#rrggbb" / "rrggbb" -> 0..1 的 r,g,b；非法返回 nil（调用点走兜底）。Skin 页签色与配置色板共用这一个漏斗。
 function Math:HexToRGB(hex)
     if type(hex) ~= "string" then return nil end

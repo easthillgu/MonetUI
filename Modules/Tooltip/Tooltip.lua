@@ -240,11 +240,16 @@ end
 --- 当前档位是否要求抑制。用 `ns:InCombat()` 单源（登录当拍原始标志给假 false 的坑）；
 --- boss 战用 C_InstanceEncounter.IsEncounterInProgress()（1.60 快照里**没有**全局 IsEncounterInProgress，
 --- 不能照抄 EUI 的裸调用），读不出按"不在战斗中"处理（宁可少抑制，不要卡死提示）。
+--- **outOfBossCombat 必须先要求 ns:InCombat()**：本客户端 IsEncounterInProgress() 在副本里
+--- 战斗结束后可能仍为 true（2026-12-28 实机 `tooltipAuto` 账本：showMode=outOfBossCombat、
+--- suppressState=parked、park 4 / unpark 3，玩家已脱战但提示停在隐藏父框里再也出不来）。
+--- 档位含义是"仅首领战中隐藏"：脱战这一拍必须立刻放行，绝不能只信 encounter 标志。
 local function SuppressedNow()
     if showMode == "never" then return true end
     if showMode == "always" then return false end
     if PeekDown() then return false end
     if showMode == "outOfBossCombat" then
+        if not ns:InCombat() then return false end
         local api = _G.C_InstanceEncounter
         if not api or type(api.IsEncounterInProgress) ~= "function" then return false end
         local ok, inBoss = pcall(api.IsEncounterInProgress)
@@ -1661,27 +1666,35 @@ local function PlaceTick()
         Skipped("owner 是被停靠的暴雪队伍框（幽灵）")
         return
     end
+    -- 显示档位抑制（always / outOfCombat / outOfBossCombat / never + peek）。
+    -- 统一在 ApplySuppression 里判：park 幂等，战斗结束/松开 peek 时自动 unpark 重贴。
+    -- **排在 alpha 幽灵守卫之前**：抑制期间 tip 本来就该 parked，此时受限/受保护 owner 的
+    -- GetAlpha 可能读成 0；若先走幽灵守卫会把 ghostPark 黏上，脱战后还要等 owner 变回
+    -- 非零才解得掉。脱战后的下一拍再按 owner 判幽灵，既不漏也不锁死。
+    local suppressed = SuppressedNow()
+    if suppressed then
+        ApplySuppression(tip, "tick")
+        if tipParked then
+            if wasShown then wasShown = false; Reset(tip) end
+            return
+        end
+    end
+
     -- 幽灵框守卫：owner 全透明 ⇒ 看不见却吃鼠标（暴雪队伍/团队框被 EditMode 顶回去后的样子）。
     -- 只认"读得出且 = 0"这一档，读不出（nil）不动手，免得把正常提示误杀。
     -- 两个守卫都排在可见性之前：park 后 tip 的 IsVisible 会变 false，若等可见性判完再解黏标记，
     -- 就永远走不到那一步（ghost 标记黏死，提示永久消失）。
     if OwnerAlpha(tip) == 0 then
+        NoteOwnerTip(tip, "毙掉：全透明幽灵框")
         ParkTip(tip, true)
+        suppressState = tipParked and "ghost" or suppressState
         if wasShown then wasShown = false; Reset(tip) end
         Skipped("owner 全透明（幽灵框）")
         return
     end
     ClearGhost()   -- owner 已不是幽灵：解黏标记，让档位那一路能正常 unpark
 
-    -- 显示档位抑制（always / outOfCombat / outOfBossCombat / never + peek）。
-    -- 统一在 ApplySuppression 里判：park 幂等，战斗结束/松开 peek 时自动 unpark 重贴。
-    if SuppressedNow() then
-        ApplySuppression(tip, "tick")
-        if tipParked then
-            if wasShown then wasShown = false; Reset(tip) end
-            return
-        end
-    else
+    if not suppressed then
         ApplySuppression(tip, "tick")   -- 解 park（含 peek 松开）
     end
 

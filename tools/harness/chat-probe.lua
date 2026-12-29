@@ -188,7 +188,9 @@ local function world()
             return state.channels[tonumber(identifier)]
         end,
         InChatMessagingLockdown = function() return false end,
+        ReplaceIconAndGroupExpressions = function(value) return value end,
     }
+    -- 频道缩写过滤器依赖的 FrameXML 辅助函数在 ChatFrameUtil 定义处补齐（见下）。
     env.IsInGroup = function(category)
         return category == 1 and state.homeParty or category == 2 and state.instanceParty
     end
@@ -252,6 +254,10 @@ local function world()
     function chatFrame:SetFadeDuration(v) self.fadeDuration = v end
     function chatFrame:GetNumMessages() return #state.messages end
     function chatFrame:GetMessageInfo(index) return state.messages[index] end
+    function chatFrame:AddMessage(text, r, g, b, id)
+        state.addedMessages = state.addedMessages or {}
+        state.addedMessages[#state.addedMessages + 1] = { text = text, r = r, g = g, b = b, id = id }
+    end
     env.ChatFrame1 = chatFrame
     state.chatFrame = chatFrame
 
@@ -296,9 +302,41 @@ local function world()
         RemoveSenderNameFilter = function(fn)
             if state.senderFilter == fn then state.senderFilter = nil end
         end,
+        GetChatCategory = function(chatType)
+            if chatType == "CHANNEL" then return "CHANNEL" end
+            if chatType:find("^GUILD") or chatType:find("^OFFICER") then return "GUILD" end
+            if chatType:find("^PARTY") then return "PARTY" end
+            if chatType:find("^RAID") then return "RAID" end
+            if chatType:find("^INSTANCE") then return "INSTANCE_CHAT" end
+            return chatType
+        end,
+        GetDecoratedSenderName = function(_, _, sender) return sender end,
+        GetPFlag = function() return "" end,
+        ResolvePrefixedChannelName = function(channelString)
+            return (channelString or ""):gsub("^%d+%.%s*", "")
+        end,
+        FlashTabIfNotShown = function() end,
     }
+    env.GetPlayerLink = function(_, text) return text end
+    env.FCFManager_ShouldSuppressMessage = function() return false end
+    env.ChatTypeInfo = {
+        PARTY = { r = 1, g = 1, b = 1, id = 1 }, RAID = { r = 1, g = 1, b = 1, id = 2 },
+        GUILD = { r = 1, g = 1, b = 1, id = 3 }, OFFICER = { r = 1, g = 1, b = 1, id = 4 },
+        INSTANCE_CHAT = { r = 1, g = 1, b = 1, id = 5 }, CHANNEL = { r = 1, g = 1, b = 1, id = 6 },
+        CHANNEL1 = { r = 1, g = 1, b = 1, id = 7 }, SYSTEM = { r = 1, g = 1, b = 1, id = 8 },
+    }
+    env.CHAT_PARTY_GET = "|Hchannel:PARTY|h[队伍]|h %s: "
+    env.CHAT_PARTY_LEADER_GET = "|Hchannel:PARTY|h[队伍领袖]|h %s: "
+    env.CHAT_PARTY_GUIDE_GET = "|Hchannel:PARTY|h[队伍向导]|h %s: "
+    env.CHAT_RAID_GET = "|Hchannel:RAID|h[团队]|h %s: "
+    env.CHAT_RAID_LEADER_GET = "|Hchannel:RAID|h[团队领袖]|h %s: "
+    env.CHAT_GUILD_GET = "|Hchannel:GUILD|h[公会]|h %s: "
+    env.CHAT_OFFICER_GET = "|Hchannel:OFFICER|h[官员]|h %s: "
+    env.CHAT_INSTANCE_CHAT_GET = "|Hchannel:INSTANCE|h[副本]|h %s: "
+    env.CHAT_INSTANCE_CHAT_LEADER_GET = "|Hchannel:INSTANCE|h[副本领袖]|h %s: "
+    env.CHAT_CHANNEL_GET = "%s: "
 
-    local Widget, Skin, Color, EventBus, Media, Scheduler = {}, {}, {}, {}, {}, {}
+    local Widget, Skin, Color, EventBus, Media, Scheduler, Math = {}, {}, {}, {}, {}, {}, {}
     function Widget:CreateFrame(name, parent, width, height)
         local object = env.CreateFrame("Frame", name, parent)
         object:SetSize(width, height)
@@ -312,6 +350,10 @@ local function world()
         return button
     end
     function Color:GetHighlight() return 0.9, 0.8, 0.4, 1 end
+    function Math:TextColorCode(r, g, b)
+        return string.format("|cff%02x%02x%02x",
+            math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
+    end
     function Media.Texture(self, key) return "Tex/" .. key end
     function EventBus:Register(event, fn, opts)
         state.listeners[event] = state.listeners[event] or {}
@@ -328,6 +370,7 @@ local function world()
     local ns
     ns = {
         Widget = Widget, Skin = Skin, Color = Color, EventBus = EventBus, Media = Media,
+        Math = Math,
         Scheduler = Scheduler, Secrets = nil,
         DB = function() return state.db end,
         Print = function(a, b)
@@ -415,6 +458,47 @@ state.db.chat.linkUrl = false
 check("关掉网址链接开关后不再改写",
     urlFilter(nil, "CHAT_MSG_SAY", "http://example.com/a", "Bob") == nil)
 state.db.chat.linkUrl = true
+
+-- ---------- 频道名称缩写（整条过滤器接管 + frame:AddMessage） ----------
+local abbrGuildFilter = filterList(state, "CHAT_MSG_GUILD")[#filterList(state, "CHAT_MSG_GUILD")]
+local abbrChannelFilter = filterList(state, "CHAT_MSG_CHANNEL")[#filterList(state, "CHAT_MSG_CHANNEL")]
+local abbrFrame = state.chatFrame
+state.addedMessages = {}
+state.db.chat.channelAbbr = "letters"
+state.addedMessages = {}
+check("首字母：公会前缀缩为 G 并接管原消息",
+    abbrGuildFilter(abbrFrame, "CHAT_MSG_GUILD", "你好", "Bob", "通用") == true
+    and #state.addedMessages == 1
+    and state.addedMessages[1].text == "|Hchannel:GUILD|h[G]|h [Bob]: 你好")
+state.addedMessages = {}
+state.db.chat.channelAbbr = "short"
+check("中文单字：官员前缀缩为 官",
+    filterList(state, "CHAT_MSG_OFFICER")[#filterList(state, "CHAT_MSG_OFFICER")](
+        abbrFrame, "CHAT_MSG_OFFICER", "在吗", "Bob", "通用") == true
+    and #state.addedMessages == 1
+    and state.addedMessages[1].text == "|Hchannel:OFFICER|h[官]|h [Bob]: 在吗")
+state.addedMessages = {}
+abbrFrame.channelList = { "General" }
+abbrFrame.zoneChannelList = { 0 }
+check("自定义频道：前缀显示为频道编号 [1]",
+    abbrChannelFilter(abbrFrame, "CHAT_MSG_CHANNEL", "组队吗", "Bob", "通用",
+        "1. General", nil, 0, 0, 1, "General", 0, 1) == true
+    and #state.addedMessages == 1
+    and state.addedMessages[1].text == "|Hchannel:channel:1|h[1]|h [Bob]: 组队吗")
+state.addedMessages = {}
+check("窗口未订阅的自定义频道：本条被抑制且不重复输出",
+    abbrChannelFilter(abbrFrame, "CHAT_MSG_CHANNEL", "组队吗", "Bob", "通用",
+        "99. Other", nil, 0, 0, 99, "Other", 0, 2) == true
+    and #state.addedMessages == 0)
+abbrFrame.channelList = nil
+abbrFrame.zoneChannelList = nil
+state.db.chat.channelAbbr = "off"
+check("缩写关闭时放行给暴雪默认路径",
+    abbrGuildFilter(abbrFrame, "CHAT_MSG_GUILD", "你好", "Bob", "通用") == nil)
+state.db.chat.channelAbbr = "letters"
+check("机密发送者放行不报错",
+    abbrGuildFilter(abbrFrame, "CHAT_MSG_GUILD", "你好", state.secret, "通用") == nil)
+state.addedMessages = {}
 
 -- ---------- 插件播报屏蔽 ----------
 local spamSayFilter = sayFilters[2]

@@ -63,7 +63,7 @@ local function BuildButtonIcon(button)
 end
 
 -- 热键 / 堆叠数 / 宏名三个文本。
--- 字体：≤14px 的偏小文字走 `Media:FontFor`（热键/堆叠/宏名 → pixel，冷却时间 → cooldown）。
+-- 字体：≤13px 的偏小文字走 `Media:FontFor`（热键/堆叠/宏名 → pixel，冷却时间 → cooldown）。
 --- 动作条文字色（热键 / 堆叠数 / 宏名）：**跟随边框槽，再提亮一档**。
 ---
 --- 不写死 `edge`：边框色由「边框颜色」设置（`Color:GetBorder()`）决定，写死的话

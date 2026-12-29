@@ -40,7 +40,7 @@ directory listing on 2026-11-05):
   https://github.com/nowar-fonts), SIL Open Font License 1.1 with Reserved Font
   Name "Nowar", "有爱", "有愛"; full text shipped as Assets/Fonts/OFL-Nowar.txt.
   Bundled unmodified from the client's local Fonts folder on 2026-12-11 and used
-  for the large text track (>14px). The reserved names mean a modified copy must
+  for the large text track (>13px). The reserved names mean a modified copy must
   be renamed - do not subset or re-hint it in place.
   LXGWWenKai-Regular.ttf (the previous large-track font) was removed on
   2026-12-11 together with its OFL text, shrinking the package by 25.9MB.
@@ -84,7 +84,7 @@ Blizzard.
     发 Release 前必须换成 OFL 字体」是 11-01 之前的旧口径，2026-11-05 订正 ——
     随包声明与仓库内声明互相矛盾时，玩家读到的是前者，所以这份必须跟着事实改。）
   * Nowar-UI-GB18030.ttf（有愛銳方 UI GB18030 Condensed Medium）：SIL OFL 1.1 +
-    保留字名 Nowar/有爱/有愛，随包附全文 OFL-Nowar.txt；>14px 正文用它，文件原样未改。
+    保留字名 Nowar/有爱/有愛，随包附全文 OFL-Nowar.txt；>13px 正文用它，文件原样未改。
   * super-effective.ttf：CC BY-SA 3.0，需署名，字体文件须以同协议分发；倒计时数字专用。
 - 在仓库但**不进包**（Assets-src/Fonts/，部署脚本不拷）：fusion-pixel-12.ttf /
   ark-pixel-12.ttf / zhuque-fangsong.ttf（均 SIL OFL 1.1，作替代候选）。

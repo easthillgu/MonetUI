@@ -1371,10 +1371,19 @@ function M:ApplyFont()
                 end
                 local _, size = fs:GetFont()
                 -- Keep Blizzard's own size (their layouts are built around it); 字体 / 标志 / 阴影全部走
-                -- Media 双轨漏斗（≤14px 点阵硬边；>14px 大字轨无描边 + 2,-2 阴影）。提示框不再单独保留细描边：
-                -- 新政策下大字轨本来就不带描边，尺寸由对象自己的字号决定。
+                -- Media 双轨漏斗（≤13px 点阵硬边；>13px 大字轨无描边 + 2,-2 阴影）。
+                -- 提示框是唯一例外：标题 / 正文 / 小字统一 12px 点阵字 + 硬描边（像素字落非 12 格会发虚）；
+                -- 仍走 ApplyFontShadow，带 OUTLINE 会自动清掉 2,-2 阴影。
                 size = size or 12
-                local flags = Media:EffectiveFlags(Media.fontFlags, size)
+                local isTooltipFont = string.startswith(fontName, "GameTooltip")
+                    or fontName == "Tooltip_Med" or fontName == "Tooltip_Small"
+                local flags
+                if isTooltipFont then
+                    size = Media.tooltipSize
+                    flags = Media.smallFlags
+                else
+                    flags = Media:EffectiveFlags(Media.fontFlags, size)
+                end
                 local ok = pcall(fs.SetFont, fs, Media:FontFor(key, size), size, flags)
                 if ok then Widget:ApplyFontShadow(fs, flags) end
             end

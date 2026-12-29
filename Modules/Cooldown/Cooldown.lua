@@ -416,7 +416,7 @@ end
 -- 小格子（buff 图标 28px）放不下 5 个字符，颜色 / 放大 / 缩放逻辑完全一样。
 
 --- 描边 / 阴影不再按"矢量 or 点阵"手分：统一用 Media 默认口径哨兵（fontFlags），
---- 让 Widget:SetFont → Media:EffectiveFlags 按字号换挡（≤14px 点阵硬边；>14px 大字轨无描边 + 2,-2 阴影）。
+--- 让 Widget:SetFont → Media:EffectiveFlags 按字号换挡（≤13px 点阵硬边；>13px 大字轨无描边 + 2,-2 阴影）。
 
 --- @param font Media.font 的键（"cooldown" 倒计时数字 / "pixel" 点阵 / "large" 大字轨）
 function M:Attach(cd, size, compact, font)

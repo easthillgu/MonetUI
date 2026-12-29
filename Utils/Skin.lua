@@ -493,9 +493,53 @@ function Skin:FadeButtonArt(button)
     end
 end
 
+--- 暴雪给彩色数字/文字拼多层描边时会造"黑色下层副本"：同父框、同文本、同位置、图层更低（典型是 4 个
+--- ARTWORK 纯黑副本四向 ±1 围住 1 个 OVERLAY 彩色字）。这些黑层不是"深色正文"，提亮会在彩字背后
+--- 多出一层白字（2026-12-29 天赋节点 `5` 双层数字判例）。
+local DRAW_LAYER_RANK = { BACKGROUND = 1, BORDER = 2, ARTWORK = 3, OVERLAY = 4, HIGHLIGHT = 5 }
+
+local function IsLayeredShadowText(reg, text, regions)
+    local okL, layer = pcall(reg.GetDrawLayer, reg)
+    if not okL or type(layer) ~= "string" then return false end
+    local myRank = DRAW_LAYER_RANK[layer]
+    if not myRank then return false end
+    local okC, cx, cy = pcall(reg.GetCenter, reg)
+    if not okC or type(cx) ~= "number" or type(cy) ~= "number" then return false end
+    local sk = ns.Secrets
+    if sk and type(sk.CanRead) == "function"
+        and (not sk.CanRead(cx) or not sk.CanRead(cy)) then
+        return false
+    end
+    for _, other in ipairs(regions) do
+        if other ~= reg and other.GetObjectType and other.GetText
+            and other.GetDrawLayer and other.GetCenter then
+            local okT, kind = pcall(other.GetObjectType, other)
+            if okT and kind == "FontString" then
+                local okX, t2 = pcall(other.GetText, other)
+                local same = okX and type(t2) == "string"
+                    and not (sk and type(sk.CanRead) == "function" and not sk.CanRead(t2))
+                    and t2 == text
+                if same then
+                    local okL2, layer2 = pcall(other.GetDrawLayer, other)
+                    local rank2 = okL2 and DRAW_LAYER_RANK[layer2] or nil
+                    if rank2 and rank2 > myRank then
+                        local okC2, ox, oy = pcall(other.GetCenter, other)
+                        if okC2 and type(ox) == "number" and type(oy) == "number"
+                            and math.abs(ox - cx) <= 4 and math.abs(oy - cy) <= 4 then
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
 --- 把"为浅底设计的深色字"提亮（剥掉羊皮纸后暴雪给的 `0.18,0.11,0.06` 压在 0.96 深底上等于看不见）。
 --- **判据是颜色不是文字**：只提亮暗且接近中性的字（`max < 0.5` 且 `max-min < 0.18`，后者放过职业色 / 品质色）。
 --- `等级 N` 这类次级行 → `neutral`，其余 → `bright`；提亮后不再"暗"，下一遍自然跳过（幂等）。
+--- 多层描边的黑色下层副本（IsLayeredShadowText）跳过：它们负责描边，不是正文。
 function Skin:BrightenDarkText(frame, depth)
     if not frame or (depth or 0) > 8 or type(frame.GetRegions) ~= "function" then return end
     depth = depth or 0
@@ -513,11 +557,13 @@ function Skin:BrightenDarkText(frame, depth)
                         local sk = ns.Secrets
                         local readable = okX and type(txt) == "string"
                             and not (sk and type(sk.CanRead) == "function" and not sk.CanRead(txt))
-                        local key = (readable and txt:find("^等级")) and "neutral" or "bright"
-                        local nr, ng, nb = Widget:PaletteColor(key)
-                        if nr then
-                            local okA, a = pcall(function() return reg:GetTextAlpha() end)
-                            pcall(reg.SetTextColor, reg, nr, ng, nb, (okA and a) or 1)
+                        if not (readable and txt ~= "" and IsLayeredShadowText(reg, txt, regions)) then
+                            local key = (readable and txt:find("^等级")) and "neutral" or "bright"
+                            local nr, ng, nb = Widget:PaletteColor(key)
+                            if nr then
+                                local okA, a = pcall(function() return reg:GetTextAlpha() end)
+                                pcall(reg.SetTextColor, reg, nr, ng, nb, (okA and a) or 1)
+                            end
                         end
                     end
                 end
@@ -1152,7 +1198,7 @@ function Skin:Font(fs, size, key, flags, colorKey)
         end
     end
 
-    -- 默认口径由 Media 双轨漏斗解析：≤14px 点阵硬边；>14px 大字轨无描边 + 2,-2 阴影（Widget:ApplyFontShadow 落地）。
+    -- 默认口径由 Media 双轨漏斗解析：≤13px 点阵硬边；>13px 大字轨无描边 + 2,-2 阴影（Widget:ApplyFontShadow 落地）。
     pcall(Widget.SetFont, Widget, fs, size or 12, key or "pixel", flags)
     if colorKey then
         self:ColorText(fs, colorKey)
