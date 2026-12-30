@@ -80,7 +80,7 @@ local PERF_PRESET = {
     { "RAIDsettingsEnabled",        "0" },
     { "ResampleAlwaysSharpen",      "1" },
     { "Sound_EnableReverb",         "0" },
-    { "contrast",                   "75" },
+    -- 不再写 contrast：它属于显示器观感（2026-12-30：75 会把暗部压黑），不是性能档该管的事。
 }
 
 local function TweakByKey(key)
@@ -107,10 +107,12 @@ end
 -- ⚠ Config.wtf 是落盘值，可能比游戏内当前值旧 → 这只是 seed，进游戏敲 /mui tweaks snapshot 用实机值覆盖。
 -- 快照只裁决「插件不管」的 CVar；**被 TWEAKS 开关管住的一律不进这张表** —— 否则两套默认各说各话，
 -- 玩家关掉开关时又会被快照写回 0（等于插件替他关）。没证据的条目（ResampleQuality）留空，不瞎填一个数。
+-- 2026-12-30：contrast 75 → 55、gamma 1 → 1.2 —— 75 的对比度把暗部压得发黑，白天/副本都看不清；
+-- 55 保留层次并让暗部透气，gamma 1.2 把夜间与室内暗部提起来，brightness 55 不动。
 local FACTORY_VISION = {
-    gamma                 = "1",
+    gamma                 = "1.2",
     brightness            = "55",
-    contrast              = "75",
+    contrast              = "55",
     -- 原快照写 0 会让亮部不再溢光、整屏发闷发灰；回到客户端默认 1。
     ffxGlow               = "1",
 }
@@ -762,7 +764,7 @@ end
 local VISION = {
     { cvar = "gamma",                 key = nil,            note = "伽马：>1 = 整体提亮发白，暗部被拉起来 → 「灰蒙蒙」的头号嫌疑" },
     { cvar = "brightness",            key = nil,            note = "亮度：调太高会让整屏发白、黑变灰" },
-    { cvar = "contrast",              key = nil,            note = "对比度：偏低 = 黑的不黑、画面糊成一片灰" },
+    { cvar = "contrast",              key = nil,            note = "对比度：偏高会把暗部压黑（默认 50，建议 55 左右）" },
     { cvar = "ResampleAlwaysSharpen", key = "sharpen",      note = "强制锐化重采样：只在渲染比例 <100%（发生重采样）时起作用；100% 下开关无差异" },
     { cvar = "particleDensity",       key = "fewParticles", note = "粒子密度：0 = 光效/尘埃/萤火全灭，且火雨/毒圈/暴风雪这类地面范围效果一起消失（2026-12-20 判例）；画面发平" },
     { cvar = "particleMTDensity",     key = "fewParticles", note = "多线程粒子密度：与粒子密度通常被同一批「优化脚本」一起写成 0，只看 particleDensity 会漏" },
@@ -802,6 +804,14 @@ local function VisionStore()
         if cur ~= nil and not Secrets.IsSecret(cur) and SameValue(cur, "0") then
             store.vision.ffxGlow = FACTORY_VISION.ffxGlow
         end
+    end
+    -- 2026-12-30：旧出厂快照三件套（brightness=55 / contrast=75 / gamma=1）会把暗部压黑。
+    -- 只有三件仍是旧出厂签名才迁移；玩家用 /mui tweaks snapshot 采过的自定义值不碰。
+    if SameValue(store.vision.brightness or "", "55")
+        and SameValue(store.vision.contrast or "", "75")
+        and SameValue(store.vision.gamma or "", "1") then
+        store.vision.contrast = FACTORY_VISION.contrast
+        store.vision.gamma = FACTORY_VISION.gamma
     end
     if store.auto == nil then store.auto = true end  -- 作者拍板：登录自动对齐
     return store

@@ -57,8 +57,7 @@ C("WorldTextScale_v2",                 "1", "1")
 C("outlineModeShowLootEffectWhenDisabled", "0", "0")
 
 -- 浮动战斗文字一族（2026-11-13「只留伤害数字」管辖），出厂全 1。
--- 故意**漏掉** floatingCombatTextReactives_v2 —— 模拟"本客户端没有这个 CVar"：
--- 一条开关里少一个名字时，其余 15 条必须照写（WriteCVar 的 nil 守卫，2026-11-13）。
+
 local FCT = {
     "floatingCombatTextCombatHealing_v2",
     "floatingCombatTextCombatHealingAbsorbTarget_v2",
@@ -206,9 +205,9 @@ check("种子已最新时不再补（玩家关掉后不会自己开回来）", s
 print("== 2) 出厂快照 seed + Initialize 自动对齐 ==")
 Reset()
 CVARS.brightness.value = "50"          -- 出厂 55
-CVARS.contrast.value = "50"            -- 出厂 75
-CVARS.ffxGlow.value = "1"              -- 出厂 0
-CVARS.gamma.value = "1.4"              -- 出厂 1
+CVARS.contrast.value = "50"            -- 出厂 55（旧快照是 75，会把暗部压黑）
+CVARS.ffxGlow.value = "1"              -- 出厂 0（旧），现 1
+CVARS.gamma.value = "1.4"              -- 出厂 1.2（旧快照是 1）
 -- 下面五个 CVar 由 TWEAKS 开关管，快照里**没有**它们的条目（2026-11-16 收口，代码审查 #2）。
 -- LiveSwitches 里 fewParticles / noFog / sharpen 是**关**的 → 以前会被快照顶回 80/1/1，
 -- 现在必须**原样保留玩家自己的值**；noWeather / noDeathGray 是开的 → 由开关写 0。
@@ -223,9 +222,9 @@ out = {}
 local M3 = Load()
 M3:Initialize()
 check("brightness 拉回 55", CVARS.brightness.value == "55", CVARS.brightness.value)
-check("contrast 拉回 75", CVARS.contrast.value == "75", CVARS.contrast.value)
+check("contrast 拉回 55（不再压黑暗部）", CVARS.contrast.value == "55", CVARS.contrast.value)
 check("ffxGlow 拉回 1", CVARS.ffxGlow.value == "1", CVARS.ffxGlow.value)
-check("gamma 拉回 1", CVARS.gamma.value == "1", CVARS.gamma.value)
+check("gamma 拉回 1.2", CVARS.gamma.value == "1.2", CVARS.gamma.value)
 check("法术密度两档都拉到「所有」", CVARS.graphicsSpellDensity.value == "2"
     and CVARS.raidGraphicsSpellDensity.value == "2",
     CVARS.graphicsSpellDensity.value .. "/" .. CVARS.raidGraphicsSpellDensity.value)
@@ -287,6 +286,35 @@ M3:HandleCommand("status")
 local scaleLine = Text():match("[^\n]*WorldTextScale_v2[^\n]*") or ""
 check("status 打实时值，不是记账前读到的旧值（实机判例：显示 2 而实际 0.5）",
     scaleLine:find("当前 0.5", 1, true) ~= nil, scaleLine)
+
+print("== 2b) 旧出厂快照 55/75/1 → 55/55/1.2 迁移 ==")
+Reset()
+CVARS.brightness.value = "55"
+CVARS.contrast.value = "75"
+CVARS.gamma.value = "1"
+DB = { tweaks = LiveSwitches(), tweakDefaults = {
+    vision = { brightness = "55", contrast = "75", gamma = "1", ffxGlow = "1" }, auto = true } }
+local M3b = Load()
+M3b:Initialize()
+check("旧快照 contrast 75 迁到 55", DB.tweakDefaults.vision.contrast == "55",
+    tostring(DB.tweakDefaults.vision.contrast))
+check("旧快照 gamma 1 迁到 1.2", DB.tweakDefaults.vision.gamma == "1.2",
+    tostring(DB.tweakDefaults.vision.gamma))
+check("迁移后游戏内 contrast 写为 55", CVARS.contrast.value == "55", CVARS.contrast.value)
+check("迁移后游戏内 gamma 写为 1.2", CVARS.gamma.value == "1.2", CVARS.gamma.value)
+
+Reset()
+CVARS.brightness.value = "55"
+CVARS.contrast.value = "60"
+CVARS.gamma.value = "1.1"
+DB = { tweaks = LiveSwitches(), tweakDefaults = {
+    vision = { brightness = "55", contrast = "60", gamma = "1.1", ffxGlow = "1" }, auto = true } }
+local M3c = Load()
+M3c:Initialize()
+check("自定义快照 contrast 60 不被迁移", DB.tweakDefaults.vision.contrast == "60"
+    and CVARS.contrast.value == "60", tostring(CVARS.contrast.value))
+check("自定义快照 gamma 1.1 不被迁移", DB.tweakDefaults.vision.gamma == "1.1"
+    and CVARS.gamma.value == "1.1", tostring(CVARS.gamma.value))
 
 print("== 3) 零写入不刷屏 ==")
 out = {}
