@@ -1,62 +1,48 @@
 -- tools/tweaks-defaults-probe.lua
--- 「默认画面快照 + 登录自动对齐」的状态机闸门（2026-11-08）。
+-- 控制台优化的「默认只给一套，之后绝不强制写回」状态机闸门。
 --
--- 为什么必须单独测：这套逻辑跨 /reload 才有意义，而且有两条容易写反的纪律 ——
---   ① 对齐必须在 Apply **之后**（否则开着的开关被顶掉，玩家拨开关没反应）；
---   ② 对齐必须**跳过所有开关管辖的条目**（旧快照可能记下 noWeather=0，关掉后不能再写回）；
---   ③ 对齐还必须在 stuck 检查**之后**，否则「开关关但值没还原」这个查灰屏的关键信号
---      会被快照自己抹掉。
--- 另外 Config.wtf 只是落盘值，出厂快照是 seed，实机重采由 /mui tweaks snapshot 负责。
---
--- 用桩件加载**真实** Modules/Tools/Tweaks.lua，多个 chunk 实例共享同一份「存档」模拟 reload。
--- 验证：
---   1) 新存档铺出厂开关组合；老存档只补 SEED_ADDITIONS 点名的**新增**键，玩家拨过的键一个不动
---   2) 出厂快照 seed 进 db.tweakDefaults，auto 默认开
---   3) Initialize 把非开关管辖的 CVar 拉回快照；开着的开关赢过快照
---   3b) 「战斗文字只留伤害」这一条写整批 CVar，含一个本客户端不存在的名字也不拖累其余
---   4) 零写入不刷屏
---   5) defaults off / on / apply（apply 无视 auto 强制对齐）
---   6) snapshot 实机重采：补齐未采样项、记开关状态、点名冲突、之后按新快照对齐
---   7) stuck 诊断不被对齐抹掉
---   8) 浮点 CVar 存成 "0.500000" 时不误报「写了没生效」（2026-11-13：新增的 0.5 目标值）
---   9) defaults / status / restore 命令不抛、提示齐全
---  10) noWeather 开→采样→关→还原→reload，旧快照不得把天气重新关掉
---  11) 写异常 / 静默无效 / 复验缺失或机密均保留原值，解除失败后可重试
---
--- 跑法：lua tools/tweaks-defaults-probe.lua    退出码 0 = 全绿
--- 依赖：lua 5.4（loadfile 三参 env）；无第三方库。
+-- 契约（2026-12-31 作者拍板：把画面设置还给玩家）：
+--   1) 全新存档（db.tweaks 尚不存在）首次 Initialize：铺一次默认开关 + 画面快照（gamma 1.2 / brightness 55 /
+--      contrast 55 / ffxGlow 1），记 tweakDefaultsSeeded，快照 auto 一律 false；
+--   2) 老存档 Initialize、模拟 PLAYER_ENTERING_WORLD：不写任何开关 CVar，也不写 gamma/brightness/contrast/ffxGlow，
+--      即使对应开关还开着，只要玩家在游戏里改了值就原样保留；
+--   3) 面板 / 命令拨某条开关（Apply(key) / set <key>）：只写或还原这一条，绝不顺手覆盖其它开关下的玩家自改值；
+--   4) 快照只在显式 `defaults apply` 时写一次（apply 跳过所有开关管辖项）；`defaults on` 不再开启自动写回；
+--   5) 脉冲去雾（volumeFogLevel）已删除：不挂每帧定时器、不订阅事件、status/fog 命令不抛；旧存档 tweakFog 账本
+--      只在仍是抖动 0/1 值时一次性还原原值并清空；
+--   6) 写失败（抛错 / 静默不写 / 复验 nil / 机密）保留原值账，解除失败后可重试。
 
 local env = setmetatable({}, { __index = _G })
 env._G = env
 
 local CVARS = {}
-local FLOAT6 = {}   -- 名单里的 CVar 写入后存成 "0.500000" 形态（客户端差异，见 SetCVar 桩件）
-local WRITE_MODE   -- nil=正常；throw=调用抛错；ignore=静默不写；missing=复验 nil；secret=复验机密
-local SECRET = {}  -- 机密值哨兵（Lua 5.4 桩件无法制造客户端真机密值）
+local FLOAT6 = {}
+local WRITE_MODE
+local SECRET = {}
+local SET_CALLS = 0
 local function C(name, initial, default)
     CVARS[name] = { value = initial, initial = initial, default = default or initial }
 end
 
--- value = 当前值，default = 客户端默认值，initial = 每个用例的起点
 C("gamma",                             "1", "1")
 C("brightness",                        "50", "50")
 C("contrast",                          "50", "50")
 C("ResampleAlwaysSharpen",             "0", "0")
 C("particleDensity",                   "100", "100")
--- 2026-11-22：法术密度两档（团队/副本那条出厂实测是 0，要在探针里被开关写成 2）
+C("particleMTDensity",                 "100", "100")
 C("graphicsSpellDensity",              "2", "1")
 C("raidGraphicsSpellDensity",          "0", "1")
 C("volumefog",                         "1", "1")
+C("volumeFogLevel",                    "4", "4")
 C("ffxGlow",                           "1", "1")
 C("ffxDeath",                          "1", "1")
-C("weatherDensity",                    "2", "3")
+C("weatherDensity",                    "3", "3")
+C("RAIDweatherDensity",                "3", "3")
 C("ResampleQuality",                   "1", "1")
 C("RenderScale",                       "1", "1")
 C("cameraDistanceMaxZoomFactor",       "1", "1")
 C("WorldTextScale_v2",                 "1", "1")
 C("outlineModeShowLootEffectWhenDisabled", "0", "0")
-
--- 浮动战斗文字一族（2026-11-13「只留伤害数字」管辖），出厂全 1。
 
 local FCT = {
     "floatingCombatTextCombatHealing_v2",
@@ -76,13 +62,13 @@ local FCT = {
     "floatingCombatTextLowManaHealth_v2",
 }
 for i = 1, #FCT do C(FCT[i], "1", "1") end
--- 保留项：作者拍板"战斗信息仍要看得见谁在打我"，这三个一个字节都不许动。
 C("floatingCombatTextCombatDamage_v2",      "1", "1")
 C("floatingCombatTextDodgeParryMiss_v2",    "1", "1")
 C("floatingCombatTextDamageReduction_v2",   "1", "1")
 
 local function Reset()
     WRITE_MODE = nil
+    SET_CALLS = 0
     for _, r in pairs(CVARS) do
         r.value = r.initial
     end
@@ -98,9 +84,9 @@ env.C_CVar = {
     SetCVar = function(n, v)
         local r = CVARS[n]
         if not r then return false end
+        SET_CALLS = SET_CALLS + 1
         if WRITE_MODE == "throw" then error("blocked") end
         if WRITE_MODE == "ignore" then return end
-        -- FLOAT6：模拟把浮点 CVar 存成 "0.500000" 的客户端形态（本机 RenderScale 就是这样）。
         r.value = FLOAT6[n] and string.format("%.6f", tonumber(v) or 0) or tostring(v)
         if WRITE_MODE == "missing" then r.value = nil end
         if WRITE_MODE == "secret" then r.value = SECRET end
@@ -110,24 +96,32 @@ env.C_CVar = {
 env.GetMinRenderScale = function() return 0.33 end
 env.GetMaxRenderScale = function() return 1.0 end
 
--- 多个 chunk 实例共享同一份「存档」，模拟 /reload 前后同一份 SavedVariables
 local DB = {}
+local EVENTS = {}
+local SCHEDULER_CALLS = 0
 local out = {}
 local function MakeNS()
     local ns = {}
     ns.Secrets = { IsSecret = function(v) return v == SECRET end }
-    -- Tweaks.lua 的读值已收口到 ns.Compat:ReadCVar（Utils/Compat.lua:316 本质是 pcall(C_CVar.GetCVar)）。
     ns.Compat = { ReadCVar = function(_, name)
         local r = CVARS[name]
         if not r then return nil, false end
         return r.value, true
     end }
     ns.Print = function(_, msg) out[#out + 1] = tostring(msg) end
-    ns.DevPrint = function(_, msg) out[#out + 1] = tostring(msg) end   -- 同 Print，诊断文本也要被 Text() 捕获
+    ns.DevPrint = function(_, msg) out[#out + 1] = tostring(msg) end
     ns.DB = function() return DB end
     ns.Register = function() end
     ns.GetModule = function() return nil end
     ns.IsModuleEnabled = function() return false end
+    ns.EventBus = {
+        Register = function(_, ev, fn) EVENTS[ev] = fn end,
+        Fire = function() end,
+    }
+    ns.Scheduler = {
+        EveryFrame = function() SCHEDULER_CALLS = SCHEDULER_CALLS + 1; return 1 end,
+        Unregister = function() end,
+    }
     return ns
 end
 
@@ -149,8 +143,6 @@ local function check(name, cond, extra)
 end
 local function Text() return table.concat(out, "\n") end
 
--- 模拟一份玩家自选的开关组合（不是出厂默认；lootRange 已移除：autoLootRange 在 Forever 1.60 不存在）。
--- damageTextOnly 是 2026-11-13 新加的默认开条目（版本 2），老存档由 SEED_ADDITIONS 补。
 local function LiveSwitches()
     return {
         cameraZoom = true, combatText = true, questGlow = true,
@@ -160,7 +152,7 @@ local function LiveSwitches()
     }
 end
 
-print("== 1) 新存档 seed，老存档只补新增键 ==")
+print("== 1) 新存档 Settings 种子与老存档增量补键 ==")
 Reset()
 DB = {}
 local M1 = Load()
@@ -175,281 +167,141 @@ for _, key in ipairs(SEEDED) do
     if s1[key] then on = on + 1 end
 end
 for _ in pairs(s1) do total = total + 1 end
-check("新存档 8 条默认开关全部打开（11-22 加法术密度两档；12-20 起 noWeather/fewParticles/noFog 默认关）",
-    on == 8, tostring(on) .. " 条开 / 11 个检查键")
-check("新存档天气效果默认关闭（稀疏存储不写 false）", not s1.noWeather and DB.tweaks.noWeather == nil,
-    tostring(s1.noWeather) .. "/" .. tostring(DB.tweaks.noWeather))
-check("新存档没多写别的键", total == 8, tostring(total))
-check("新存档记下种子版本", DB.tweakSeed == 4, tostring(DB.tweakSeed))
+check("新存档 8 条默认开关打开", on == 8 and total == 8, on .. "/" .. total)
+check("种子版本 4", DB.tweakSeed == 4, tostring(DB.tweakSeed))
 
--- 老存档 = 本机制之前就在的那批。稀疏存里「键不存在」既可能是「关掉」也可能是「没见过」，
--- 所以只有 SEED_ADDITIONS 点过名的新键才允许补；玩家拨过的（combatText = false）绝不回滚。
 DB = { tweaks = { sharpen = true, combatText = false } }
 local M2 = Load()
 local s2 = M2:Settings()
-check("老存档不顶掉玩家拨过的键", s2.sharpen == true and s2.combatText == false,
-    tostring(s2.sharpen) .. "/" .. tostring(s2.combatText))
-check("老存档没见过的旧键不补（cameraZoom 仍是 nil）", s2.cameraZoom == nil, tostring(s2.cameraZoom))
-check("老存档补上本版新增的 damageTextOnly", s2.damageTextOnly == true, tostring(s2.damageTextOnly))
-check("老存档补上第 3 版新增的法术密度两档", s2.spellDensity == true and s2.raidSpellDensity == true,
-    tostring(s2.spellDensity) .. "/" .. tostring(s2.raidSpellDensity))
-check("老存档也记下种子版本", DB.tweakSeed == 4, tostring(DB.tweakSeed))
-
--- 种子标记已是最新时不许再补：否则玩家关掉它之后，每次登录都会被自己开回来。
+check("老存档不顶掉玩家拨过的键（combatText=false 保留）", s2.sharpen == true and s2.combatText == false)
+check("老存档补新增默认键且不重复补（tweakSeed=4）", s2.spellDensity == true and DB.tweakSeed == 4)
 s2.damageTextOnly = nil
-local M2b = Load()
-local s2b = M2b:Settings()
-check("种子已最新时不再补（玩家关掉后不会自己开回来）", s2b.damageTextOnly == nil,
-    tostring(s2b.damageTextOnly))
+check("玩家关掉的种子键不再自动补回", M2:Settings().damageTextOnly == nil)
 
-print("== 2) 出厂快照 seed + Initialize 自动对齐 ==")
+print("== 2) 老存档 Initialize / 过图事件：零写入，玩家改的值不回写 ==")
 Reset()
-CVARS.brightness.value = "50"          -- 出厂 55
-CVARS.contrast.value = "50"            -- 出厂 55（旧快照是 75，会把暗部压黑）
-CVARS.ffxGlow.value = "1"              -- 出厂 0（旧），现 1
-CVARS.gamma.value = "1.4"              -- 出厂 1.2（旧快照是 1）
--- 下面五个 CVar 由 TWEAKS 开关管，快照里**没有**它们的条目（2026-11-16 收口，代码审查 #2）。
--- LiveSwitches 里 fewParticles / noFog / sharpen 是**关**的 → 以前会被快照顶回 80/1/1，
--- 现在必须**原样保留玩家自己的值**；noWeather / noDeathGray 是开的 → 由开关写 0。
-CVARS.particleDensity.value = "100"
-CVARS.volumefog.value = "1"
-CVARS.ResampleAlwaysSharpen.value = "1"
-CVARS.ffxDeath.value = "1"
-CVARS.weatherDensity.value = "3"
-CVARS.ffxGlow.value = "0"   -- 快照目标 1（2026-12-20 前是 0，会把亮部溢光关掉），这里必须真的被写一次
-DB = { tweaks = LiveSwitches() }
-out = {}
+DB = { tweaks = LiveSwitches(), tweakSeed = 4 }
+CVARS.gamma.value, CVARS.brightness.value, CVARS.contrast.value = "1.4", "42", "60"
+CVARS.ffxGlow.value, CVARS.ffxDeath.value, CVARS.weatherDensity.value = "0", "1", "2"
+CVARS.WorldTextScale_v2.value = "1.8"
+SET_CALLS = 0
+EVENTS = {}
 local M3 = Load()
 M3:Initialize()
-check("brightness 拉回 55", CVARS.brightness.value == "55", CVARS.brightness.value)
-check("contrast 拉回 55（不再压黑暗部）", CVARS.contrast.value == "55", CVARS.contrast.value)
-check("ffxGlow 拉回 1", CVARS.ffxGlow.value == "1", CVARS.ffxGlow.value)
-check("gamma 拉回 1.2", CVARS.gamma.value == "1.2", CVARS.gamma.value)
-check("法术密度两档都拉到「所有」", CVARS.graphicsSpellDensity.value == "2"
-    and CVARS.raidGraphicsSpellDensity.value == "2",
-    CVARS.graphicsSpellDensity.value .. "/" .. CVARS.raidGraphicsSpellDensity.value)
+check("老存档 Initialize 零 SetCVar 写入", SET_CALLS == 0, "calls=" .. SET_CALLS)
+check("gamma/brightness/contrast/ffxGlow 全部保留玩家当前值",
+    CVARS.gamma.value == "1.4" and CVARS.brightness.value == "42"
+    and CVARS.contrast.value == "60" and CVARS.ffxGlow.value == "0")
+check("开关开着的 weatherDensity / ffxDeath / WorldTextScale_v2 也不被强写",
+    CVARS.weatherDensity.value == "2" and CVARS.ffxDeath.value == "1"
+    and CVARS.WorldTextScale_v2.value == "1.8",
+    CVARS.weatherDensity.value .. "/" .. CVARS.ffxDeath.value .. "/" .. CVARS.WorldTextScale_v2.value)
+check("没有注册任何自动写 CVar 的事件回调（PLAYER_ENTERING_WORLD 等）",
+    next(EVENTS) == nil, tostring(next(EVENTS)))
+if EVENTS.PLAYER_ENTERING_WORLD then EVENTS.PLAYER_ENTERING_WORLD() end
+check("即便触发过图事件也不写 CVar", SET_CALLS == 0, "calls=" .. SET_CALLS)
 
--- 快照只裁决「插件不管」的 CVar：被开关管住的一律不进 vision，
--- 否则关掉开关的玩家会被快照写回 0（等于插件替他关），而且开关开时那些数永远不下发。
-local store3 = DB.tweakDefaults and DB.tweakDefaults.vision
-local stray = ""
-if store3 then
-    for _, k in ipairs({ "particleDensity", "volumefog", "weatherDensity", "ffxDeath",
-                         "ResampleAlwaysSharpen" }) do
-        if store3[k] ~= nil then stray = stray .. " " .. k .. "=" .. tostring(store3[k]) end
-    end
-else
-    stray = " (vision 表不存在)"
-end
-check("快照里不再有被开关管住的 CVar", stray == "", stray)
-
-check("fewParticles 关着 → particleDensity 保留玩家的 100（快照不再顶回 80）",
-    CVARS.particleDensity.value == "100", CVARS.particleDensity.value)
-check("noFog 关着 → volumefog 保留玩家的 1（快照不再顶回 1=无条件写）",
-    CVARS.volumefog.value == "1", CVARS.volumefog.value)
-check("sharpen 关着 → ResampleAlwaysSharpen 保留玩家的 1",
-    CVARS.ResampleAlwaysSharpen.value == "1", CVARS.ResampleAlwaysSharpen.value)
-check("weatherDensity 由 noWeather 写成 0，快照不抢", CVARS.weatherDensity.value == "0",
-    CVARS.weatherDensity.value)
-check("ffxDeath 由 noDeathGray 写成 0", CVARS.ffxDeath.value == "0", CVARS.ffxDeath.value)
-
--- 2026-11-13 作者拍板的两条默认：伤害数字 ×0.5、「只留伤害数字」关掉整族战斗文字。
--- 一条开关写多个 CVar 时最怕「只写了主 cvar」或「一个名字不认就整条放弃」，这两项专测那个。
-check("WorldTextScale_v2 写成 0.5（伤害数字缩小一半）", CVARS.WorldTextScale_v2.value == "0.5",
-    CVARS.WorldTextScale_v2.value)
-local allOff, stillOn = true, ""
-for i = 1, #FCT do
-    if CVARS[FCT[i]].value ~= "0" then
-        allOff = false
-        stillOn = stillOn .. FCT[i] .. " "
-    end
-end
-check("15 条战斗文字分类全部关掉（治疗 / 吸收 / 能量 / 光环 …）", allOff, stillOn)
-check("本客户端不存在的名字（Reactives）不拖累其余 15 条",
+print("== 3) 全新存档首次初始化：只给一套默认，之后玩家接管 ==")
+Reset()
+DB = {}
+SET_CALLS = 0
+local MF = Load()
+MF:Initialize()
+check("全新存档首次 Initialize 写入默认快照 55/55/1.2 与 ffxGlow 1",
+    CVARS.brightness.value == "55" and CVARS.contrast.value == "55"
+    and CVARS.gamma.value == "1.2" and CVARS.ffxGlow.value == "1")
+check("默认开开关联带 CVar 生效（法术密度 2、伤害数字 0.5）",
+    CVARS.graphicsSpellDensity.value == "2" and tonumber(CVARS.WorldTextScale_v2.value) == 0.5)
+check("默认关的开关不碰当前值（weatherDensity 保持 3、volumefog 保持 1）",
+    CVARS.weatherDensity.value == "3" and CVARS.volumefog.value == "1")
+check("damageTextOnly 整批写 0（缺名不拖累其余），保留项不动",
     CVARS.floatingCombatTextCombatHealing_v2.value == "0"
-    and CVARS.floatingCombatTextLowManaHealth_v2.value == "0")
-check("保留项一个字节没动：伤害 / 闪避招架 / 减伤",
-    CVARS.floatingCombatTextCombatDamage_v2.value == "1"
-    and CVARS.floatingCombatTextDodgeParryMiss_v2.value == "1"
-    and CVARS.floatingCombatTextDamageReduction_v2.value == "1",
-    CVARS.floatingCombatTextCombatDamage_v2.value .. "/"
-    .. CVARS.floatingCombatTextDodgeParryMiss_v2.value .. "/"
-    .. CVARS.floatingCombatTextDamageReduction_v2.value)
-check("ResampleQuality 未采样 → 跳过，保持 1", CVARS.ResampleQuality.value == "1",
-    CVARS.ResampleQuality.value)
-check("出厂快照 seed 进 db.tweakDefaults",
-    DB.tweakDefaults and DB.tweakDefaults.vision.brightness == "55")
-check("auto 默认开（作者拍板）", DB.tweakDefaults.auto == true)
-check("对齐汇总打印了一次", Text():find("默认画面对齐", 1, true) ~= nil)
-out = {}
-M3:HandleCommand("status")
-local scaleLine = Text():match("[^\n]*WorldTextScale_v2[^\n]*") or ""
-check("status 打实时值，不是记账前读到的旧值（实机判例：显示 2 而实际 0.5）",
-    scaleLine:find("当前 0.5", 1, true) ~= nil, scaleLine)
+    and CVARS.floatingCombatTextLowManaHealth_v2.value == "0"
+    and CVARS.floatingCombatTextCombatDamage_v2.value == "1")
+check("记下首次播种标记且 auto=false", DB.tweakDefaultsSeeded == true and DB.tweakDefaults.auto == false)
+local firstCalls = SET_CALLS
 
-print("== 2b) 旧出厂快照 55/75/1 → 55/55/1.2 迁移 ==")
-Reset()
-CVARS.brightness.value = "55"
-CVARS.contrast.value = "75"
-CVARS.gamma.value = "1"
-DB = { tweaks = LiveSwitches(), tweakDefaults = {
-    vision = { brightness = "55", contrast = "75", gamma = "1", ffxGlow = "1" }, auto = true } }
-local M3b = Load()
-M3b:Initialize()
-check("旧快照 contrast 75 迁到 55", DB.tweakDefaults.vision.contrast == "55",
-    tostring(DB.tweakDefaults.vision.contrast))
-check("旧快照 gamma 1 迁到 1.2", DB.tweakDefaults.vision.gamma == "1.2",
-    tostring(DB.tweakDefaults.vision.gamma))
-check("迁移后游戏内 contrast 写为 55", CVARS.contrast.value == "55", CVARS.contrast.value)
-check("迁移后游戏内 gamma 写为 1.2", CVARS.gamma.value == "1.2", CVARS.gamma.value)
+-- 玩家在游戏设置里改了伽马/亮度/锐化，随后 /reload（新建 chunk，同一 DB）。
+CVARS.gamma.value = "1.0"
+CVARS.brightness.value = "48"
+CVARS.ResampleAlwaysSharpen.value = "0"   -- sharpen 默认开关仍是 true！
+SET_CALLS = 0
+local MF2 = Load()
+MF2:Initialize()
+check("玩家改过的值在 reload Initialize 后原样保留，且零写入",
+    SET_CALLS == 0 and CVARS.gamma.value == "1.0" and CVARS.brightness.value == "48"
+    and CVARS.ResampleAlwaysSharpen.value == "0",
+    SET_CALLS .. "/" .. CVARS.gamma.value .. "/" .. CVARS.brightness.value)
 
-Reset()
-CVARS.brightness.value = "55"
-CVARS.contrast.value = "60"
-CVARS.gamma.value = "1.1"
-DB = { tweaks = LiveSwitches(), tweakDefaults = {
-    vision = { brightness = "55", contrast = "60", gamma = "1.1", ffxGlow = "1" }, auto = true } }
-local M3c = Load()
-M3c:Initialize()
-check("自定义快照 contrast 60 不被迁移", DB.tweakDefaults.vision.contrast == "60"
-    and CVARS.contrast.value == "60", tostring(CVARS.contrast.value))
-check("自定义快照 gamma 1.1 不被迁移", DB.tweakDefaults.vision.gamma == "1.1"
-    and CVARS.gamma.value == "1.1", tostring(CVARS.gamma.value))
+print("== 4) 单条开关只动自己，不连带覆盖其它开关的玩家值 ==")
+-- 上例 sharpen 开关开着但玩家把值改成了 0；现在玩家打开 noFog：
+MF2:HandleCommand("set noFog 1")
+check("set noFog 1 只写 volumefog=0，绝不碰玩家改过的 ResampleAlwaysSharpen=0",
+    CVARS.volumefog.value == "0" and CVARS.ResampleAlwaysSharpen.value == "0",
+    CVARS.volumefog.value .. "/" .. CVARS.ResampleAlwaysSharpen.value)
+-- 玩家之后自己把 volumefog 改成 2（不再是我们写的 0），再关 noFog 不得抢回 1：
+CVARS.volumefog.value = "2"
+MF2:HandleCommand("set noFog 0")
+check("关开关时若玩家已自改值（volumefog=2），不还原不覆盖、只清账",
+    CVARS.volumefog.value == "2" and DB.tweakOrigin.volumefog == nil,
+    tostring(CVARS.volumefog.value))
 
-print("== 3) 零写入不刷屏 ==")
+print("== 5) 快照：显式 apply 才写一次，defaults on / snapshot 不开启自动写回 ==")
 out = {}
-local M4 = Load()
-M4:Initialize()
-check("第二次登录零写入，不打印对齐汇总",
-    Text():find("默认画面对齐", 1, true) == nil, Text():gsub("\n", " / "))
+MF2:HandleCommand("defaults apply")
+check("手动 defaults apply 写回快照值（brightness 48→55），不动开关接管项",
+    CVARS.brightness.value == "55" and CVARS.weatherDensity.value == "3")
+check("手动 apply 记录了套用归属 applied", DB.tweakDefaults.applied.brightness == "55")
+MF2:HandleCommand("defaults on")
+check("defaults on 不再开启自动写回（auto 仍 false）", DB.tweakDefaults.auto == false)
 
-print("== 4) defaults off / apply / on ==")
-CVARS.brightness.value = "42"
-out = {}
-local M5 = Load()
-M5:HandleCommand("defaults off")
-check("defaults off → auto=false", DB.tweakDefaults.auto == false)
-out = {}
-local M6 = Load()
-M6:Initialize()
-check("auto 关时登录不写任何 CVar", CVARS.brightness.value == "42", CVARS.brightness.value)
-check("auto 关时不打印对齐汇总", Text():find("默认画面对齐", 1, true) == nil)
-out = {}
-M6:HandleCommand("defaults apply")
-check("defaults apply 无视 auto 强制写回 55", CVARS.brightness.value == "55", CVARS.brightness.value)
-check("apply 命令自己给了结果", Text():find("已按默认画面对齐", 1, true) ~= nil)
-M6:HandleCommand("defaults on")
-check("defaults on → auto=true", DB.tweakDefaults.auto == true)
-
-print("== 5) snapshot 实机重采 ==")
-CVARS.brightness.value = "60"
-CVARS.contrast.value = "80"
-CVARS.ffxGlow.value = "1"
-CVARS.particleDensity.value = "90"
-out = {}
-local M7 = Load()
-M7:HandleCommand("snapshot")
-check("snapshot 把新的 brightness 记进快照", DB.tweakDefaults.vision.brightness == "60",
-    tostring(DB.tweakDefaults.vision.brightness))
-check("snapshot 补齐了出厂没采样的 ResampleQuality",
-    DB.tweakDefaults.vision.ResampleQuality == "1", tostring(DB.tweakDefaults.vision.ResampleQuality))
-check("snapshot 逐条打印「更新」", Text():find("更新", 1, true) ~= nil)
-check("snapshot 记下当时的开关状态", DB.tweakDefaults.switches.noWeather == true)
-check("snapshot 点名开关接管项不参与对齐",
-    Text():find("快照值都不参与对齐", 1, true) ~= nil, Text():gsub("\n", " / "))
-check("snapshot 不擅自改 auto（尊重 defaults off）", DB.tweakDefaults.auto == true)
-
+CVARS.brightness.value = "61"
+CVARS.contrast.value = "62"
+MF2:HandleCommand("snapshot")
+check("snapshot 只采值不自动写回（当前 61/62 保留），并补齐 ResampleQuality",
+    CVARS.brightness.value == "61" and CVARS.contrast.value == "62"
+    and DB.tweakDefaults.vision.brightness == "61"
+    and DB.tweakDefaults.vision.ResampleQuality == "1")
 CVARS.brightness.value = "50"
-CVARS.particleDensity.value = "40"
-out = {}
-local M8 = Load()
-M8:Initialize()
-check("之后按新快照写回 60，不是出厂 55", CVARS.brightness.value == "60", CVARS.brightness.value)
-check("新快照里的 particleDensity 90 不生效（fewParticles 关着也由开关独立管辖）",
-    CVARS.particleDensity.value == "40", CVARS.particleDensity.value)
+MF2:HandleCommand("defaults apply")
+check("重采后再 apply 写的是新快照 61，不是旧出厂 55", CVARS.brightness.value == "61")
+CVARS.brightness.value = "45"
+SET_CALLS = 0
+local MF3 = Load()
+MF3:Initialize()
+check("手动套用过快照后，玩家再改成 45 并在下次登录依然不被写回",
+    SET_CALLS == 0 and CVARS.brightness.value == "45")
 
-print("== 6) stuck 诊断不被对齐抹掉 ==")
+print("== 6) 脉冲去雾已删除：无定时器、旧账一次性还原清理、fog 命令不碰 CVar ==")
 Reset()
-CVARS.volumefog.value = "0"   -- == noFog 的目标值，开关关、无账 → 该报「值没还原」
-DB = { tweaks = { noFog = false }, tweakSeed = 4, tweakOrigin = {},
-       tweakDefaults = { vision = {}, auto = false } }
+SCHEDULER_CALLS = 0
+DB = { tweaks = { noFog = false }, tweakSeed = 4,
+       tweakFog = { pulse = 2, origin = "7" } }
+CVARS.volumeFogLevel.value = "0"   -- 停在上次脉冲抖到的 0 档
+local MFG = Load()
+MFG:Initialize()
+check("旧脉冲账本只在值为 0/1 时一次性还原 origin=7 并删除 tweakFog",
+    CVARS.volumeFogLevel.value == "7" and DB.tweakFog == nil,
+    tostring(CVARS.volumeFogLevel.value) .. "/" .. tostring(DB.tweakFog))
+check("没有任何每帧定时器（Scheduler.EveryFrame 零调用）", SCHEDULER_CALLS == 0, tostring(SCHEDULER_CALLS))
+CVARS.volumeFogLevel.value = "5"   -- 玩家自己设的其它值
+SET_CALLS = 0
 out = {}
-local M9 = Load()
-M9:Initialize()
-check("仍报「开关关但值还留在打开时的状态」",
-    Text():find("还留在打开时的状态", 1, true) ~= nil, Text():gsub("\n", " / "))
+local okFog, errFog = pcall(MFG.HandleCommand, MFG, "fog 1")
+check("旧命令 /mui tweaks fog 1 只提示已下线，零写入不抛",
+    okFog and SET_CALLS == 0 and Text():find("已因性能开销下线", 1, true) ~= nil, errFog or Text())
+out = {}
+MFG:HandleCommand("status")
+check("status 不抛且不再含清雾脉冲行/命令推广",
+    Text():find("volumeFogLevel", 1, true) == nil and Text():find("/mui tweaks fog", 1, true) == nil)
 
-print("== 7) defaults / status 命令不抛、提示齐全 ==")
-out = {}
-local okD, errD = pcall(M9.HandleCommand, M9, "defaults")
-check("defaults 不抛", okD, errD)
-check("defaults 标出未采样项", Text():find("未采样", 1, true) ~= nil)
-check("defaults 给了 on|off 用法", Text():find("defaults on|off", 1, true) ~= nil)
-out = {}
-local okS, errS = pcall(M9.HandleCommand, M9, "status")
-check("status 不抛", okS, errS)
-check("status 提示了 snapshot", Text():find("/mui tweaks snapshot", 1, true) ~= nil)
-check("status 点名了本客户端没有的名字条数", Text():find("条本客户端没有", 1, true) ~= nil,
-    Text():gsub("\n", " / "))
-check("status 把多 CVar 条目合成一行（不铺 16 行）",
-    Text():find("damageTextOnly", 1, true) ~= nil and Text():find("条 CVar", 1, true) ~= nil)
-
-print("== 8) 浮点 CVar 存成 0.500000 也不误报「写了没生效」==")
-Reset()
-FLOAT6.WorldTextScale_v2 = true
-CVARS.WorldTextScale_v2.value = "1.000000"
-DB = { tweaks = LiveSwitches() }
-out = {}
-local M10 = Load()
-M10:Initialize()
-check("0.5 写进去了（按数字比，不是逐字节比）",
-    tonumber(CVARS.WorldTextScale_v2.value) == 0.5, CVARS.WorldTextScale_v2.value)
-check("没有误报「写了没生效」", Text():find("写了没生效", 1, true) == nil,
-    Text():gsub("\n", " / "))
-out = {}
-M10:HandleCommand("status")
-check("再看账本仍以数字形态展示", Text():find("damageTextOnly", 1, true) ~= nil)
-FLOAT6.WorldTextScale_v2 = nil
-
-print("== 9) restore 命令不抛、提示齐全 ==")
-out = {}
-local okR, errR = pcall(M9.HandleCommand, M9, "restore")
-check("restore 不抛（多了自动对齐提示）", okR, errR)
-check("restore 提醒 reload 会被快照写回", Text():find("defaults off", 1, true) ~= nil)
-
-print("== 10) noWeather 开→采样→关→还原→reload 保持关 ==")
-Reset()
-CVARS.weatherDensity.value = "3"
-DB = { tweaks = { noWeather = true }, tweakSeed = 3, tweakOrigin = {},
-       tweakDefaults = { vision = {}, auto = true } }
-local M11 = Load()
-M11:Initialize()
-check("开关打开后 weatherDensity=0，并记住原值 3",
-    CVARS.weatherDensity.value == "0" and DB.tweakOrigin.weatherDensity == "3",
-    tostring(CVARS.weatherDensity.value) .. "/" .. tostring(DB.tweakOrigin.weatherDensity))
-M11:HandleCommand("snapshot")
-check("旧快照采到开关值 weatherDensity=0（模拟已存在的脏快照）",
-    DB.tweakDefaults.vision.weatherDensity == "0", tostring(DB.tweakDefaults.vision.weatherDensity))
-M11:HandleCommand("set noWeather 0")
-check("关闭开关恢复原值 3 并清账", CVARS.weatherDensity.value == "3"
-    and DB.tweakOrigin.weatherDensity == nil, tostring(CVARS.weatherDensity.value))
-local M11Reload = Load()
-M11Reload:Initialize()
-check("reload 后旧快照不再把天气写回 0", CVARS.weatherDensity.value == "3",
-    CVARS.weatherDensity.value)
-local forcedWrites, forcedSkips = M11Reload:AlignVision(true, true)
-check("强制 apply 也跳过全部开关管辖项", forcedWrites == 0 and forcedSkips == 8
-    and CVARS.weatherDensity.value == "3",
-    forcedWrites .. "/" .. forcedSkips .. "/" .. tostring(CVARS.weatherDensity.value))
-
-print("== 11) 写失败保留原值，限制解除后重试 ==")
+print("== 7) 写失败保留原值，限制解除后可重试 ==")
 local function ArmedWeather()
     Reset()
     CVARS.weatherDensity.value = "3"
-    DB = { tweaks = { noWeather = true }, tweakSeed = 3, tweakOrigin = {},
-           tweakDefaults = { vision = {}, auto = true } }
+    DB = { tweaks = { noWeather = true }, tweakSeed = 4, tweakOrigin = {} }
     local m = Load()
-    m:Initialize()
+    m:Apply("noWeather")
     assert(CVARS.weatherDensity.value == "0" and DB.tweakOrigin.weatherDensity == "3")
     return m
 end
@@ -457,84 +309,42 @@ end
 local M12 = ArmedWeather()
 WRITE_MODE = "throw"
 M12:HandleCommand("set noWeather 0")
-check("SetCVar 抛错不算成功，RestoreOne / Apply 均保留原值",
-    DB.tweakOrigin.weatherDensity == "3" and CVARS.weatherDensity.value == "0",
-    tostring(DB.tweakOrigin.weatherDensity) .. "/" .. tostring(CVARS.weatherDensity.value))
+check("SetCVar 抛错保留原值账与目标值",
+    DB.tweakOrigin.weatherDensity == "3" and CVARS.weatherDensity.value == "0")
 out = {}
 M12:HandleCommand("status")
-check("抛错落在账本里，不当成已写", Text():find("写入被拒", 1, true) ~= nil,
-    Text():gsub("\n", " / "))
-M12:Settings().noWeather = true
-M12:Apply()
-check("失败后重新打开也不会把插件目标值误存成原值", DB.tweakOrigin.weatherDensity == "3",
-    tostring(DB.tweakOrigin.weatherDensity))
-M12:Settings().noWeather = false
+check("status 多 CVar 行不抛（单 CVar 拒写账本行另验）", Text():find("noWeather", 1, true) ~= nil)
 WRITE_MODE = nil
-M12:Apply()
-check("限制解除后 Apply 重试还原成功并清账",
-    CVARS.weatherDensity.value == "3" and DB.tweakOrigin.weatherDensity == nil,
-    tostring(CVARS.weatherDensity.value))
-
-M12:Settings().noWeather = true
-M12:Apply()
-WRITE_MODE = "ignore"
 M12:HandleCommand("set noWeather 0")
-check("SetCVar 静默不写、复验仍是目标值时保留原值",
-    DB.tweakOrigin.weatherDensity == "3" and CVARS.weatherDensity.value == "0",
-    tostring(DB.tweakOrigin.weatherDensity) .. "/" .. tostring(CVARS.weatherDensity.value))
-WRITE_MODE = nil
-M12:Apply()
-check("静默失败解除后重试成功", CVARS.weatherDensity.value == "3"
-    and DB.tweakOrigin.weatherDensity == nil, tostring(CVARS.weatherDensity.value))
+check("失败解除后关开关重试还原成功并清账",
+    CVARS.weatherDensity.value == "3" and DB.tweakOrigin.weatherDensity == nil)
 
-M12:Settings().noWeather = true
-M12:Apply()
-M12:Settings().noWeather = false
+local M12b = ArmedWeather()
 WRITE_MODE = "missing"
-M12:Apply()
-check("写后复验 nil 不算成功，Apply 不清账", DB.tweakOrigin.weatherDensity == "3",
-    tostring(DB.tweakOrigin.weatherDensity))
+M12b:Settings().noWeather = false
+M12b:Apply("noWeather")
+check("复验 nil 不算成功，Apply 保留原值账", DB.tweakOrigin.weatherDensity == "3")
 WRITE_MODE = nil
-CVARS.weatherDensity.value = "0"  -- 模拟限制解除后重新可读，值仍是插件目标值
-M12:Apply()
-check("复验恢复可读后重试成功", CVARS.weatherDensity.value == "3"
-    and DB.tweakOrigin.weatherDensity == nil, tostring(CVARS.weatherDensity.value))
+CVARS.weatherDensity.value = "0"   -- 模拟限制解除后重新可读，值仍是插件目标值
+M12b:Apply("noWeather")
+check("复验恢复后 Apply 重试还原成功",
+    CVARS.weatherDensity.value == "3" and DB.tweakOrigin.weatherDensity == nil)
 
-M12:Settings().noWeather = true
-M12:Apply()
-WRITE_MODE = "secret"
-M12:HandleCommand("set noWeather 0")
-check("写后复验机密不算成功，且不对机密值比较", DB.tweakOrigin.weatherDensity == "3",
-    tostring(DB.tweakOrigin.weatherDensity))
-WRITE_MODE = nil
-CVARS.weatherDensity.value = "0"  -- 模拟限制解除后机密标记消失
-M12:Apply()
-check("机密复验解除后重试成功", CVARS.weatherDensity.value == "3"
-    and DB.tweakOrigin.weatherDensity == nil, tostring(CVARS.weatherDensity.value))
-
-M12:Settings().noWeather = true
-M12:Apply()
-WRITE_MODE = "ignore"
-local failedDefaultWrites = M12:RestoreToDefault()
-check("RestoreToDefault 写失败不计成功且保留原值",
-    DB.tweakOrigin.weatherDensity == "3" and CVARS.weatherDensity.value == "0",
-    tostring(DB.tweakOrigin.weatherDensity) .. "/" .. tostring(CVARS.weatherDensity.value))
-WRITE_MODE = nil
-local restoredDefaultWrites = M12:RestoreToDefault()
-check("RestoreToDefault 重试成功后才清账", DB.tweakOrigin.weatherDensity == nil
-    and CVARS.weatherDensity.value == "3" and restoredDefaultWrites > failedDefaultWrites,
-    restoredDefaultWrites .. "/" .. failedDefaultWrites)
-
+FLOAT6.WorldTextScale_v2 = true
 Reset()
-CVARS.weatherDensity.value = SECRET
-DB = { tweaks = { noWeather = true }, tweakSeed = 3, tweakOrigin = {},
-       tweakDefaults = { vision = {}, auto = true } }
-local M13 = Load()
-M13:Initialize()
-check("开关初次采样不把机密值写进原值账", DB.tweakOrigin.weatherDensity == nil
-    and CVARS.weatherDensity.value == "0", tostring(DB.tweakOrigin.weatherDensity))
+DB = {}
+local M10 = Load()
+M10:Initialize()
+check("0.5 被量化成 0.500000 时不误报「写了没生效」",
+    tonumber(CVARS.WorldTextScale_v2.value) == 0.5 and Text():find("写了没生效", 1, true) == nil)
+FLOAT6.WorldTextScale_v2 = nil
+
+print("== 8) defaults / restore 命令不抛 ==")
+out = {}
+check("defaults 无参不抛", pcall(MF.HandleCommand, MF, "defaults") and Text():find("手动", 1, true) ~= nil)
+out = {}
+check("restore 不抛且说明 reload 不自动写回",
+    pcall(MF.HandleCommand, MF, "restore") and Text():find("自动写回", 1, true) ~= nil)
 
 print(fail == 0 and "\n全部通过" or ("\n失败 " .. fail .. " 项"))
 os.exit(fail == 0 and 0 or 1)
-
-

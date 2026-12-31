@@ -1411,6 +1411,109 @@ function Widget:ReassertMute(frame, opts)
     return self:Mute(frame, merged)
 end
 
+-- ---------------------------------------------------------------------------
+-- 精确断流与无损恢复（源头切事件 / EventRegistry 回调，适用非保护、纯事件驱动的杂件按钮）
+-- 与 detach 墓碑档的区别：不动父帧、不 UnregisterAllEvents（事件枚举本客户端也没有），只退 spec 点名的
+-- 几项，且完整可逆（关开关 / 关模块立即恢复原生订阅，无需 /reload）。
+-- 铁律：只调官方 C 事件接口与 EventRegistry 注销/登记；不写框体字段、不覆写方法槽（覆盖 `btn.X = fn`
+-- 注销不掉 EventRegistry 在注册时已捕获的旧引用，反而留下污染键）、不 SetScript / HookScript。
+-- spec = {
+--   events   = { "EVENT_A", ... },                                -- 可选：普通或单位事件名
+--   unit     = "auto" | "player" | <unit 字符串>,                  -- 可选：恢复用 RegisterUnitEvent(ev, unit)；
+--                                                                 --   "auto" 在断流当下取 frame.unit 快照；不设则恢复用 RegisterEvent(ev)
+--   registry = { { name = "Event.Name", method = "MethodName" }, ... }, -- 可选：EventRegistry 回调，owner = frame
+-- }
+-- 不适用：secure / 单位驱动 / 光环 / 驱动池框（它们靠事件维护内部差分状态，断事件会卡死状态机）。
+
+--- 断流指定事件与回调。成功（或已处于断流态）返回 true；受保护框战斗中 / 无可退项 / 接口缺失返回 false。
+--- 记录存 Core `ns:Mark` 弱表旁账本，静态 spec 直接存引用，不在 frame 表写字段、不做每帧闭包分配。
+function Widget:CutFrameEvents(frame, spec)
+    if not frame or type(spec) ~= "table" then return false end
+    if Marked(frame, "muiCutEvents") then return true end
+    if type(frame.UnregisterEvent) ~= "function" then return false end
+    local okP, prot = pcall(frame.IsProtected, frame)
+    if okP and prot and ns.InCombat and ns:InCombat() then return false end
+
+    local events = spec.events
+    local nEvents = type(events) == "table" and #events or 0
+    local regItems = spec.registry
+    local nReg = type(regItems) == "table" and #regItems or 0
+    if nEvents == 0 and nReg == 0 then return false end
+
+    for i = 1, nEvents do
+        local ev = events[i]
+        -- 与暴雪 SetUnit(nil) 同款 `UnregisterEvent(ev)`：无论原先是 RegisterEvent 还是 RegisterUnitEvent 订阅都退得掉
+        if type(ev) == "string" then pcall(frame.UnregisterEvent, frame, ev) end
+    end
+
+    local ER = _G.EventRegistry
+    if nReg > 0 and type(ER) == "table" and type(ER.UnregisterCallback) == "function" then
+        for i = 1, nReg do
+            local item = regItems[i]
+            if type(item) == "table" and type(item.name) == "string" then
+                pcall(ER.UnregisterCallback, ER, item.name, frame) -- 两参按 owner 注销，原生 OnHide 同款写法
+            end
+        end
+    end
+
+    if spec.unit == "auto" then
+        local okU, unit = pcall(function() return frame.unit end)
+        if not (okU and type(unit) == "string" and not (Secrets and Secrets.IsSecret(unit))) then unit = nil end
+        Mark(frame, "muiCutEvents", { events = events, registry = regItems, unit = unit })
+    else
+        Mark(frame, "muiCutEvents", spec)
+    end
+    return true
+end
+
+--- 恢复 CutFrameEvents 断掉的订阅（幂等；从未断流返回 false）。只恢复订阅，不主动调 Show / OnEvent：
+--- 让暴雪下一拍原生事件在它自己的环境执行 OnShow / 状态更新，避免在我方栈跑 ManagedFrameMixin 或机密算术。
+function Widget:RestoreFrameEvents(frame)
+    local rec = frame and Marked(frame, "muiCutEvents")
+    if not rec then return false end
+    Mark(frame, "muiCutEvents", nil)
+
+    local events = rec.events
+    if type(events) == "table" and type(frame.RegisterEvent) == "function" then
+        local unit = rec.unit
+        local canUnit = type(unit) == "string" and type(frame.RegisterUnitEvent) == "function"
+        for i = 1, #events do
+            local ev = events[i]
+            if type(ev) == "string" then
+                if canUnit then
+                    pcall(frame.RegisterUnitEvent, frame, ev, unit)
+                else
+                    pcall(frame.RegisterEvent, frame, ev)
+                end
+            end
+        end
+    end
+
+    local ER = _G.EventRegistry
+    local regItems = rec.registry
+    if type(regItems) == "table" and type(ER) == "table"
+        and type(ER.RegisterCallback) == "function" and type(ER.UnregisterCallback) == "function" then
+        for i = 1, #regItems do
+            local item = regItems[i]
+            local fn
+            if type(item) == "table" and type(item.name) == "string" and type(item.method) == "string" then
+                local okF, f = pcall(function() return frame[item.method] end)
+                if okF and type(f) == "function" then fn = f end
+            end
+            if fn then
+                pcall(ER.UnregisterCallback, ER, item.name, frame) -- 先按 owner 清一次防重复登记
+                pcall(ER.RegisterCallback, ER, item.name, fn, frame)
+            end
+        end
+    end
+    return true
+end
+
+--- 这块框当前是否处于 CutFrameEvents 断流态（调用方据此决定是否还要挂 ShowWatch 兜底）。
+function Widget:IsFrameCut(frame)
+    return frame ~= nil and Marked(frame, "muiCutEvents") ~= nil
+end
+
 ns.Widget = Widget
 
 -- weak keys so hidden / discarded widgets do not leak

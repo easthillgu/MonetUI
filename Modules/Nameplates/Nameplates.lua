@@ -105,7 +105,6 @@ end
 -- 当前目标的固定标识：金色描边 + 1.1 倍。金色**不跟主题走** —— 它回答的是"这是我的目标"，
 -- 而不是"这个单位现在对我什么威胁"（后者是仇恨色，优先级更高，见 UpdateBorder）。
 local TARGET_GOLD  = { 1.00, 0.84, 0.28 }
-local TARGET_SCALE = 1.1
 -- 坦克模式的"稳拉住"绿（沿用血量曲线的绿档；红/黄仍是 UpdateBorder 里那两档）。
 local THREAT_TANK_GREEN = { 0.30, 1.00, 0.45 }
 
@@ -135,6 +134,22 @@ local function FormatSecretNumber(fs, fmt, value)
     return pcall(fs.SetFormattedText, fs, fmt, value)
 end
 
+-- 新增键的运行时默认表兜底：Core.lua 在本机带 skip-worktree（含作者本地配色私改），
+-- 这里把新键同步进 ns.DEFAULTS.nameplates（缺失才补、不覆盖已有值），确保干净 checkout
+-- 未带上 Core 默认块时，dev 严格键检查（STRICT_SETTING_SCOPES）和面板 Bind 也不会报错。
+-- 提交本文件时仍应把同名默认块一并补进 Core.lua 的 DEFAULTS.nameplates（静态 setting-key-gate 读 Core 文本）。
+local NAMEPLATE_DEFAULTS = {
+    hitboxMode = "name", hitboxWidthScale = 1, hitboxPad = 2, friendlyClickThrough = false,
+    insideScreen = true, verticalSpacing = 0, minPlateAlpha = 0, barOffsetY = 0, stackingFit = true,
+    nameColorMode = "reaction", percentPosition = "outside", showThreatText = false,
+    showTargetIndicator = true, targetScale = 1.1, friendlyNameOnly = true,
+}
+if type(ns.DEFAULTS) == "table" and type(ns.DEFAULTS.nameplates) == "table" then
+    for k, v in pairs(NAMEPLATE_DEFAULTS) do
+        if ns.DEFAULTS.nameplates[k] == nil then ns.DEFAULTS.nameplates[k] = v end
+    end
+end
+
 --- One setting: what the player saved, else what shipped in Core's DEFAULTS.
 local function Setting(key)
     return ns:Setting("nameplates", key)
@@ -148,6 +163,9 @@ local CVARS = {
     "nameplateShowFriends", "nameplateShowEnemies", "nameplateShowFriendlyNpcs",
     "nameplateShowEnemyMinus", "nameplateShowEnemyTotems", "nameplateShowFriendlyTotems",
     "nameplateShowSelf", "nameplateMaxDistance",
+    -- 显示区域 / 间距 / 远处透明度（可选托管，关掉对应功能时按 savedCVars 还原；不挂 CVAR_SETTINGS 反改）。
+    "nameplateOtherTopInset", "nameplateOtherBottomInset", "clampTargetNameplateToScreen",
+    "nameplateOverlapV", "nameplateMinAlpha",
 }
 
 local savedCVars
@@ -276,6 +294,33 @@ function M:ApplyCVars()
     WriteCVar("nameplateShowFriendlyTotems", OnOff(Setting("showTotems")))
     WriteCVar("nameplateShowSelf",          Setting("showSelf") and "1" or "0")
     WriteCVar("nameplateMaxDistance",       tostring(Setting("viewDistance") or 40))
+
+    -- 可选显示区域 / 间距 / 不透明度：开启才写，关闭就还原本会话首存的值（不是一律写死默认）。
+    local function restoreOptional(cvar)
+        local orig = savedCVars and savedCVars[cvar]
+        if orig ~= nil then WriteCVar(cvar, orig) end
+    end
+    if Setting("insideScreen") ~= false then
+        WriteCVar("nameplateOtherTopInset", "0.06")
+        WriteCVar("nameplateOtherBottomInset", "0.1")
+        WriteCVar("clampTargetNameplateToScreen", "1")
+    else
+        restoreOptional("nameplateOtherTopInset")
+        restoreOptional("nameplateOtherBottomInset")
+        restoreOptional("clampTargetNameplateToScreen")
+    end
+    local vSpacing = tonumber(Setting("verticalSpacing")) or 0
+    if vSpacing > 0 then
+        WriteCVar("nameplateOverlapV", tostring(vSpacing))
+    else
+        restoreOptional("nameplateOverlapV")
+    end
+    local minAlpha = tonumber(Setting("minPlateAlpha")) or 0
+    if minAlpha > 0 then
+        WriteCVar("nameplateMinAlpha", tostring(minAlpha))
+    else
+        restoreOptional("nameplateMinAlpha")
+    end
 end
 
 function M:RestoreCVars()
@@ -330,28 +375,105 @@ end
 
 -- Blizzard owns the clickable area; matching it to our box keeps clicks precise (its default
 -- is far larger and can target the plate behind).  Three API generations exist; feature-detected.
+--
+-- EUI 同源口径（EUI_Nameplates_PlatePool.lua RefreshHitboxSize / NP_ApplyHitBounds）：
+--   1) C++ 外框从 CENTER 向四周长（SetNamePlateSize(W, H)）；SetNamePlateSize 与
+--      SetNamePlateHitTestInsets 都标了 [受限] —— 只在 CanCallRestrictedAPI() 为真时写。
+--   2) HitTestInsets 的正数把命中框从外框边缘向内缩，且不会超出外框：
+--      命中顶 = H/2 - topInset，命中底 = -H/2 + bottomInset，命中左 = -W/2 + leftInset。
+--      所以取「对称包住目标区间的最小外框」，再算一组非负内缩量，就能把命中框精确摆到
+--      血条中心（含 barOffsetY 补偿）而不必让旧版那样把名字行/施法条对称摊在血条上下。
+--   3) 负数外扩会被夹回外框边界，因此这里外框 W/H 始终不小于目标命中矩形，内缩量恒 >= 0。
 local savedPlateSize
+local savedHitInsets
+
+local function HitInsets(nameplateType)
+    local api = _G.C_NamePlateManager
+    if not (api and type(api.GetNamePlateHitTestInsets) == "function") then return nil end
+    if nameplateType == nil then return nil end
+    local ok, l, r, t, b = pcall(api.GetNamePlateHitTestInsets, nameplateType)
+    if not ok or l == nil then return nil end
+    if Secrets.IsSecret(l) or Secrets.IsSecret(r) or Secrets.IsSecret(t) or Secrets.IsSecret(b) then
+        return nil
+    end
+    if type(l) ~= "number" or type(r) ~= "number" or type(t) ~= "number" or type(b) ~= "number" then
+        return nil
+    end
+    return { l, r, t, b }
+end
+
+local function WriteHitInsets(nameplateType, l, r, t, b)
+    local api = _G.C_NamePlateManager
+    if not (api and type(api.SetNamePlateHitTestInsets) == "function") then return false end
+    return pcall(api.SetNamePlateHitTestInsets, nameplateType, l, r, t, b)
+end
+
+--- Pure geometry for offline checks and `/mui nameplates hitbox`:
+--- returns outerW, outerH, leftInset, rightInset, topInset, bottomInset（相对暴雪牌中心，命中区间在 [bottomY, topY]）。
+local function ComputeHitbox()
+    local width   = tonumber(Setting("width")) or 120
+    local height  = tonumber(Setting("height")) or 12
+    local barY    = tonumber(Setting("barOffsetY")) or 0
+    local scaleW  = tonumber(Setting("hitboxWidthScale")) or 1
+    local pad     = tonumber(Setting("hitboxPad")) or 2
+    local tScale  = tonumber(Setting("targetScale")) or 1
+    if scaleW <= 0 then scaleW = 1 end
+    if pad < 0 then pad = 0 end
+    if tScale < 1 then tScale = 1 end
+
+    local halfBarH = height / 2
+    local topY    = barY + halfBarH + pad
+    local bottomY = barY - halfBarH - pad
+    local mode = Setting("hitboxMode") or "name"
+    if mode ~= "bar" and (Setting("showName") ~= false or Setting("showLevel") ~= false) then
+        local nameTop = barY + halfBarH + TEXT_GAP + (ns.Media:SnapSize(Setting("nameSize")) or 10)
+        if nameTop + pad > topY then topY = nameTop + pad end
+    end
+    if mode == "full" and Setting("showCast") ~= false then
+        local castBottom = barY - halfBarH - CAST_GAP - (tonumber(Setting("castHeight")) or 13)
+        if castBottom - pad < bottomY then bottomY = castBottom - pad end
+    end
+
+    local hitW = math.floor(width * scaleW + 0.5)
+    if hitW < 8 then hitW = 8 end
+    local outerW = math.max(width * tScale, hitW)
+    local outerH = 2 * math.max(topY, -bottomY, halfBarH)
+    local leftInset = (outerW - hitW) / 2
+    local topInset = outerH / 2 - topY
+    local bottomInset = outerH / 2 + bottomY
+    -- 附带返回命中框纵向边界，便于 `/mui nameplates hitbox` 直接打印核对。
+    return outerW, outerH, leftInset, leftInset, topInset, bottomInset, topY, bottomY
+end
+
+M.ComputeHitbox = ComputeHitbox
+
 local function VisualSize()
-    local width  = Setting("width")  or 120
-    local height = Setting("height") or 4
+    local width, height = ComputeHitbox()
+    return width, height
+end
 
-    local textRow = 0
-    if Setting("showName") ~= false or Setting("showLevel") ~= false then
-        textRow = ns.Media:SnapSize(Setting("nameSize")) + TEXT_GAP
+local function ApplyHitInsetsForAll()
+    local enum = _G.Enum and _G.Enum.NamePlateType
+    if not enum then return end
+    local _, _, l, r, t, b = ComputeHitbox()
+    if enum.Enemy ~= nil then
+        WriteHitInsets(enum.Enemy, l, r, t, b)
     end
-
-    local castRow = 0
-    if Setting("showCast") ~= false then
-        castRow = (Setting("castHeight") or 13) + CAST_GAP
+    if enum.Friendly ~= nil then
+        if Setting("friendlyClickThrough") == true then
+            -- 正的大内缩把命中区压到 0（EUI RefreshHitboxSize 的 -10000 对称写法）：
+            -- 文档保证 insets 会把命中区夹在 [0, W]×[0, H]，10000 即全内缩=不可点。
+            WriteHitInsets(enum.Friendly, 10000, 10000, 10000, 10000)
+        else
+            WriteHitInsets(enum.Friendly, l, r, t, b)
+        end
     end
-
-    return width, height + textRow + castRow
 end
 
 --- Resize Blizzard's plate hitbox to the box this module draws.
 function M:ApplyPlateSize()
     if Setting("forcePlateSize") == false then
-        if pendingPlateSizeAction == "apply" then pendingPlateSizeAction = nil end
+        self:RestorePlateSize()
         return
     end
     if not CanCallRestrictedAPI() then
@@ -371,17 +493,26 @@ function M:ApplyPlateSize()
         end
     end
 
+    if not savedHitInsets then
+        local enum = _G.Enum and _G.Enum.NamePlateType
+        if enum then
+            savedHitInsets = {
+                enemy = HitInsets(enum.Enemy),
+                friendly = HitInsets(enum.Friendly),
+            }
+        end
+    end
+
     if not C_NamePlate then return end
 
-    -- Only the documented setter is used: the API manual lists no per-faction setters, so `SetNamePlateEnemySize` / `FriendlySize` are never borrowed --
-    -- borrowing an object from another addon instead of the manual is how one silently fails on the build it runs on.
     if type(C_NamePlate.SetNamePlateSize) == "function" then
         pcall(C_NamePlate.SetNamePlateSize, width, height)
     end
+    ApplyHitInsetsForAll()
 end
 
 function M:RestorePlateSize()
-    if not savedPlateSize or not C_NamePlate then
+    if not savedPlateSize and not savedHitInsets then
         if pendingPlateSizeAction == "apply" then pendingPlateSizeAction = nil end
         return
     end
@@ -390,10 +521,20 @@ function M:RestorePlateSize()
         return
     end
     pendingPlateSizeAction = nil
-    if type(C_NamePlate.SetNamePlateSize) == "function" then
+    if savedPlateSize and C_NamePlate and type(C_NamePlate.SetNamePlateSize) == "function" then
         pcall(C_NamePlate.SetNamePlateSize, savedPlateSize[1], savedPlateSize[2])
     end
+    local enum = _G.Enum and _G.Enum.NamePlateType
+    if savedHitInsets and enum and savedHitInsets.enemy then
+        local e = savedHitInsets.enemy
+        WriteHitInsets(enum.Enemy, e[1], e[2], e[3], e[4])
+    end
+    if savedHitInsets and enum and savedHitInsets.friendly then
+        local f = savedHitInsets.friendly
+        WriteHitInsets(enum.Friendly, f[1], f[2], f[3], f[4])
+    end
     savedPlateSize = nil
+    savedHitInsets = nil
 end
 
 -- Blizzard's own driver recomputes plate sizes on CVar/settings change and would put its default
@@ -440,16 +581,74 @@ end
 
 -- A unit is a friendly player, a friendly npc, or an enemy (player or npc); friendly npcs get
 -- their own CVar, so everything hostile lands under the enemy switch ("all enemies").
+-- UnitCanAttack 优先于 UnitIsFriend（NDui / Andromeda 同口径）：可攻击单位归 enemy，避免中立黄名可攻击怪或特殊友方状态漏分。
 local function Category(unit)
     local friend = Secrets.Bool(Query(UnitIsFriend, "player", unit), false)
     local player = Secrets.Bool(Query(UnitIsPlayer, unit), false)
-    if friend then
+    local attackable = Secrets.Bool(Query(UnitCanAttack, "player", unit), false)
+    if friend and not attackable then
         return player and "friendly" or "npc"
     end
-    return "enemy"
+    if player then return "enemy" end
+    if attackable then return "enemy" end
+    return "npc"
 end
 
 M.Category = Category
+
+-- 生物类型 ID 经官方 C_CreatureInfo 反查一次缓存，不硬编码魔法数字；表不可用再退中英文名字比较。
+-- 旧版 hideCritters 同时拦 classification=="minus"，把「显示低等级（minus）敌人」覆盖掉了。
+local critterTypeID
+local function IsCritterUnit(unit)
+    if type(UnitCreatureType) ~= "function" then return false end
+    local ok, name, id = pcall(UnitCreatureType, unit)
+    if not ok then return false end
+    local numID = Secrets.Number(id)
+    if numID then
+        if critterTypeID == nil then
+            local resolved = false
+            local infoAPI = _G.C_CreatureInfo
+            if infoAPI and type(infoAPI.GetCreatureTypeIDs) == "function"
+                and type(infoAPI.GetCreatureTypeInfo) == "function" then
+                local okIDs, ids = pcall(infoAPI.GetCreatureTypeIDs)
+                if okIDs and type(ids) == "table" then
+                    for i = 1, #ids do
+                        local okInfo, info = pcall(infoAPI.GetCreatureTypeInfo, ids[i])
+                        if okInfo and type(info) == "table"
+                            and (info.name == "Critter" or info.name == "小动物") then
+                            resolved = ids[i]
+                            break
+                        end
+                    end
+                end
+            end
+            critterTypeID = resolved
+        end
+        if critterTypeID then return numID == critterTypeID end
+    end
+    if type(name) == "string" and not Secrets.IsSecret(name) then
+        return name == "Critter" or name == "小动物"
+    end
+    return false
+end
+
+local CLASS_TIERS = {
+    elite     = { tag = "精英",     r = 1.00, g = 0.80, b = 0.24 },
+    rare      = { tag = "稀有",     r = 0.38, g = 0.78, b = 1.00 },
+    rareelite = { tag = "稀有精英", r = 1.00, g = 0.64, b = 0.22 },
+    boss      = { tag = "首领",     r = 1.00, g = 0.32, b = 0.26 },
+}
+
+-- Andromeda 口径：worldboss 或骷髅级 level==-1 都按首领，否则 rareelite / rare / elite。
+local function ClassTierFor(unit, level)
+    local classification = Query(UnitClassification, unit)
+    if type(classification) == "string" and not Secrets.IsSecret(classification) then
+        if classification == "worldboss" or level == -1 then return CLASS_TIERS.boss end
+        return CLASS_TIERS[classification]
+    end
+    if level == -1 then return CLASS_TIERS.boss end
+    return nil
+end
 
 local function RuleFor(category)
     if category == "friendly" then return Setting("showFriendly") end
@@ -471,33 +670,70 @@ function M:ShouldShow(unit)
         return false
     end
 
-    if Setting("hideCritters") ~= false then
-        -- Both can come back secret; type() is legal on a secret, == is not, so == is guarded.
+    -- minus 过滤在代码层也判一次：nameplateShowEnemyMinus 若在客户端为 secure，WriteCVar 拒写时这里仍能过滤。
+    if Setting("showMinor") == false then
         local classification = Query(UnitClassification, unit)
         if type(classification) == "string" and not Secrets.IsSecret(classification)
             and classification == "minus" then
             return false
         end
+    end
 
-        local creature = Query(UnitCreatureType, unit)
-        if type(creature) == "string" and not Secrets.IsSecret(creature)
-            and creature == "Critter" then
-            return false
-        end
+    -- 只过滤真正的 Critter（生物类型 ID / 中英文兜底），不再误伤普通 minus 小怪。
+    if Setting("hideCritters") ~= false and IsCritterUnit(unit) then
+        return false
     end
 
     return RuleFor(Category(unit)) ~= false
 end
 
---- The bar colour: the game's own class / reaction answer, tapped units grey.  UnitSelectionColor
---- covers players and NPCs in one call and never returns a secret, so it survives combat.
+--- 名字颜色：reaction = 玩家职业色 + NPC 反应色；white = 纯白高对比；health = 血量曲线。
+--- 血量曲线分支允许返回机密色值（直接交 SetTextColor），其余分支恒为普通数值 RGB。
+local function NameColorFor(unit)
+    local mode = Setting("nameColorMode") or "reaction"
+    if mode == "white" then return 1, 1, 1 end
+
+    if Secrets.Bool(Query(UnitIsTapDenied, unit), false)
+        and not Secrets.Bool(Query(UnitPlayerControlled, unit), false) then
+        return Color:GetNeutral()
+    end
+
+    if Setting("classColor") ~= false and Secrets.Bool(Query(UnitIsPlayer, unit), false) then
+        local classFile = Query(UnitClassBase, unit)
+        if type(classFile) == "string" and not Secrets.IsSecret(classFile) then
+            local cr, cg, cb = Color:ClassColor(classFile)
+            if cr then return cr, cg, cb end
+        end
+    end
+
+    local reaction = Secrets.Number(Query(UnitReaction, "player", unit))
+    local palette = _G.FACTION_BAR_COLORS
+    if reaction and type(palette) == "table" then
+        local c = palette[reaction]
+        if c and type(c.r) == "number" and not Secrets.IsSecret(c.r) then
+            return c.r, c.g, c.b
+        end
+    end
+    local ok, r, g, b = pcall(UnitSelectionColor, unit)
+    if ok and type(r) == "number" and not Secrets.IsSecret(r) then return r, g, b end
+    return Color:GetNeutral()
+end
+
+--- The bar colour: class color for players when enabled, reaction colors otherwise, tapped grey.
 local function HealthColor(unit)
-    if not Secrets.Bool(Query(UnitIsPlayer, unit), false)
-        and Secrets.Bool(Query(UnitIsTapDenied, unit), false) then
+    if Secrets.Bool(Query(UnitIsTapDenied, unit), false)
+        and not Secrets.Bool(Query(UnitPlayerControlled, unit), false) then
         return Color:GetNeutral()
     end
 
     if Setting("classColor") ~= false then
+        if Secrets.Bool(Query(UnitIsPlayer, unit), false) then
+            local classFile = Query(UnitClassBase, unit)
+            if type(classFile) == "string" and not Secrets.IsSecret(classFile) then
+                local cr, cg, cb = Color:ClassColor(classFile)
+                if cr then return cr, cg, cb end
+            end
+        end
         local ok, r, g, b = pcall(UnitSelectionColor, unit)
         if ok and type(r) == "number" then return r, g, b end
     end
@@ -518,12 +754,8 @@ local function HealthColor(unit)
 end
 
 -- Elite / rare / boss marks, the same letters Blizzard's own plates use.
-local CLASSIFICATION_MARK = {
-    elite = "+", rareelite = "R+", rare = "R", worldboss = "B",
-}
-
 local function PlateWidth()  return Setting("width")  or 120 end
-local function PlateHeight() return Setting("height") or 4  end
+local function PlateHeight() return Setting("height") or 12 end
 
 --- One plate: health box, name/level row above, cast bar under -- all off Blizzard's base frame.
 local function Build(base)
@@ -571,12 +803,30 @@ local function Build(base)
     raidIcon:Hide()
     plate.raidIcon = raidIcon
 
-    plate.percent = Widget:Font(health, nameSize, "pixel", "white", "RIGHT")
-    plate.percent:SetPoint("RIGHT", health, "RIGHT", -3, 0)
+    -- 目标左右三角标（Andromeda 括号指示 + EUI/NDui 目标箭头思路）：独立于仇恨边框色，
+    -- 仇恨红/黄边盖掉金边时，仍能一眼认出当前目标。零材质顶点形状，挂在血条框左右外侧。
+    local targetLeft = plate:CreateTexture(nil, "OVERLAY", nil, 4)
+    targetLeft:SetTexture(ns.Media:Texture("blank"))
+    targetLeft:SetSize(6, 10)
+    targetLeft:SetPoint("RIGHT", plate, "LEFT", -4, 0)
+    Widget:Shape(targetLeft, "right", { span = 1, color = { TARGET_GOLD[1], TARGET_GOLD[2], TARGET_GOLD[3], 1 } })
+    targetLeft:Hide()
+    plate.targetLeft = targetLeft
 
-    -- 仇恨百分比：只在 showThreat 开且有真实仇恨数据时显示；机密数字交给 SetFormattedText。
-    plate.threatText = Widget:Font(health, ns.Media:SnapSize(9), "pixel", "danger", "LEFT")
-    plate.threatText:SetPoint("LEFT", health, "LEFT", BORDER + 3, 0)
+    local targetRight = plate:CreateTexture(nil, "OVERLAY", nil, 4)
+    targetRight:SetTexture(ns.Media:Texture("blank"))
+    targetRight:SetSize(6, 10)
+    targetRight:SetPoint("LEFT", plate, "RIGHT", 4, 0)
+    Widget:Shape(targetRight, "left", { span = 1, color = { TARGET_GOLD[1], TARGET_GOLD[2], TARGET_GOLD[3], 1 } })
+    targetRight:Hide()
+    plate.targetRight = targetRight
+
+    plate.percent = Widget:Font(health, nameSize, "pixel", "white", "LEFT")
+    plate.percent:SetPoint("LEFT", health, "RIGHT", 4, 0)
+
+    -- 仇恨百分比：可选紧凑 "%"（showThreatText），放血条左外侧，不再和血条内右侧百分比叠在一起。
+    plate.threatText = Widget:Font(health, ns.Media:SnapSize(9), "pixel", "danger", "RIGHT")
+    plate.threatText:SetPoint("RIGHT", plate, "LEFT", -5, 0)
     plate.threatText:Hide()
 
     local castHeight = Setting("castHeight") or 13
@@ -588,9 +838,10 @@ local function Build(base)
     fill:SetPoint("TOPLEFT", cast, "TOPLEFT", BORDER, -BORDER)
     fill:SetPoint("BOTTOMRIGHT", cast, "BOTTOMRIGHT", -BORDER, BORDER)
 
-    local iconSize = castHeight - BORDER * 2
-    local icon = Widget:Icon(fill, iconSize, "ARTWORK")
-    icon:SetPoint("TOPLEFT", cast, "TOPLEFT", BORDER, -BORDER)
+    -- 施法图标放在施法条左外侧独立放大（NDui / EUI 的大图标可读性），不被填充层盖也不挤占法术名宽度。
+    local iconSize = math.max(14, castHeight + 4)
+    local icon = Widget:Icon(cast, iconSize, "ARTWORK")
+    icon:SetPoint("RIGHT", cast, "LEFT", -4, 0)
     ns.Skin:CropIcon(icon, 0.08, 0.92, 0.08, 0.92)
 
     local timer = Widget:Font(cast, nameSize, "pixel", "neutral", "RIGHT")
@@ -623,24 +874,24 @@ local function Build(base)
     isYou:SetAlpha(0)
 
     local text = Widget:Font(cast, nameSize, "pixel", "white", "LEFT")
-    text:SetPoint("LEFT", icon, "RIGHT", 3, 0)
+    text:SetPoint("LEFT", cast, "LEFT", 3, 0)
     text:SetPoint("RIGHT", isYou, "LEFT", -3, 0)
     text:SetWordWrap(false)
 
-    -- B3 打断/失败短文字：红闪期间顶替法术名居中显示（同宽约束，不遮图标/倒计时位）。
+    -- B3 打断/失败短文字：红闪期间顶替法术名居中显示（同宽约束，不遮外置图标/倒计时位）。
     local flashText = Widget:Font(cast, nameSize, "pixel", "danger", "CENTER")
-    flashText:SetPoint("LEFT", icon, "RIGHT", 3, 0)
+    flashText:SetPoint("LEFT", cast, "LEFT", 3, 0)
     flashText:SetPoint("RIGHT", isYou, "LEFT", -3, 0)
     flashText:SetWordWrap(false)
     flashText:Hide()
 
-    -- B2 不可打断盾徽：复用 monet_combat_shield 灰阶模具，压在图标右下角，
-    -- 法术名从图标右缘 +3 起画，盾徽不会遮到它。
+    -- B2 不可打断盾徽：复用 monet_combat_shield 灰阶模具，压在左外置图标右下角，
+    -- 法术名从施法条内左缘起画，盾徽不会遮到它。
     local shield = cast:CreateTexture(nil, "OVERLAY", nil, 3)
     shield:SetTexture(ns.Media:Texture("monet_combat_shield"))
     shield:SetVertexColor(0.92, 0.92, 0.95, 1)
-    shield:SetSize(iconSize * 0.7, iconSize * 0.7)
-    shield:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 1, -1)
+    shield:SetSize(iconSize * 0.6, iconSize * 0.6)
+    shield:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 2, -2)
     shield:Hide()
 
     -- B1 三角火花：零材质顶点形状（Widget:Shape，双层的边/芯比例同 CastBar.lua），
@@ -680,34 +931,102 @@ end
 --- a plate lays out only when just built or the player changed a setting (layoutDirty).
 local SyncPlateAuraLayout
 local function Layout(plate)
-    local width, height = PlateWidth(), PlateHeight()
     local nameSize = ns.Media:SnapSize(Setting("nameSize"))
-    local castHeight = Setting("castHeight") or 6
+    local castHeight = Setting("castHeight") or 13
+    local barOffsetY = tonumber(Setting("barOffsetY")) or 0
+    local nameOnly = plate.unit ~= nil and Category(plate.unit) == "friendly"
+        and Setting("friendlyNameOnly") ~= false
+    plate.nameOnly = nameOnly
+    plate.layoutWidth = PlateWidth()
 
-    plate:SetSize(width, height)
-    plate.health:SetPoint("TOPLEFT", plate, "TOPLEFT", BORDER, -BORDER)
-    plate.health:SetPoint("BOTTOMRIGHT", plate, "BOTTOMRIGHT", -BORDER, BORDER)
-    -- 剖面渐变烤在贴图里；按条高选版本（细条 = 上亮下暗的单向剖面）。重排改了条高，
-    -- 所以每次重排都重设一次 —— 走 Widget:SyncBarFill（它会同步 fillKey 标记，
-    -- 标记和实际贴图对不上的话，Widget:Size 那侧的去重就会跳过真正该做的切换）。
-    Widget:SyncBarFill(plate.health, height - BORDER * 2)
+    -- 目标缩放直接改血条几何宽高（整数像素），不用 plate:SetScale —— 非整数缩放会让像素字发虚，
+    -- 且视觉放大后点击框仍停在原位。始终保证我们的牌框缩放为 1。
+    local factor = 1
+    if plate.isTarget and Setting("highlightTarget") ~= false then
+        factor = tonumber(Setting("targetScale")) or 1.1
+        if factor < 1 then factor = 1 end
+    end
+    local width = math.floor(PlateWidth() * factor + 0.5)
+    local height = math.floor(PlateHeight() * factor + 0.5)
+    plate.barWidth = width
+    plate:SetScale(1)
+    plate:ClearAllPoints()
+    plate:SetPoint("CENTER", plate.base, "CENTER", 0, barOffsetY)
 
-    plate.name:SetShown(Setting("showName") ~= false)
-    plate.level:SetShown(Setting("showLevel") ~= false)
-    -- 走 Widget:SetFont（字体 / 描边 / 阴影同源，exact 档保留已吸附的 nameSize）。
-    Widget:SetFont(plate.name, nameSize, "pixel", ns.Media.fontFlags, true)
-    Widget:SetFont(plate.level, nameSize, "pixel", ns.Media.fontFlags, true)
-    Widget:SetFont(plate.percent, nameSize, "pixel", ns.Media.fontFlags, true)
-    plate.percent:SetShown(Setting("showPercent") ~= false)
+    local iconSize = math.max(14, castHeight + 4)
+    local raidSize = ns.Media:SnapUnit(RAID_ICON_SIZE)
+    plate.raidIcon:SetSize(raidSize, raidSize)
 
-    local iconSize = ns.Media:SnapUnit(RAID_ICON_SIZE)
-    plate.raidIcon:SetSize(iconSize, iconSize)
-    plate.raidIcon:ClearAllPoints()
-    plate.raidIcon:SetPoint("BOTTOMLEFT", plate, "TOPRIGHT", 4, TEXT_GAP)
+    if nameOnly then
+        local rowH = math.max(12, nameSize + 2)
+        plate:SetSize(width, rowH)
+        Widget:Theme(plate, { thickness = BORDER, bgAlpha = 0 })
+        pcall(plate.SetBackdropColor, plate, 0, 0, 0, 0)
+        Widget:BorderColor(plate, 0, 0, 0, 0)
+        plate.borderR, plate.borderG, plate.borderB = 0, 0, 0
+        plate.health:Hide()
+        plate.percent:Hide()
+        plate.threatText:Hide()
+        plate.cast:Hide()
+
+        plate.name:ClearAllPoints()
+        plate.level:ClearAllPoints()
+        Widget:SetFont(plate.name, nameSize, "pixel", ns.Media.fontFlags, true)
+        plate.name:SetPoint("CENTER", plate, "CENTER", 0, 0)
+        plate.name:SetShown(Setting("showName") ~= false)
+        plate.level:Hide()
+        plate.raidIcon:ClearAllPoints()
+        plate.raidIcon:SetPoint("LEFT", plate, "RIGHT", 6, 0)
+    else
+        plate:SetSize(width, height)
+        Widget:Theme(plate, { thickness = BORDER, bgAlpha = 0.92 })
+        plate.health:ClearAllPoints()
+        plate.health:SetPoint("TOPLEFT", plate, "TOPLEFT", BORDER, -BORDER)
+        plate.health:SetPoint("BOTTOMRIGHT", plate, "BOTTOMRIGHT", -BORDER, BORDER)
+        plate.health:Show()
+        -- 剖面渐变烤在贴图里；按条高选版本（细条 = 上亮下暗的单向剖面）。重排改了条高，
+        -- 所以每次重排都重设一次 —— 走 Widget:SyncBarFill（它会同步 fillKey 标记）。
+        Widget:SyncBarFill(plate.health, height - BORDER * 2)
+
+        plate.name:SetShown(Setting("showName") ~= false)
+        plate.level:SetShown(Setting("showLevel") ~= false)
+        Widget:SetFont(plate.name, nameSize, "pixel", ns.Media.fontFlags, true)
+        Widget:SetFont(plate.level, nameSize, "pixel", ns.Media.fontFlags, true)
+        Widget:SetFont(plate.percent, Setting("percentPosition") == "inside"
+            and math.min(nameSize, math.max(8, height - 4)) or nameSize, "pixel", ns.Media.fontFlags, true)
+        plate.percent:ClearAllPoints()
+        if Setting("percentPosition") == "inside" then
+            plate.percent:SetPoint("RIGHT", plate.health, "RIGHT", -3, 0)
+        else
+            plate.percent:SetPoint("LEFT", plate.health, "RIGHT", 4, 0)
+        end
+        plate.percent:SetShown(Setting("showPercent") ~= false)
+
+        Widget:SetFont(plate.threatText, ns.Media:SnapSize(math.max(8, nameSize - 1)), "pixel", ns.Media.fontFlags, true)
+        plate.threatText:ClearAllPoints()
+        plate.threatText:SetPoint("RIGHT", plate, "LEFT", -5, 0)
+
+        -- The name stops where the level starts, so a long name never runs under it.
+        plate.name:ClearAllPoints()
+        plate.level:ClearAllPoints()
+        plate.name:SetPoint("BOTTOMLEFT", plate, "TOPLEFT", 0, TEXT_GAP)
+        plate.level:SetPoint("BOTTOMRIGHT", plate, "TOPRIGHT", 0, TEXT_GAP)
+        plate.name:SetPoint("RIGHT", plate.level, "LEFT", -4, 0)
+        plate.raidIcon:ClearAllPoints()
+        plate.raidIcon:SetPoint("BOTTOMLEFT", plate, "TOPRIGHT", 4, TEXT_GAP)
+    end
 
     plate.cast:SetSize(width, castHeight)
     Widget:SyncBarFill(plate.cast.fill, castHeight - BORDER * 2)
-    plate.cast.icon:SetSize(castHeight - BORDER * 2, castHeight - BORDER * 2)
+    plate.cast.icon:SetSize(iconSize, iconSize)
+    plate.cast.icon:ClearAllPoints()
+    plate.cast.icon:SetPoint("RIGHT", plate.cast, "LEFT", -4, 0)
+    plate.cast.text:ClearAllPoints()
+    plate.cast.text:SetPoint("LEFT", plate.cast, "LEFT", 3, 0)
+    plate.cast.text:SetPoint("RIGHT", plate.cast.isYou, "LEFT", -3, 0)
+    plate.cast.flashText:ClearAllPoints()
+    plate.cast.flashText:SetPoint("LEFT", plate.cast, "LEFT", 3, 0)
+    plate.cast.flashText:SetPoint("RIGHT", plate.cast.isYou, "LEFT", -3, 0)
     -- 火花/盾徽随重排同步：火花按物理像素定尺寸并钉回起点，盾徽按图标比例。
     local mult = ns.Media:Mult() or 1
     plate.cast.spark:SetSize(6 * mult, 3 * mult)
@@ -727,19 +1046,16 @@ local function Layout(plate)
     repaintSpark(plate.cast.spark.fill)
     plate.cast.spark:ClearAllPoints()
     plate.cast.spark:SetPoint("TOP", plate.cast, "BOTTOMLEFT", BORDER, 1)
-    plate.cast.shield:SetSize((castHeight - BORDER * 2) * 0.7, (castHeight - BORDER * 2) * 0.7)
+    plate.cast.shield:SetSize(iconSize * 0.6, iconSize * 0.6)
+    plate.cast.shield:ClearAllPoints()
+    plate.cast.shield:SetPoint("BOTTOMRIGHT", plate.cast.icon, "BOTTOMRIGHT", 2, -2)
     plate.cast:Hide()
 
-    -- The name stops where the level starts, so a long name never runs under it.
-    plate.name:ClearAllPoints()
-    plate.level:ClearAllPoints()
-    plate.name:SetPoint("BOTTOMLEFT", plate, "TOPLEFT", 0, TEXT_GAP)
-    plate.level:SetPoint("BOTTOMRIGHT", plate, "TOPRIGHT", 0, TEXT_GAP)
-    plate.name:SetPoint("RIGHT", plate.level, "LEFT", -4, 0)
     -- 上面那记 SetFont 把名字框的字号打回基准档，UpdateText 里 FitText 缩档的结果随之失效：
-    -- 必须让排版缓存判据作废，否则下一次 UpdateText 认为"什么都没变"就跳过，
-    -- 长名字会以基准字号溢出（而不是按规则缩字号）。level 的文字 SetFont 不会清，判据留着。
+    -- 必须让排版缓存判据作废，否则下一次 UpdateText 认为"什么都没变"就跳过。
     plate.fitName, plate.fitLevel, plate.fitMaxW, plate.fitSize = nil, nil, nil, nil
+    plate.levelR, plate.levelG, plate.levelB = nil, nil, nil
+    plate.borderR, plate.borderG, plate.borderB = nil, nil, nil
     if SyncPlateAuraLayout then SyncPlateAuraLayout(plate) end
 end
 
@@ -913,11 +1229,37 @@ end
 --- 游戏自己会在下一次 SetUnit / 更新时跑 ApplyFrameOptions 补齐。
 --- @param base Blizzard's nameplate base frame
 --- @param plate our plate frame that borrowed `base`'s unit frame (may be nil)
+-- SetStackingBoundsFrame（快照标记「允许污染代码传机密」，只调方法不写字段）：告诉客户端按我们画出的
+-- 血条框做多牌堆叠，而不是按放大后的命中外框（或纯名模式的隐形高框）撑开间距。交还牌体时传 nil 还原。
+local function ReleasePlateStackingBounds(plate)
+    if not plate or not plate._stackingOn then return end
+    local base = plate.base
+    if base and type(base.SetStackingBoundsFrame) == "function" then
+        pcall(base.SetStackingBoundsFrame, base, nil)
+    end
+    plate._stackingOn = nil
+end
+
+local function SyncPlateStackingBounds(plate)
+    if not plate then return end
+    local base = plate.base
+    local on = Setting("stackingFit") ~= false and plate.blizzardHidden == true and plate.unit ~= nil
+        and base and type(base.SetStackingBoundsFrame) == "function"
+    if on then
+        if not plate._stackingOn then
+            if pcall(base.SetStackingBoundsFrame, base, plate) then plate._stackingOn = true end
+        end
+    else
+        ReleasePlateStackingBounds(plate)
+    end
+end
+
 local function RestoreBlizzardPlate(base, plate)
     local uf = BlizzardUnitFrame(base)
     local restored = RestoreNativeBase(base)
     if uf and not InCombat() then pcall(uf.Show, uf) end
     if plate then
+        ReleasePlateStackingBounds(plate)
         plate.blizzardHidden = nil
         plate.blizzardUF = nil
         plate.blizzardAlpha = nil
@@ -1084,7 +1426,7 @@ end
 local function UpdateCast(plate)
     local unit = plate.unit
     if not plate.cast then return end
-    if Setting("showCast") == false or not unit then return HideCast(plate) end
+    if Setting("showCast") == false or not unit or plate.nameOnly then return HideCast(plate) end
 
     local name, texture, startMS, endMS, notInterruptible = CastInfo(false, unit)
     local channel = false
@@ -1252,32 +1594,42 @@ end
 local function UpdateText(plate)
     local unit = plate.unit
 
-    -- 名字与 "Lv???" 共享一行左右分列：先定 level 段，名字的可用宽要避开它。
-    local parts = {}
-    if Setting("showLevel") ~= false then
+    -- 名字与级别段共享一行：先写 level 段，名字的可用宽再按最新 level 文本量宽避让。
+    -- 标签格式：`60` / `60 精英` / `62 稀有精英` / `?? 首领`（去掉冗余 Lv 前缀，窄牌也放得下）。
+    local levelText = ""
+    local tier
+    if Setting("showLevel") ~= false and not plate.nameOnly then
         local level = Secrets.Number(Query(UnitLevel, unit))
-        if level and level > 0 then
-            parts[#parts + 1] = "Lv" .. level
-        elseif level == -1 then
-            parts[#parts + 1] = "??"
-        end
-
-        local classification = Query(UnitClassification, unit)
-        if type(classification) == "string" and not Secrets.IsSecret(classification) then
-            local mark = CLASSIFICATION_MARK[classification]
-            if mark then parts[#parts + 1] = mark end
+        tier = ClassTierFor(unit, level)
+        local lvStr = (level and level > 0) and tostring(level) or (level == -1 and "??" or "")
+        if lvStr ~= "" and tier then
+            levelText = lvStr .. " " .. tier.tag
+        elseif lvStr ~= "" then
+            levelText = lvStr
+        elseif tier then
+            levelText = tier.tag
         end
     end
-    local levelText = table.concat(parts, " ")
-    -- 写入守卫：level 段只在真变了的时候写。UpdatePlate 是每块牌子 UNIT_HEALTH 的处理函数，
-    -- 等级/阶级符号跟血量无关 —— 只在单位 / 等级变化时重写，不必每次跳血都写这个 FontString。
     if plate.levelText ~= levelText then
         plate.levelText = levelText
         plate.level:SetText(levelText)
     end
+    do
+        local lr, lg, lb
+        if tier then
+            lr, lg, lb = tier.r, tier.g, tier.b
+        else
+            lr, lg, lb = Color:GetNeutral()
+        end
+        if type(lr) == "number" and not Secrets.IsSecret(lr)
+            and (plate.levelR ~= lr or plate.levelG ~= lg or plate.levelB ~= lb) then
+            plate.levelR, plate.levelG, plate.levelB = lr, lg, lb
+            plate.level:SetTextColor(lr, lg, lb, 1)
+        end
+    end
 
     -- 「名称截断长度」：明文名字超过 N 字按 UTF-8 边界截前 N 字；机密名不能比较/截取，
-    -- 原样交给 FitText 的"不测不缩"分支。名字仍最多占牌子总宽 70%，截断后依旧缩字号。
+    -- 原样交给 FitText 的"不测不缩"分支。名字仍最多占牌子总宽 75%，截断后依旧缩字号。
     local name = Query(UnitName, unit)
     local nameLimit = tonumber(Setting("nameLength"))
     if type(name) == "string" and not Secrets.IsSecret(name) and nameLimit then
@@ -1286,9 +1638,9 @@ local function UpdateText(plate)
     local nameSize = ns.Media:SnapSize(Setting("nameSize"))
     local namePlain = (type(name) == "string" and not Secrets.IsSecret(name)) and name or nil
 
-    local W = PlateWidth()
-    local maxWidth = W * 0.70
-    if namePlain then
+    local W = plate.barWidth or PlateWidth()
+    local maxWidth = plate.nameOnly and W or (W * 0.75)
+    if namePlain and not plate.nameOnly and levelText ~= "" then
         local levelW = plate.level:GetStringWidth()
         -- 宽度读回来也可能成机密（与 Widget:FitText 头部同一课：锚在机密几何上时
         -- GetStringWidth 会变机密）—— 对机密宽度比大小就是被拦调用。
@@ -1297,10 +1649,7 @@ local function UpdateText(plate)
         end
     end
 
-    -- 排版判据全等就跳过整段测量：Widget:FitText 里是 SetFont + SetText + GetStringWidth，
-    -- 外加最坏 12 档的"缩一号再量一次"循环（Utils/Widget.lua:1269-1278）。副本里一次
-    -- 伤害跳字 = 一块牌子最多 13 次字体测量，而名字/等级/宽度一个都没变。
-    -- 名字**颜色**不在这段里（它跟血量百分比曲线走，见下），所以仍然每次都刷。
+    -- 排版判据全等就跳过整段测量：Widget:FitText 里是 SetFont + SetText + GetStringWidth。
     local cacheable = namePlain ~= nil
         and type(maxWidth) == "number" and not Secrets.IsSecret(maxWidth)
         and type(nameSize) == "number" and not Secrets.IsSecret(nameSize)
@@ -1315,10 +1664,10 @@ local function UpdateText(plate)
         end
         Widget:FitText(plate.name, type(name) == "string" and name or "", maxWidth, nameSize, nil, 6)
     end
-    -- B5：名字颜色 = 血量百分比曲线（满血绿 → 半血黄 → 低血红）。曲线在加载期建好，
-    -- UnitHealthPercent 返回的是**已求值的颜色对象**（不做算术、机密期也算得出来），
-    -- 直接把 RGB 交给 SetTextColor（NDui 同款机制）。
-    if healthCurve and type(UnitHealthPercent) == "function" then
+
+    -- 名字颜色：默认 reaction（玩家职业色 / NPC 反应色）或 white；选 "health" 时才走血量百分比曲线
+    -- （Color 对象 col:GetRGB()，与旧路径同一机制，缓存 RGB 判等字符串保留供离线探针核对）。
+    if Setting("nameColorMode") == "health" and healthCurve and type(UnitHealthPercent) == "function" then
         local okP, col = pcall(UnitHealthPercent, unit, true, healthCurve)
         if okP and col then
             local okR, r, g, b = pcall(col.GetRGB, col)
@@ -1329,10 +1678,15 @@ local function UpdateText(plate)
                     plate.name:SetTextColor(r, g, b)
                 end
             elseif okR then
-                -- 不缓存机密/不可读色值；客户端可能在后续安全窗口给出可写的结果。
                 plate.nameR, plate.nameG, plate.nameB = nil, nil, nil
                 plate.name:SetTextColor(r, g, b)
             end
+        end
+    else
+        local r, g, b = NameColorFor(unit)
+        if r and (plate.nameR ~= r or plate.nameG ~= g or plate.nameB ~= b) then
+            plate.nameR, plate.nameG, plate.nameB = r, g, b
+            plate.name:SetTextColor(r, g, b, 1)
         end
     end
 end
@@ -1363,11 +1717,25 @@ local function UpdateBorder(plate)
     end
     plate.isTarget = isTarget
 
-    local scale = isTarget and TARGET_SCALE or 1
-    if plate.targetScale ~= scale then
-        plate.targetScale = scale
-        plate:SetScale(scale)
+    -- 当前目标：金色描边 + 可选左右三角标 + 几何放大（scale 变时重排宽高，不动 SetScale）。
+    local factor = 1
+    if isTarget then
+        factor = tonumber(Setting("targetScale")) or 1.1
+        if factor < 1 then factor = 1 end
     end
+    if plate.targetScale ~= factor then
+        plate.targetScale = factor
+        if plate.unit then
+            -- Layout 会隐藏施法条并把字号重置回基准档（PLAYER_TARGET_CHANGED 只调 UpdateBorder，
+            -- 不走 UpdatePlate 尾部流程），这里立即补文字与施法条状态，避免切目标瞬间读条消失。
+            Layout(plate)
+            UpdateText(plate)
+            UpdateCast(plate)
+        end
+    end
+    local showIndicator = isTarget and Setting("showTargetIndicator") ~= false and not plate.nameOnly
+    if plate.targetLeft then plate.targetLeft:SetShown(showIndicator) end
+    if plate.targetRight then plate.targetRight:SetShown(showIndicator) end
 
     -- 仇恨状态：UnitThreatSituation 受限时返回机密值。**机密就保留上一次的判定**
     -- （AGENTS：受限时保留上次状态）—— 若走 Secrets.Number，机密时拿到 nil、status 变 nil，
@@ -1389,13 +1757,14 @@ local function UpdateBorder(plate)
     plate.threatStatus = status
     plate.threatKnown = threatKnown
 
-    -- 仇恨百分比：明文/机密都交给 SetFormattedText，Lua 只做值级守卫与显隐。
+        -- 仇恨百分比：独立开关 showThreatText，紧凑 "%" 放在血条左外侧，不与百分比/吸收条争位置。
     if plate.threatText then
-        local show = Setting("showThreat") ~= false and threatKnown
+        local show = Setting("showThreat") ~= false and Setting("showThreatText") == true
+            and threatKnown and not plate.nameOnly
             and type(UnitThreatPercentageOfLead) == "function"
         if show then
             local okPct, pct = pcall(UnitThreatPercentageOfLead, "player", unit)
-            if not okPct or not FormatSecretNumber(plate.threatText, "威胁 %.0f%%", pct) then
+            if not okPct or not FormatSecretNumber(plate.threatText, "%.0f%%", pct) then
                 show = false
             end
         end
@@ -1417,6 +1786,15 @@ local function UpdateBorder(plate)
         r, g, b = 1.00, 0.72, 0.20
     elseif isTarget then
         r, g, b = TARGET_GOLD[1], TARGET_GOLD[2], TARGET_GOLD[3]
+    end
+
+    -- 友方纯名模式只画名字，不画血条外框。
+    if plate.nameOnly then
+        if plate.borderR ~= 0 then
+            plate.borderR, plate.borderG, plate.borderB = 0, 0, 0
+            Widget:BorderColor(plate, 0, 0, 0, 0)
+        end
+        return
     end
 
     if plate.borderR ~= r or plate.borderG ~= g or plate.borderB ~= b then
@@ -1591,6 +1969,32 @@ local function SetPlateAuraEnabled(container, enabled)
     return pcall(container.SetEnabled, container, enabled and true or false)
 end
 
+--- showAuras / 纯名模式统一走这里（幂等）：保持 Show、用 SetEnabled + alpha 控停更与可见，
+--- 遵守文件头「出生后不用 Hide 切显示开关（引擎会停更）」的实机约束；只在状态变化时写一次。
+local function SyncPlateAuraVisibility(plate)
+    if not plate then return end
+    local container = plate.auraContainer
+    local on = container ~= nil and M.active and Setting("showAuras") ~= false
+        and not plate.nameOnly and plate.unit ~= nil
+    if on and plate.auraContainerOn == true then return end
+    if not on and plate.auraContainerOn == false and plate.auraContainerZeroed == true then return end
+    plate.auraContainerOn = on
+    if on then
+        if SetPlateAuraEnabled(container, true) then
+            pcall(container.SetAlpha, container, 1)
+            pcall(container.Show, container)
+            pcall(container.UpdateAllAuras, container)
+            plate.auraContainerZeroed = nil
+        end
+    else
+        SetPlateAuraEnabled(container, false)
+        -- 保持 Show（引擎容器 Hide 后可能停更）；alpha 0 让它不可见不占点击。
+        if container then pcall(container.Show, container) end
+        if container then pcall(container.SetAlpha, container, 0) end
+        plate.auraContainerZeroed = true
+    end
+end
+
 local function DiscardPlateAuraContainer(container)
     if type(container) ~= "table" then return end
     SetPlateAuraEnabled(container, false)
@@ -1701,10 +2105,14 @@ local function BindPlateAuras(plate)
     if not M.active or not plate or not plate.unit then return end
     local container = plate.auraContainer
     if not container then
+        if Setting("showAuras") == false then return end
         -- 时长染色曲线必须由**非安全调用方**先建好；机密窗口只创建容器，不创建曲线。
         if not InCombat() and type(ns.PrepareAuraStyle) == "function" then pcall(ns.PrepareAuraStyle) end
         container = CreatePlateAuraContainer(plate)
         if not container then return end
+    elseif Setting("showAuras") == false or plate.nameOnly then
+        SyncPlateAuraVisibility(plate)
+        return
     elseif not SetPlateAuraEnabled(container, true) then
         -- 只恢复仍存活的原容器；恢复失败不重建替代品。
         pcall(container.Hide, container)
@@ -1713,6 +2121,9 @@ local function BindPlateAuras(plate)
     pcall(container.SetUnit, container, plate.unit)
     pcall(container.UpdateAllAuras, container)
     pcall(container.Show, container)
+    plate.auraContainerOn = true
+    plate.auraContainerZeroed = nil
+    pcall(container.SetAlpha, container, 1)
 end
 
 --- 焦点 / 悬停高亮：覆盖层只在第一次需要时创建，之后只切颜色和显隐。
@@ -1731,6 +2142,10 @@ end
 
 local function SyncPlateOverlay(plate)
     if not plate or not plate.unit then return end
+    if plate.nameOnly then
+        if plate.stateOverlay then plate.stateOverlay:Hide() end
+        return
+    end
     local focused = Secrets.Bool(Query(UnitIsUnit, plate.unit, "focus"), false)
     local hovered = plate.hovering == true
     if not focused and not hovered then
@@ -1761,6 +2176,7 @@ end
 local function UpdatePlate(plate)
     local unit = plate.unit
     if not unit or not Secrets.Bool(Query(UnitExists, unit), false) then
+        ReleasePlateStackingBounds(plate)
         plate:Hide()
         return false
     end
@@ -1772,6 +2188,11 @@ local function UpdatePlate(plate)
         if plate.blizzardHidden then
             RestoreBlizzardPlate(plate.base, plate)
             M:SyncGuard()
+        end
+        ReleasePlateStackingBounds(plate)
+        if plate.auraContainer and plate.auraContainerOn ~= false then
+            SetPlateAuraEnabled(plate.auraContainer, false)
+            plate.auraContainerOn = false
         end
         plate:Hide()
         HideCast(plate)
@@ -1790,6 +2211,7 @@ local function UpdatePlate(plate)
     -- 我们左上猎人标记）。拿不到暴雪 UnitFrame 就无法压暗，两块会叠在屏幕上；
     -- 此时宁可退回暴雪原生那一块。
     if not plate.blizzardHidden then
+        ReleasePlateStackingBounds(plate)
         plate:Hide()
         HideCast(plate)
         return false
@@ -1800,7 +2222,9 @@ local function UpdatePlate(plate)
         plate.layoutDirty = nil
     end
 
+    SyncPlateAuraVisibility(plate)
     plate:Show()
+    SyncPlateStackingBounds(plate)
     UpdateHealth(plate)
     UpdateAbsorb(plate)
     UpdateText(plate)
@@ -1824,6 +2248,7 @@ end
 local PLATE_EVENTS = {
     UNIT_HEALTH = true, UNIT_MAXHEALTH = true,
     UNIT_NAME_UPDATE = true, UNIT_LEVEL = true,
+    UNIT_CLASSIFICATION_CHANGED = true,
     UNIT_FACTION = true, UNIT_CONNECTION = true,
 }
 
@@ -1842,7 +2267,7 @@ local CAST_EVENTS = {
 local UNIT_EVENTS = {
     "UNIT_AURA",
     "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_ABSORB_AMOUNT_CHANGED",
-    "UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_FACTION", "UNIT_CONNECTION",
+    "UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_CLASSIFICATION_CHANGED", "UNIT_FACTION", "UNIT_CONNECTION",
     "UNIT_THREAT_SITUATION_UPDATE", "UNIT_THREAT_LIST_UPDATE",
     "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_FAILED",
     "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_DELAYED",
@@ -1928,9 +2353,12 @@ local function Added(unit)
     end
 
     plate.unit = unit
-    if Setting("showAuras") ~= false then BindPlateAuras(plate) end
+    plate.auraContainerOn = nil
+    plate.auraContainerZeroed = nil
+    plate.layoutDirty = true
+    if Setting("showAuras") ~= false or plate.auraContainer then BindPlateAuras(plate) end
     plate:ClearAllPoints()
-    plate:SetPoint("CENTER", base, "CENTER", 0, 0)
+    plate:SetPoint("CENTER", base, "CENTER", 0, tonumber(Setting("barOffsetY")) or 0)
     plate:SetFrameLevel(base:GetFrameLevel() + 1)
     -- 同一个 base 会被池子换给另一个单位：目标判定/缩放/仇恨色从头来，别继承上一只的。
     plate.isTarget = nil
@@ -1938,6 +2366,8 @@ local function Added(unit)
     plate.threatStatus = nil
     plate.borderR, plate.borderG, plate.borderB = nil, nil, nil
     plate.nameR, plate.nameG, plate.nameB = nil, nil, nil
+    plate.levelR, plate.levelG, plate.levelB = nil, nil, nil
+    plate.levelText = nil
     plate.hovering = false
     if plate.stateOverlay then plate.stateOverlay:Hide() end
     plate.threatKnown = nil
@@ -1960,8 +2390,12 @@ local function Removed(unit)
 
     -- 原生 UnitFrame 马上要回池；先恢复我们压过的节点，失败则留下 pending 账由守卫重试。
     if plate.blizzardHidden and plate.base then RestoreBlizzardPlate(plate.base, plate) end
+    ReleasePlateStackingBounds(plate)
     plates[unit] = nil
     plate.unit = nil
+    SyncPlateAuraVisibility(plate) -- 单位离场即停引擎光环刷新，别让它在隐藏框上继续跑旧单位
+    plate.auraContainerOn = nil
+    plate.auraContainerZeroed = nil
     plate:UnregisterAllEvents()
     -- HideCast 一并清掉施法状态与 B1-B4 新增键（spark/shield/flashText 随框隐藏），
     -- plate 被池子换给下一只单位时不带残留。
@@ -2062,16 +2496,10 @@ function M:Apply()
         if plate.blizzardHidden and plate.base then
             RestoreBlizzardPlate(plate.base, plate)
         end
-        -- 光环开关改了就当场落地：关 = 连容器一起藏（不销毁），开 = 重绑并显示。
-        if plate.auraContainer then
-            if Setting("showAuras") ~= false then
-                BindPlateAuras(plate)
-            else
-                SetPlateAuraEnabled(plate.auraContainer, false)
-                pcall(plate.auraContainer.Hide, plate.auraContainer)
-            end
-        elseif Setting("showAuras") ~= false and plate.unit then
+        if Setting("showAuras") ~= false and plate.unit then
             BindPlateAuras(plate)
+        else
+            SyncPlateAuraVisibility(plate)
         end
     end
 
@@ -2138,6 +2566,10 @@ local PROBED = {
     "C_NamePlate.GetNamePlateForUnit",
     "C_NamePlate.GetNamePlateSize",
     "C_NamePlate.SetNamePlateSize",
+    "C_NamePlateManager.GetNamePlateHitTestInsets",
+    "C_NamePlateManager.SetNamePlateHitTestInsets",
+    "C_CreatureInfo.GetCreatureTypeIDs",
+    "C_CreatureInfo.GetCreatureTypeInfo",
     "C_CVar.GetCVarInfo",
     "NamePlateDriverFrame",
     "NamePlateDriverFrame.UpdateNamePlateOptions",
@@ -2562,6 +2994,26 @@ function M:HandleCommand(rest)
         return true
     end
 
+    -- `/mui nameplates hitbox`：打印当前点击外框与敌方/友方 insets 实读值，核对点击范围是否按预期内缩。
+    if sub:find("^hitbox") then
+        local w, h, l, r, t, b, topY, bottomY = ComputeHitbox()
+        ns:Print(string.format("姓名板点击范围：模式 %s · 外框 %.1f×%.1f · 内缩 L/R=%.1f T=%.1f B=%.1f · 命中纵向 [%+.1f, %+.1f]（相对牌中心）",
+            tostring(Setting("hitboxMode") or "name"), w, h, l, r, t, b, bottomY, topY))
+        ns:Print(string.format("  forcePlateSize=%s · friendlyClickThrough=%s · barOffsetY=%s",
+            tostring(Setting("forcePlateSize")), tostring(Setting("friendlyClickThrough")),
+            tostring(Setting("barOffsetY") or 0)))
+        local enum = _G.Enum and _G.Enum.NamePlateType
+        if enum then
+            for label, tp in pairs({ ["敌方"] = enum.Enemy, ["友方"] = enum.Friendly }) do
+                local got = HitInsets(tp)
+                if got then
+                    ns:Print(string.format("  实读 %s insets：L=%.1f R=%.1f T=%.1f B=%.1f", label, got[1], got[2], got[3], got[4]))
+                end
+            end
+        end
+        return true
+    end
+
     if sub ~= "diagnose" and sub ~= "diag" and sub ~= "probe" then return false end
 
     -- 同一本账：确认 + 打印交给 `Skin:Verify`，`/mui skins diagnose` 才会一起带上这些名字。
@@ -2570,7 +3022,7 @@ function M:HandleCommand(rest)
         ns:Print(string.format("%d 个缺失：全部已按特性探测跳过，不会报错；"
             .. "`NamePlateDriverFrame` 缺失时点击区仍会在设置/区域变化时重设。", missing))
     end
-    ns:Print("  另：|cffffd100/mui nameplates probe cvar|r 读那 8 个 CVar 的可写性与写入判决账。")
+    ns:Print("  另：|cffffd100/mui nameplates probe cvar|r 读托管 CVar 的可写性与写入判决账；|cffffd100/mui nameplates hitbox|r 看点击框实读。")
     return true
 end
 

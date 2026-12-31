@@ -718,6 +718,26 @@ local function StringWidth(fs)
     return Secrets.Number(w) or 0
 end
 
+-- 目标框级别标签（Andromeda 同款首领判定：worldboss 或骷髅级 level==-1 都算首领，
+-- 解决无限服副本首领 classification 返回 elite + level -1 被只写成普通等级的问题）。
+-- 文案格式：普通 lv60；精英 lv62+；稀有 lv61R；稀有精英 lv63+R；首领 lv63+B / 骷髅级 lv??+B。
+local UF_CLASS_TIERS = {
+    elite     = { suffix = "+",  r = 1.00, g = 0.80, b = 0.24 },
+    rare      = { suffix = "R",  r = 0.38, g = 0.78, b = 1.00 },
+    rareelite = { suffix = "+R", r = 1.00, g = 0.64, b = 0.22 },
+    boss      = { suffix = "+B", r = 1.00, g = 0.32, b = 0.26 },
+}
+
+local function LevelTierFor(unit, level)
+    local ok, classification = pcall(UnitClassification, unit)
+    if ok and type(classification) == "string" and not Secrets.IsSecret(classification) then
+        if classification == "worldboss" or level == -1 then return UF_CLASS_TIERS.boss end
+        return UF_CLASS_TIERS[classification]
+    end
+    if level == -1 then return UF_CLASS_TIERS.boss end
+    return nil
+end
+
 local function UpdateName(frame)
     local unit = frame.unit
     if not UnitExists(unit) then return end
@@ -753,6 +773,41 @@ local function UpdateName(frame)
             classFile = class
         end
     end
+    -- 先写等级 + 阶级后缀、再量 levelW 排名字：旧版先 StringWidth(level) 后才 SetText 新等级，
+    -- 切到精英/首领目标的首拍会用上一只的窄宽量名字，标签变长后与名字/百分比重叠。
+    local levelFs = frame.level
+    if levelFs then
+        local level = Secrets.Number(UnitLevel(unit))
+        local tier = LevelTierFor(unit, level)
+        local lvLabel
+        if level and level > 0 then
+            lvLabel = "lv" .. level
+        elseif level == -1 then
+            lvLabel = "lv??"
+        else
+            lvLabel = ""
+        end
+        if lvLabel ~= "" and tier then
+            lvLabel = lvLabel .. tier.suffix
+        end
+        local ffd = GetFFD(frame)
+        if ffd.levelLabel ~= lvLabel then
+            ffd.levelLabel = lvLabel
+            levelFs:SetText(lvLabel)
+        end
+        local lr, lg, lb
+        if tier then
+            lr, lg, lb = tier.r, tier.g, tier.b
+        else
+            lr, lg, lb = Color:GetNeutral()
+        end
+        if type(lr) == "number" and not Secrets.IsSecret(lr)
+            and (ffd.levelR ~= lr or ffd.levelG ~= lg or ffd.levelB ~= lb) then
+            ffd.levelR, ffd.levelG, ffd.levelB = lr, lg, lb
+            levelFs:SetTextColor(lr, lg, lb, 1)
+        end
+    end
+
     -- 规则：名字最多占框宽 70%，超长先用官方 API 缩写，仍超宽才缩字号（Widget:FitText 的 preferAbbrev）；
     -- frame.nameCap 仍由布局登记但不再读。名字与 level / 血量文字同占框顶那行左右分列：这两段占的宽不够留 30% 时再收。
     -- 机密串交给 SetTextToFit 的允许机密分支（不测宽不缩字）。
@@ -777,18 +832,6 @@ local function UpdateName(frame)
         end
     end
     nameText:SetTextColor(r, g, b, 1)
-
-    local levelText = frame.level
-    if levelText then
-        local level = Secrets.Number(UnitLevel(unit))
-        if level and level > 0 then
-            levelText:SetText("Lv" .. level)
-        elseif level == -1 then
-            levelText:SetText("??")
-        else
-            levelText:SetText("")
-        end
-    end
 end
 
 local function UpdateHealthBar(frame)
@@ -1401,6 +1444,8 @@ function M:Apply()
         -- B1 刻度线开关：只 Show / Hide 既有刻度（几何沿用建条时存下的配置数字，零帧几何读取；
         -- 刻度是 region 不是 frame，region 的显隐不受战斗受限窗口管）。
         if frame.health then Widget:BarTicks(frame.health) end
+        -- 施法条样式 / 条高 / 倒计时开关：重摆我们自己的普通子框后由下方 UpdateAll 重刷状态，免 /reload。
+        if M.castbar and M.castbar.LayoutCastBar then M.castbar.LayoutCastBar(frame) end
     end
     -- 宠物框的"悬停 / 选中才显示"也在这里落地：配置面板改勾立刻生效，不用 /reload。
     ApplyPetHover(frames.pet, Shared("petHover") ~= false)
@@ -1437,6 +1482,8 @@ local UNIT_EVENTS = {
     UNIT_DISPLAYPOWER         = "power",
     UNIT_NAME_UPDATE          = "name",
     UNIT_CONNECTION           = "name",
+    UNIT_LEVEL                = "name",
+    UNIT_CLASSIFICATION_CHANGED = "name",
     UNIT_SPELLCAST_START      = "cast",
     UNIT_SPELLCAST_STOP       = "cast",
     UNIT_SPELLCAST_FAILED     = "cast",

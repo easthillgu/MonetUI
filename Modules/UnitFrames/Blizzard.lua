@@ -1,5 +1,6 @@
 -- Modules/UnitFrames/Blizzard.lua
--- 暴雪单位框/施法条的压制与归还：单位框只做可逆的 alpha/鼠标静音，绝不卸事件、Hide、写脚本；施法条走 ShowWatch。
+-- 暴雪单位框/施法条的压制与归还：单位框只做可逆的 alpha/鼠标静音，绝不卸事件、Hide、写脚本；
+-- 施法条走单位事件源头断流 / 目标框官方 showTargetCastbar CVar（见 HideBlizzardCastBars）。
 -- 状态一律存旁表；接口 M:SuppressBlizzard(enable) / M:HideBlizzardCastBars(enable)（Config 直调前者）。
 
 local ADDON_NAME, ns = ...
@@ -465,35 +466,106 @@ local CAST_BAR_FRAMES = {
     "TargetFrameSpellBar",
 }
 
---- 藏掉暴雪的施法条（幂等：暴雪自己会 Show 回来，所以钩一次 Show 按回去）。
+-- 施法开始类单位事件：退掉它们 + PLAYER_ENTERING_WORLD 后，`OnEvent` 收不到起手信号就不会调
+-- `HandleCastStart`（也就不会触发 `ApplyAlpha(1.0)` / `<Alpha>` 淡出动画把根透明度写回 1，纯 SetAlpha(0) 会闪的原因），
+-- 而 STOP / DELAYED 等其余事件照常送达，已在飞的读条仍由暴雪原生收尾。不改 unit 字段、不动脚本槽。
+local CAST_START_SPEC = {
+    events = { "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_EMPOWER_START" },
+    unit = "auto", -- 断流当下快照 frame.unit，恢复用 RegisterUnitEvent(ev, unit) 精确还原单位订阅
+}
+local TARGET_CAST_CVAR = "showTargetCastbar"
+local targetCastCVarOrig = nil -- 会话原值快照（只记一次），关开关 / 关模块按原值交还
+
+local function CastBarHasOnHide(frame)
+    if type(frame.GetScript) ~= "function" then return true end -- 读不到就保守不当 Hide 目标
+    local ok, fn = pcall(frame.GetScript, frame, "OnHide")
+    return not ok or fn ~= nil
+end
+
+--- 藏掉 / 归还暴雪施法条。
+--- 铁律：不 `SetScript`（旧实现开启时把原生 `OnShow` 顶成 `frame.Hide`、关闭又设成 `nil` 永久弄丢 `OnShow`，
+--- 而且开启写 `FFD.castHidden` 关闭却判 `Marked("castHidden")` 两个账本不一致，关闭根本没还回去）；
+--- 不挂 `ShowWatch`/`PollWatch`（内部 `InstallVisHook` 会给框装 OnShow/OnHide 钩子）；恢复时不主动调 `Show()`。
 function M:HideBlizzardCastBars(enable)
+    local requested = enable and true or false
+    local complete = true
+    local CVar = ns.CVar
+
     for _, name in ipairs(CAST_BAR_FRAMES) do
         local frame = _G[name]
         if frame then
-            if enable then
-                if not GetFFD(frame).castHidden then
-                    GetFFD(frame).castHidden = true
-                    if frame.SetScript then
-                        pcall(frame.SetScript, frame, "OnShow", frame.Hide)
+            local ffd = GetFFD(frame)
+            if name == "TargetFrameSpellBar" and CVar and CVar.Exists(TARGET_CAST_CVAR) then
+                -- 目标施法条优先走官方 CVar：写 `"0"` 后由暴雪自己的 `CVAR_UPDATE` 处理（`TargetSpellBarMixin:OnEvent`）
+                -- 设 `self.showCastbar = false` 并原生 `Hide()`，恢复时原生回调里按当前施法状态 `Show()`，零我方栈污染。
+                if requested then
+                    if not targetCastCVarOrig then
+                        local cur, known = CVar.Current(TARGET_CAST_CVAR)
+                        local text = known and CVar.Text(cur)
+                        if text then targetCastCVarOrig = text end
                     end
-                    -- 不用 hooksecurefunc(Show)（写方法槽 = 污染）：改用 ShowWatch 轮询"变显示了"再藏。
-                    if ns.Widget then
-                        Mark(frame, "castHook", true)
-                        ns.Widget:ShowWatch(frame, function(self)
-                            if Marked(self, "castHidden") then pcall(self.Hide, self) end
-                        end)
+                    if targetCastCVarOrig and CVar.Write(TARGET_CAST_CVAR, "0") then
+                        -- 若上一轮因写入受限走过单位事件兜底，这里把兜底撤干净，统一归 CVar 管
+                        if ffd.castHidden then
+                            Widget:RestoreFrameEvents(frame)
+                            pcall(frame.RegisterEvent, frame, "PLAYER_ENTERING_WORLD")
+                            ffd.castHidden = nil
+                        end
+                    elseif Widget and Widget.CutFrameEvents and Widget:CutFrameEvents(frame, CAST_START_SPEC) then
+                        pcall(frame.UnregisterEvent, frame, "PLAYER_ENTERING_WORLD")
+                        if not CastBarHasOnHide(frame) then pcall(frame.Hide, frame) end
+                        ffd.castHidden = true
+                    else
+                        complete = false
+                    end
+                else
+                    if targetCastCVarOrig then
+                        if CVar.Write(TARGET_CAST_CVAR, targetCastCVarOrig) then
+                            targetCastCVarOrig = nil
+                        else
+                            complete = false
+                        end
+                    end
+                    if ffd.castHidden then
+                        Widget:RestoreFrameEvents(frame)
+                        pcall(frame.RegisterEvent, frame, "PLAYER_ENTERING_WORLD")
+                        ffd.castHidden = nil
                     end
                 end
-                pcall(frame.Hide, frame)
-            elseif Marked(frame, "castHidden") then
-                Mark(frame, "castHidden", nil)
-                if frame.SetScript then
-                    pcall(frame.SetScript, frame, "OnShow", nil)
+            elseif Widget and Widget.CutFrameEvents then
+                if requested then
+                    if Widget:CutFrameEvents(frame, CAST_START_SPEC) then
+                        pcall(frame.UnregisterEvent, frame, "PLAYER_ENTERING_WORLD")
+                        if not CastBarHasOnHide(frame) then pcall(frame.Hide, frame) end
+                        ffd.castHidden = true
+                    else
+                        complete = false
+                    end
+                elseif ffd.castHidden then
+                    if Widget:RestoreFrameEvents(frame) then
+                        pcall(frame.RegisterEvent, frame, "PLAYER_ENTERING_WORLD")
+                    end
+                    ffd.castHidden = nil
                 end
-                pcall(frame.Show, frame)
+            else
+                complete = false
             end
         end
     end
+
+    -- 受限/保护拦截下没做完的留到脱战补做（AfterCombat 重跑的是幂等逻辑，不会叠订阅或回调）。
+    local blocked = false
+    if type(ns.CanRunProtectedWork) == "function" then
+        blocked = not ns:CanRunProtectedWork()
+    elseif type(ns.IsRestricted) == "function" then
+        blocked = ns:IsRestricted()
+    end
+    if not complete and blocked and type(ns.AfterCombat) == "function" then
+        ns:AfterCombat("unitframes-hide-castbars", function()
+            return M:HideBlizzardCastBars(requested)
+        end)
+    end
+    return complete
 end
 
 -- 暴雪旧团队面板 Blizzard_RaidUI（LoD）的 RaidGroupButton1..40 继承了 SecureUnitButtonTemplate，

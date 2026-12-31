@@ -129,6 +129,8 @@ local BUTTONS = {
     { key = "hideDifficulty",  label = "难度",     paths = { "MiniMapInstanceDifficulty", "GuildInstanceDifficulty",
                                                             "MinimapCluster.InstanceDifficulty" } },
     { key = "hideCrafting",    label = "制造订单", paths = { "MinimapCluster.IndicatorFrame.CraftingOrderFrame", "MiniMapCraftingOrderFrame" } },
+    -- hideLanding / hidePromo 除了 Hide 还走 CUT_SPECS 源头断流（断流成功不挂 ShowWatch），
+    -- 否则 Refresh / Garrison 事件会反复把按钮 Show 回来。
     { key = "hideLanding",     label = "着陆页",   paths = { "ExpansionLandingPageMinimapButton" } },
     { key = "hideCompartment", label = "插件收纳", paths = { "AddonCompartmentFrame" }, skipKey = "mapCompartment" },
     { key = "hidePromo",       label = "活动链接", paths = { "MinimapBackdrop.ExternalEventURLButton" } },
@@ -176,8 +178,35 @@ local function RememberObject(obj)
     original.objects[obj] = state
 end
 
+-- 源头断流清单（交给 Widget:CutFrameEvents / RestoreFrameEvents 通用原语执行；只退列出的订阅，不写按钮字段、不改方法槽）：
+-- · hidePromo（雷火活动链接 `MinimapBackdrop.ExternalEventURLButton`）：单靠 `Hide()` 会被
+--   `EXTERNAL_EVENT_URL_CHANGED` → `Refresh()` 拉起；12.1.7 还在 `EventRegistry` 登记了 `"Minimap.OnScaleUpdated"`
+--   → `UpdateTransform`（注册时捕获旧函数引用，事后 `btn.UpdateTransform = fn` 既注销不掉又污染按钮表）。
+--   forever 分支快照无 UpdateTransform 时，恢复端按方法存在性自动跳过回调重挂。
+-- · hideLanding（`ExpansionLandingPageMinimapButton`）：`OverlayChanged` 回调 → `OnOverlayChanged` → `RefreshButton()`
+--   是唯一重显入口，外加 `OnLoad` 登记的 12 个 Garrison 事件。切掉这两项即断根；4 个 pulse 回调由原生 `OnHide`/`OnShow`
+--   自行注销与重挂（恢复 `SetShown` 触发原生 `OnShow` 自动重挂），无需手工代管。
+local CUT_SPECS = {
+    hidePromo = {
+        events = { "EXTERNAL_EVENT_URL_CHANGED" },
+        registry = { { name = "Minimap.OnScaleUpdated", method = "UpdateTransform" } },
+    },
+    hideLanding = {
+        events = {
+            "GARRISON_SHOW_LANDING_PAGE", "GARRISON_HIDE_LANDING_PAGE",
+            "GARRISON_BUILDING_ACTIVATABLE", "GARRISON_BUILDING_ACTIVATED",
+            "GARRISON_ARCHITECT_OPENED", "GARRISON_MISSION_FINISHED",
+            "GARRISON_MISSION_NPC_OPENED", "GARRISON_SHIPYARD_NPC_OPENED",
+            "GARRISON_INVASION_AVAILABLE", "GARRISON_INVASION_UNAVAILABLE",
+            "SHIPMENT_UPDATE", "PLAYER_ENTERING_WORLD",
+        },
+        registry = { { name = "ExpansionLandingPage.OverlayChanged", method = "OnOverlayChanged" } },
+    },
+}
+
 --- 把一个对象按回套用皮肤之前的样子。
 local function RestoreObject(obj)
+    Widget:RestoreFrameEvents(obj)
     local state = original and original.objects[obj]
     if not state then return end
     -- 压 alpha 的条目连带收过鼠标（见 HideObject 的 alphaOnly 分支），还原时一并放开；
@@ -243,12 +272,18 @@ local function HideObject(obj, entry)
         -- 战斗中受保护按钮的 EnableMouse 会被拒，排到脱战补一次。
         if not Widget:Mute(obj, { depth = ALPHA_ONLY_MUTE_DEPTH }) then Queue("skin") end
     else
+        local cutSpec = CUT_SPECS[entry.key]
+        local cutOk = cutSpec and Widget:CutFrameEvents(obj, cutSpec) or false
         if InCombat() and obj.IsProtected and obj:IsProtected() then
             Queue("skin")
         else
             pcall(obj.Hide, obj)
         end
         pcall(obj.SetAlpha, obj, 0)
+        -- 断流成功说明重显源头已切掉，不再挂 ShowWatch（避免给按钮装 OnShow/OnHide 监听与 200ms 轮询闭包）；
+        -- 断流失败（如受限保护态）才退回 ShowWatch 兜底。
+        if not cutOk then HookShow(obj, entry) end
+        return
     end
     HookShow(obj, entry)
 end
@@ -919,6 +954,7 @@ function Restore()
     local function try(ok) if not ok then failed = true end end
 
     for obj, saved in pairs(state.objects) do
+        Widget:RestoreFrameEvents(obj)
         if saved.alpha ~= nil and obj.SetAlpha then try(pcall(obj.SetAlpha, obj, saved.alpha)) end
         if saved.shown ~= nil and obj.SetShown then try(pcall(obj.SetShown, obj, saved.shown)) end
     end

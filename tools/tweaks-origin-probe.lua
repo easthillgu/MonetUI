@@ -130,13 +130,16 @@ local function check(name, cond, extra)
     end
 end
 
-print("== 1) 首次打开：记原值 + 写目标值 ==")
+print("== 1) 显式打开（Apply）：记原值 + 写目标值；Initialize 不自动写 ==")
 Reset()
 DB.tweaks = { sharpen = true }
 DB.tweakOrigin = nil
 local M = Load()
 M:Initialize()
-check("CVar 被写成目标值 1", CVARS.ResampleAlwaysSharpen.value == "1", CVARS.ResampleAlwaysSharpen.value)
+check("非首次存档 Initialize 不自动写（保留玩家当前值 0）", CVARS.ResampleAlwaysSharpen.value == "0",
+    CVARS.ResampleAlwaysSharpen.value)
+M:Apply()
+check("Apply 后写成目标值 1", CVARS.ResampleAlwaysSharpen.value == "1", CVARS.ResampleAlwaysSharpen.value)
 check("原值 0 落进存档", DB.tweakOrigin and DB.tweakOrigin.ResampleAlwaysSharpen == "0",
     DB.tweakOrigin and tostring(DB.tweakOrigin.ResampleAlwaysSharpen))
 
@@ -160,7 +163,7 @@ Reset()
 DB.tweaks = { fewParticles = true }
 DB.tweakOrigin = nil
 local M4 = Load()
-M4:Initialize()
+M4:Apply()
 -- 目标值 60（2026-12-20 起；旧版是 0，会把地面范围法术效果整片灭掉），两个 CVar 一起写。
 check("粒子被写成 60（particleDensity + particleMTDensity）",
     CVARS.particleDensity.value == "60" and CVARS.particleMTDensity.value == "60",
@@ -180,7 +183,9 @@ DB.tweakOrigin = {}
 local M6 = Load()
 out = {}
 M6:Initialize()
-check("启动时点名了「开关关但值还留着」", table.concat(out, "\n"):find("还留在打开时的状态", 1, true) ~= nil)
+check("Initialize 不写值但 vision 诊断能点名「已关·值没还原」",
+    (function() out = {}; M6:Vision(); return table.concat(out, "\n"):find("已关·值没还原", 1, true) ~= nil end)(),
+    table.concat(out, " / "))
 local n = M6:RestoreToDefault()
 check("restore 写了至少 1 条", n >= 1, n)
 check("volumefog 被推回默认 1", CVARS.volumefog.value == "1", CVARS.volumefog.value)
@@ -210,6 +215,7 @@ DB.tweakOrigin = nil
 DB.tweakSeed = nil   -- 模拟本机制之前的老存档：版本 2 新增的 damageTextOnly 该被补上
 local M7 = Load()
 M7:Initialize()
+M7:Apply()   -- 非首次存档由显式 Apply / 首次播种写值
 check("sharpen 与 volumefog 都写成目标值",
     CVARS.ResampleAlwaysSharpen.value == "1" and CVARS.volumefog.value == "0",
     CVARS.ResampleAlwaysSharpen.value .. "/" .. CVARS.volumefog.value)
@@ -254,7 +260,7 @@ DB.tweaks = { damageTextOnly = true }
 DB.tweakOrigin = nil
 local M10 = Load()
 out = {}
-M10:Initialize()
+M10:Apply()
 local allOff, stillOn = true, ""
 for i = 1, #FCT do
     if CVARS[FCT[i]].value ~= "0" then
@@ -282,6 +288,18 @@ check("命令报出条数与落点", table.concat(out, "\n"):find("16 条 CVar",
 check("还原后账清空（16 条都不留）",
     DB.tweakOrigin[FCT[1]] == nil and DB.tweakOrigin[FCT[#FCT]] == nil,
     tostring(DB.tweakOrigin[FCT[1]]))
+
+print("== 10) 开关开着但玩家自己改了值：reload Initialize 不写回 ==")
+Reset()
+DB = { tweaks = { sharpen = true, noFog = false }, tweakSeed = 4, tweakOrigin = {} }
+local M11 = Load()
+M11:Apply()
+check("初始 Apply 写成 1", CVARS.ResampleAlwaysSharpen.value == "1")
+CVARS.ResampleAlwaysSharpen.value = "0"   -- 玩家在游戏里改回 0
+local M12 = Load()
+M12:Initialize()
+check("reload Initialize 不顶回玩家改的 0", CVARS.ResampleAlwaysSharpen.value == "0",
+    CVARS.ResampleAlwaysSharpen.value)
 
 print(fail == 0 and "\n全部通过" or ("\n失败 " .. fail .. " 项"))
 os.exit(fail == 0 and 0 or 1)

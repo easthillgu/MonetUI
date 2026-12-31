@@ -18,6 +18,9 @@ SimpleConfig:SetKeywords("unitFrames", {
     ["空槽（损失部分）"] = "空槽 损失 缺口 背景",
     ["颜色"] = "能量 怒气 法力 颜色",
     ["连击点（盗贼 / 德鲁伊）"] = "连击点 盗贼 德鲁伊 星",
+    ["施法条样式"] = "施法 进度条 Andromeda 融合 生命条 三角 火花 样式",
+    ["独立条高度"] = "施法 独立 高度 进度条 粗细",
+    ["显示施法倒计时"] = "施法 倒计时 时间 秒数 剩余",
     ["尺寸"] = "尺寸 大框架 一般框架 框架大小 宽度 条高",
 })
 
@@ -172,6 +175,24 @@ SimpleConfig:AddPage({ key = "unitFrames", title = "单位框架", build = funct
             end,
             apply = RefreshUnitFrames,
         }))
+
+    Group(content, row, "施法条")
+    MakeDropdown(content, row(T.dropH), "施法条样式", {
+        { value = "compact", text = "融合生命条（默认）" },
+        { value = "bar",     text = "独立进度条" },
+        { value = "spark",   text = "极简三角（旧版）" },
+    }, Bind("unitFrames.castStyle", { apply = RefreshUnitFrames }))
+
+    MakeDropdown(content, row(T.dropH), "独立条高度", {
+        { value = 12, text = "12 px" },
+        { value = 14, text = "14 px" },
+        { value = 16, text = "16 px" },
+        { value = 18, text = "18 px" },
+    }, Bind("unitFrames.castHeight", { apply = RefreshUnitFrames }))
+
+    MakeCheckbox(content, "显示施法倒计时", row(T.rowH),
+        Bind("unitFrames.castShowTime", { apply = RefreshUnitFrames }))
+    Hint(content, row, "融合生命条：进度半透明叠在血条上（可断蓝 / 不可断灰加盾徽），配法术图标与前沿亮线；独立条高度与倒计时只对独立进度条生效。")
 
     Group(content, row, "显示与行为")
 

@@ -84,6 +84,8 @@ local DEFAULTS = {
     },
     theme = {
         useMonetColor  = true,
+        -- 配色方案："monet" = 莫奈引擎/随区域；"andromeda" = 本地黑金固定预设（不进版本库）。
+        palette        = "monet",
         -- 最小对比控制值：血条「填充↔背景（世界 / 空槽）」的 CR 目标，也是 /mui colors 的判定线。
         -- 默认 1.4，越低越接近引擎原色；文字(4.5) / 边框(3.0) 另有固定可读线，不跟这条滑。
         minContrast    = 1.4,
@@ -183,6 +185,11 @@ local DEFAULTS = {
         classPower       = true,
         classPowerHeight = 3,
         classPowerGap    = 3,
+        -- 玩家 / 目标施法条（Modules/UnitFrames/CastBar.lua）：默认 Andromeda compact 融合生命条，
+        -- "bar" = 独立进度条，"spark" = 旧 6×3 极简三角；本地 Core 为 skip-worktree，提交批次须带上本段。
+        castStyle    = "compact",
+        castHeight   = 14,
+        castShowTime = true,
         -- petHover：宠物单位框只在"鼠标悬停"或"宠物被选中（当前目标/焦点）"时 alpha 1，
         -- 其余时间 alpha 0（帧仍是显示状态，靠 visibility 驱动决定有没有宠物，见 UnitFrames）。
         petHover = true,
@@ -304,6 +311,27 @@ local DEFAULTS = {
         classColor      = true,
         smooth          = true,
         forcePlateSize  = true,
+        -- 点击范围（EUI 同源：SetNamePlateSize 外框 + SetNamePlateHitTestInsets 非负内缩对齐血条）：
+        -- hitboxMode: "bar" 仅血条 / "name" 血条+名字 / "full" 血条+名字+施法条；widthScale 按血条宽比例外扩/收窄。
+        hitboxMode           = "name",
+        hitboxWidthScale     = 1,
+        hitboxPad            = 2,
+        friendlyClickThrough = false,
+        -- 显示区域 / 多牌间距 / 远处最低不透明度：仅非 secure CVar 写入，关闭或卸载模块时还原。
+        -- verticalSpacing / minPlateAlpha 为 0 表示「客户端默认」，不覆写该 CVar。
+        insideScreen         = true,
+        verticalSpacing      = 0,
+        minPlateAlpha        = 0,
+        barOffsetY           = 0,
+        stackingFit          = true,
+        -- 颜色与可读性：名字默认职业/阵营反应色（不再跟着血条变绿黄红盖掉职业色）；
+        -- 目标缩放走几何宽高（不用 SetScale，避免像素字体发虚与点击框错位）。
+        nameColorMode        = "reaction",
+        percentPosition      = "outside",
+        showThreatText       = false,
+        showTargetIndicator  = true,
+        targetScale          = 1.1,
+        friendlyNameOnly     = true,
     },
     -- Blizzard panel beautification (Modules/Skins): each window is a switch under `panels`.  `font` is an optional global override: "off" (Blizzard faces) or "pixel" (dual-track per Media's funnel: Nowar + AA above 14px, PingFangPixel hard-edged at or below).
     skins = {

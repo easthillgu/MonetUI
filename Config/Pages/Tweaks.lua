@@ -7,7 +7,7 @@ SimpleConfig:AddPage({ key = "tweaks", title = "控制台优化", build = functi
     local ctx = ns.Config.UI
     local T, Bind, Widget, Media, Color = ctx.T, ctx.Bind, ctx.Widget, ctx.Media, ctx.Color
     local Group, Hint, HLine = ctx.Group, ctx.Hint, ctx.HLine
-    local MakeCheckbox, MakeDropdown = ctx.MakeCheckbox, ctx.MakeDropdown
+    local MakeCheckbox, MakeDropdown, MakeButton = ctx.MakeCheckbox, ctx.MakeDropdown, ctx.MakeButton
     local BeginPage, EndPage, LayoutCursor = ctx.BeginPage, ctx.EndPage, ctx.LayoutCursor
     local RefreshUnitFrames, RefreshActionBars, RefreshActionBarsLayout = ctx.RefreshUnitFrames, ctx.RefreshActionBars, ctx.RefreshActionBarsLayout
     local RefreshGroups, RefreshNameplates = ctx.RefreshGroups, ctx.RefreshNameplates
@@ -30,19 +30,23 @@ SimpleConfig:AddPage({ key = "tweaks", title = "控制台优化", build = functi
                 function() return tweaks:IsOn(t.key) end,
                 function(value)
                     tweaks:Settings()[t.key] = value and true or false
-                    tweaks:Apply()
+                    tweaks:Apply(t.key)
                 end)
         end
 
-        Hint(content, row, "打开写入预设值；关闭时恢复插件记录的原值，你中途改过的值不会被覆盖。新存档默认开启；不存在或拒写的项见 /mui tweaks status。")
+        Hint(content, row, "默认只在全新存档首次初始化时给一套；之后登录、/reload、切地图都不再自动写回。"
+            .. "拨某条勾只写/还原这一条；你在游戏「选项→图形」里改的值归你所有。拒写或不存在的项见 /mui tweaks status。")
 
-        -- 清雾不是一条静态 CVar（静态写 volumeFogLevel 清不掉已经长出来的雾，得靠抖动），
-        -- 所以不在上面那张 TWEAKS 表里；这里给一个开关，档位用命令调。
-        Group(content, row, "雾效")
-        MakeCheckbox(content, "清地形雾（雾区不再长出来，远处更通透）", row(T.rowH),
-            function() return tweaks:FogPulse() > 0 end,
-            function(value) tweaks:SetFogPulse(value and 2 or 0) end)
-        Hint(content, row, "机制：每隔几帧翻转一次 volumeFogLevel，让客户端不断丢弃已积累的雾；读图后 3 秒才起表。档位：/mui tweaks fog 1|2|4（1 最彻底、4 最省），关：/mui tweaks fog 0")
+        Group(content, row, "默认画面快照（仅手动套用）")
+        local btnY = row(T.ctrlH + 6)
+        MakeButton(content, T.padX, btnY, 230, "套用画面快照（默认 4 项）", function()
+            tweaks:HandleCommand("defaults apply")
+        end)
+        MakeButton(content, T.padX + 242, btnY, 170, "把当前画面存为快照", function()
+            tweaks:HandleCommand("snapshot")
+        end)
+        Hint(content, row, "快照只管没有开关的伽马、亮度、对比度、泛光；默认 gamma 1.2 / brightness 55 / contrast 55 / ffxGlow 1。"
+            .. "只有点上面按钮（或敲 /mui tweaks defaults apply）才写一次，之后绝不再自动覆盖。")
         EndPage()
     end
     end })
