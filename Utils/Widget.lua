@@ -510,11 +510,13 @@ end
 --- 批处理命中：每拍取一次 GetMouseFoci()（返回普通 region 表、不是机密；run 探针实测），
 --- 用暴雪自己的 DoesAncestryIncludeAny 判"框在焦点父链上"，替代逐框 IsMouseOver pcall。
 --- 焦点里有 forbidden region 时 GetParent 可能抛 ⇒ 整个判定 pcall 包住，失败退回逐框 MouseOver。
+--- 机密布尔绝不能做 `inside and ...` 真值判断（直接抛错中断整趟 HoverPass ⇒ 后面框的 leave 全丢），
+--- 先过 IsSecret，机密就退回带保护的 MouseOver 逐框判。
 local function FociMouseOver(foci, frame)
     if type(foci) ~= "table" or #foci == 0 then return MouseOver(frame) end
     if type(_G.DoesAncestryIncludeAny) == "function" then
         local ok, inside = pcall(_G.DoesAncestryIncludeAny, frame, foci)
-        if ok then return inside and true or false end
+        if ok and not Secrets.IsSecret(inside) then return inside and true or false end
     end
     return MouseOver(frame)
 end
@@ -761,11 +763,12 @@ local function WatchVisibility(st, frame, now)
 end
 
 --- 状态落定 + 派发（HoverPass 与 OnEnter/OnLeave 事件共用）：`inside` 变了才跑 enter/leave。
-local function SettleInside(st, frame, inside, readable)
-    local list
-    if inside or inside ~= st.inside then
-        list = readable and SnapshotState(st) or idleList
-    end
+--- **绝不能用 readable 砍掉本次迁移的回调**：以前 `readable == false`（战斗受限可见性读不出、暂停窗口
+--- 都回 false,false）时改用空的 idleList 派发，却仍把 `st.inside` 翻成 false —— leave 被吞且状态已消费，
+--- 之后 `inside == st.inside` 永远不再补发，单位/队伍/动作条提示框没人收，只能靠"换个目标再移开"解决
+--- （2026-12-31 战斗鼠标提示粘滞判例）。回调本就逐个 pcall，enter/leave 内部也有可读性守卫，照常派发。
+local function SettleInside(st, frame, inside)
+    local list = SnapshotState(st)
     if inside == st.inside then return list end
     st.inside = inside
     if inside then

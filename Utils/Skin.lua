@@ -495,21 +495,66 @@ end
 
 --- 暴雪给彩色数字/文字拼多层描边时会造"黑色下层副本"：同父框、同文本、同位置、图层更低（典型是 4 个
 --- ARTWORK 纯黑副本四向 ±1 围住 1 个 OVERLAY 彩色字）。这些黑层不是"深色正文"，提亮会在彩字背后
---- 多出一层白字（2026-12-29 天赋节点 `5` 双层数字判例）。
+--- 多出一层白字（2026-12-29 天赋节点 `5` 双层数字判例；2026-12-31 部分节点仍重影：机密文本/坐标时
+--- 旧文本相等判据失效且提亮后不可逆）。
 local DRAW_LAYER_RANK = { BACKGROUND = 1, BORDER = 2, ARTWORK = 3, OVERLAY = 4, HIGHLIGHT = 5 }
+local SPEND_SHADOW_KEYS = { "SpendTextShadow1", "SpendTextShadow2", "SpendTextShadow3", "SpendTextShadow4" }
 
-local function IsLayeredShadowText(reg, text, regions)
+--- 对象身份认脸天赋点数阴影副本：spendTextShadows 数组、SpendTextShadow1..4 字段或名称后缀。
+--- 对象引用和字段名不受机密文本影响，读不出 GetText / GetCenter 时也认得准。
+local function IsSpendShadowCopy(reg, owner)
+    if not reg then return false end
+    local sk = ns.Secrets
+    local function ReadableStr(v)
+        return type(v) == "string" and not (sk and type(sk.CanRead) == "function" and not sk.CanRead(v))
+    end
+    if owner then
+        local okT, arr = pcall(function() return owner.spendTextShadows end)
+        if okT and type(arr) == "table" then
+            for _, s in ipairs(arr) do
+                if s == reg then return true end
+            end
+        end
+        for _, k in ipairs(SPEND_SHADOW_KEYS) do
+            local okK, v = pcall(function() return owner[k] end)
+            if okK and v == reg then return true end
+        end
+    end
+    local okN, nm = pcall(function() return reg:GetName() end)
+    if okN and ReadableStr(nm) and nm:match("SpendTextShadow%d+$") then return true end
+    return false
+end
+
+local function IsLayeredShadowText(reg, text, regions, owner)
+    if IsSpendShadowCopy(reg, owner) then return true end
     local okL, layer = pcall(reg.GetDrawLayer, reg)
     if not okL or type(layer) ~= "string" then return false end
     local myRank = DRAW_LAYER_RANK[layer]
     if not myRank then return false end
-    local okC, cx, cy = pcall(reg.GetCenter, reg)
-    if not okC or type(cx) ~= "number" or type(cy) ~= "number" then return false end
     local sk = ns.Secrets
-    if sk and type(sk.CanRead) == "function"
-        and (not sk.CanRead(cx) or not sk.CanRead(cy)) then
-        return false
+    local function ReadableNum(v)
+        return type(v) == "number" and not (sk and type(sk.CanRead) == "function" and not sk.CanRead(v))
     end
+
+    -- 锚点判据优先：XML 里的阴影副本通常锚在 SpendText 上（relativeTo 是对象引用、x/y 是静态 ±1 偏移，
+    -- 都不是机密值），不需要读文本或屏幕中心坐标，同层/跨层都能认。
+    local okP, _pt, rel, _relPt, xOfs, yOfs = pcall(reg.GetPoint, reg, 1)
+    if okP and type(rel) ~= "nil" and ReadableNum(xOfs) and ReadableNum(yOfs)
+        and math.abs(xOfs) <= 4 and math.abs(yOfs) <= 4 then
+        for _, other in ipairs(regions) do
+            if other == rel and other.GetObjectType and other.GetDrawLayer then
+                local okT, kind = pcall(other.GetObjectType, other)
+                local okL2, layer2 = pcall(other.GetDrawLayer, other)
+                local rank2 = okL2 and DRAW_LAYER_RANK[layer2] or nil
+                if okT and kind == "FontString" and rank2 and rank2 >= myRank then
+                    return true
+                end
+            end
+        end
+    end
+
+    local okC, cx, cy = pcall(reg.GetCenter, reg)
+    if not okC or not ReadableNum(cx) or not ReadableNum(cy) then return false end
     for _, other in ipairs(regions) do
         if other ~= reg and other.GetObjectType and other.GetText
             and other.GetDrawLayer and other.GetCenter then
@@ -524,7 +569,7 @@ local function IsLayeredShadowText(reg, text, regions)
                     local rank2 = okL2 and DRAW_LAYER_RANK[layer2] or nil
                     if rank2 and rank2 > myRank then
                         local okC2, ox, oy = pcall(other.GetCenter, other)
-                        if okC2 and type(ox) == "number" and type(oy) == "number"
+                        if okC2 and ReadableNum(ox) and ReadableNum(oy)
                             and math.abs(ox - cx) <= 4 and math.abs(oy - cy) <= 4 then
                             return true
                         end
@@ -539,7 +584,8 @@ end
 --- 把"为浅底设计的深色字"提亮（剥掉羊皮纸后暴雪给的 `0.18,0.11,0.06` 压在 0.96 深底上等于看不见）。
 --- **判据是颜色不是文字**：只提亮暗且接近中性的字（`max < 0.5` 且 `max-min < 0.18`，后者放过职业色 / 品质色）。
 --- `等级 N` 这类次级行 → `neutral`，其余 → `bright`；提亮后不再"暗"，下一遍自然跳过（幂等）。
---- 多层描边的黑色下层副本（IsLayeredShadowText）跳过：它们负责描边，不是正文。
+--- 多层描边的黑色下层副本（IsLayeredShadowText）与机密/读不出正文的字一律跳过：它们不是普通正文，
+--- 盲提后颜色已亮不可逆（且羊皮纸正文本来就是普通可读字符串，不受此豁免影响）。
 function Skin:BrightenDarkText(frame, depth)
     if not frame or (depth or 0) > 8 or type(frame.GetRegions) ~= "function" then return end
     depth = depth or 0
@@ -553,12 +599,12 @@ function Skin:BrightenDarkText(frame, depth)
                     local hi = math.max(r, g, b)
                     if hi < 0.5 and (hi - math.min(r, g, b)) < 0.18 then
                         local okX, txt = pcall(function() return reg:GetText() end)
-                        -- 受限窗口里 GetText 可能是机密串：先过 CanRead 再 find（否则直接抛）。
+                        -- 受限窗口里 GetText 可能是机密串：先过 CanRead 再 find（否则直接抛）；读不出就不猜、不碰。
                         local sk = ns.Secrets
                         local readable = okX and type(txt) == "string"
                             and not (sk and type(sk.CanRead) == "function" and not sk.CanRead(txt))
-                        if not (readable and txt ~= "" and IsLayeredShadowText(reg, txt, regions)) then
-                            local key = (readable and txt:find("^等级")) and "neutral" or "bright"
+                        if readable and not IsLayeredShadowText(reg, txt, regions, frame) then
+                            local key = txt:find("^等级") and "neutral" or "bright"
                             local nr, ng, nb = Widget:PaletteColor(key)
                             if nr then
                                 local okA, a = pcall(function() return reg:GetTextAlpha() end)
@@ -797,6 +843,25 @@ function Skin:TalentNodeArt(frame, depth)
                             self:FadeHold(reg)
                         end
                     end
+                end
+            end
+            -- 点数粗描边的 4 个纯黑下层副本（XML 写死 r=g=b=0，暴雪从不改色）：一旦被提亮成亮色，
+            -- 会在 SpendText 四向 ±1px 处叠出多重数字；这里按对象身份幂等压回纯黑（Mark 去重只写一次），
+            -- 不动显隐（Legacy 分支靠 SetShown(false) 关阴影）也不改主数字 SpendText 自己的颜色。
+            local okA, shadows = pcall(function() return frame.spendTextShadows end)
+            if okA and type(shadows) == "table" then
+                for _, fs in ipairs(shadows) do
+                    if fs and fs.SetTextColor and not Marked(fs, "spendShadowBlack") then
+                        Mark(fs, "spendShadowBlack", true)
+                        pcall(fs.SetTextColor, fs, 0, 0, 0, 1)
+                    end
+                end
+            end
+            for _, k in ipairs(SPEND_SHADOW_KEYS) do
+                local okS, fs = pcall(function() return frame[k] end)
+                if okS and fs and fs.SetTextColor and not Marked(fs, "spendShadowBlack") then
+                    Mark(fs, "spendShadowBlack", true)
+                    pcall(fs.SetTextColor, fs, 0, 0, 0, 1)
                 end
             end
         end
