@@ -65,8 +65,8 @@ SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = functi
         }
         local SHOW_MODES = {
             { value = "always",          text = "总是显示" },
-            { value = "outOfCombat",     text = "战斗中隐藏（默认）" },
-            { value = "outOfBossCombat", text = "仅首领战中隐藏" },
+            { value = "outOfCombat",     text = "战斗中隐藏" },
+            { value = "outOfBossCombat", text = "仅首领战中隐藏（默认）" },
             { value = "never",           text = "始终隐藏" },
         }
         local PEEK_MODS = {
@@ -187,7 +187,7 @@ SimpleConfig:AddPage({ key = "notify", title = "提示与通知", build = functi
 
         MakeDropdown(content, row(T.dropH), "停留时长", {
             { value = 3, text = "3 秒" },
-            { value = 5, text = "5 秒" },
+            { value = 5, text = "5 秒（默认）" },
             { value = 8, text = "8 秒" },
         }, Bind("toast.duration"))
 

@@ -45,7 +45,7 @@ SimpleConfig:AddPage({ key = "tweaks", title = "控制台优化", build = functi
         MakeButton(content, T.padX + 242, btnY, 170, "把当前画面存为快照", function()
             tweaks:HandleCommand("snapshot")
         end)
-        Hint(content, row, "快照只管没有开关的伽马、亮度、对比度、泛光；默认 gamma 1.2 / brightness 55 / contrast 55 / ffxGlow 1。"
+        Hint(content, row, "快照只管没有开关的伽马、亮度、对比度、泛光；默认 gamma 1 / brightness 55 / contrast 65 / ffxGlow 1（取自当前 Config.wtf）。"
             .. "只有点上面按钮（或敲 /mui tweaks defaults apply）才写一次，之后绝不再自动覆盖。")
         EndPage()
     end

@@ -11,8 +11,8 @@
 --   · 副本锁 ：**本客户端没有副本列表**（`GetNumSavedInstances` / `GetSavedInstanceInfo` 双双不存在，
 --              文档里的 Instance 组是 legacy 版），只有一个 `GetInstanceLockTimeRemaining()`，
 --              语义是"当前所在实例的锁定剩余"，拿不到列表也就画不出"哪几个本还锁着"。
---              所以这块默认关（`Core.lua` 的 DEFAULTS 里 `lockout = false`），只在实测确认
---              它确实有值之后再考虑默认开启；块本身留着，玩家手动开就有数。
+--              2027-01-01 按当前存档：`Core.lua` 的 DEFAULTS 里 `lockout = true`（默认开）；
+--              块本身留着，玩家手动关也可以。
 
 local ADDON_NAME, ns = ...
 

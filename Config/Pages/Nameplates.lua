@@ -168,7 +168,8 @@ SimpleConfig:AddPage({ key = "nameplates", title = "姓名板", build = function
         NP_LENGTH[#NP_LENGTH + 1] = { value = n, text = n .. " 字" }
     end
     local NP_DISTANCE = {}
-    for _, d in ipairs({ 20, 30, 40, 50, 60, 80, 100 }) do
+    -- 41 是当前存档里 nameplateMaxDistance 的实值（2027-01-01），必须列进选项，否则下拉对不上默认值。
+    for _, d in ipairs({ 20, 30, 40, 41, 50, 60, 80, 100 }) do
         NP_DISTANCE[#NP_DISTANCE + 1] = { value = d, text = d .. " 码" }
     end
 

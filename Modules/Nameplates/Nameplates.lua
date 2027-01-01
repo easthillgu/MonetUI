@@ -293,7 +293,7 @@ function M:ApplyCVars()
     WriteCVar("nameplateShowEnemyTotems",   OnOff(Setting("showTotems")))
     WriteCVar("nameplateShowFriendlyTotems", OnOff(Setting("showTotems")))
     WriteCVar("nameplateShowSelf",          Setting("showSelf") and "1" or "0")
-    WriteCVar("nameplateMaxDistance",       tostring(Setting("viewDistance") or 40))
+    WriteCVar("nameplateMaxDistance",       tostring(Setting("viewDistance") or 41))
 
     -- 可选显示区域 / 间距 / 不透明度：开启才写，关闭就还原本会话首存的值（不是一律写死默认）。
     local function restoreOptional(cvar)
@@ -430,7 +430,7 @@ local function ComputeHitbox()
         if nameTop + pad > topY then topY = nameTop + pad end
     end
     if mode == "full" and Setting("showCast") ~= false then
-        local castBottom = barY - halfBarH - CAST_GAP - (tonumber(Setting("castHeight")) or 13)
+        local castBottom = barY - halfBarH - CAST_GAP - (tonumber(Setting("castHeight")) or 11)
         if castBottom - pad < bottomY then bottomY = castBottom - pad end
     end
 
@@ -829,7 +829,7 @@ local function Build(base)
     plate.threatText:SetPoint("RIGHT", plate, "LEFT", -5, 0)
     plate.threatText:Hide()
 
-    local castHeight = Setting("castHeight") or 13
+    local castHeight = Setting("castHeight") or 11
     local cast = Widget:CreateFrame(nil, plate, width, castHeight)
     Widget:Theme(cast, { thickness = BORDER, bgAlpha = 0.92 })
     cast:SetPoint("TOPLEFT", plate, "BOTTOMLEFT", 0, -CAST_GAP)
@@ -932,7 +932,7 @@ end
 local SyncPlateAuraLayout
 local function Layout(plate)
     local nameSize = ns.Media:SnapSize(Setting("nameSize"))
-    local castHeight = Setting("castHeight") or 13
+    local castHeight = Setting("castHeight") or 11
     local barOffsetY = tonumber(Setting("barOffsetY")) or 0
     local nameOnly = plate.unit ~= nil and Category(plate.unit) == "friendly"
         and Setting("friendlyNameOnly") ~= false

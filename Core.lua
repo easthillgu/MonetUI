@@ -93,7 +93,8 @@ local DEFAULTS = {
         borderKey      = "edge",
         -- Who owns the UI scale: "auto" pins it to the resolution (Utils/Media.lua scalePresets, so
         -- 1 UI unit is a whole number of physical pixels), "game" leaves it to the client's own setting.
-        uiScaleMode    = "auto",
+        -- 2027-01-01 按当前游戏数据：Config.wtf uiScale=0.63 / useUiScale=1 → 新档默认交给游戏（game）。
+        uiScaleMode    = "game",
     },
     -- Big-number formatting for health text: "cn" = 万/亿, "auto" = K/M/B（默认，zhCN 也是）;
     -- 可在 单位框架 → 大数字格式 切回 "cn"。
@@ -125,15 +126,15 @@ local DEFAULTS = {
         tenthsTH     = 10,   -- below 10s show one decimal (Andromeda's TenthTH)
         mmssTH       = 60,   -- at/above 60s show mm:ss       (Andromeda's MmssTH)
     },
-    -- 暴雪原生 HUD 的**现状基线**（2026-12-12 从本机实时读出：`UIParent` scale 0.64）：
+    -- 暴雪原生 HUD 的**现状基线**（2026-12-12 从本机实时读出；uiScale 于 2027-01-01 复查 Config.wtf 为 0.63）：
     -- 冷却管理器四个视图 + 伤害统计框的位置与样式设置。这是"初始化用的默认值"，**init 只读不写**——
     -- 不给暴雪 Edit Mode 抢方向盘（它们的坐标存在角色级 cooldownmanager.txt / 设置表里，玩家随时会改）。
     -- 消费方式：`/mui blizzard align` 按 `dx / dy`（相对玩家框左下角的偏移）把它们摆一次，见 Core 里
     -- AlignBlizzardHUD；皮肤 / 锚点代码要跟暴雪现成布局对齐时也读这里，别再各自写死一份猜测值。
     -- 数值语义：anchor / x / y / width / height 是 2026-12-12 的绝对基线（相对 UIParent）；
-    -- dx / dy 由该基线换算成"相对玩家框左下角"的偏移，宽度与高度都是 UI 单位（像素 = ×0.64）。
+    -- dx / dy 由该基线换算成"相对玩家框左下角"的偏移，宽度与高度都是 UI 单位（像素 = ×0.63）。
     blizzardLayout = {
-        uiScale = 0.64,
+        uiScale = 0.63,
         cooldownViewer = {
             -- 全局名：EssentialCooldownViewer / UtilityCooldownViewer / BuffIconCooldownViewer / BuffBarCooldownViewer
             essential = { global = "EssentialCooldownViewer", anchor = "CENTER", x = -29,  y = -220, width = 98,  height = 50, dx = 7,     dy = -59.58 },
@@ -165,7 +166,7 @@ local DEFAULTS = {
     -- classPower 在 player 框下画连击点；threatGlow / hoverGlow 经 Widget:SetBorderState 染色。
     unitFrames = {
         hideBlizzard = true,
-        frameSize    = "large",
+        frameSize    = "normal",
         -- 1px Monet border (Andromeda also keeps a ~1px gap between health and power bars, its C.MULT).
         border = 1,
         threatGlow = true,
@@ -175,7 +176,8 @@ local DEFAULTS = {
         -- 血条刻度线（B1，DESIGN-LANGUAGE.md §10.1）：25/50/75 三道 1px hairline（edge 低 alpha）。
         -- 只画在条高 ≥10px 的血条上 —— 单位框 6px（大框架）仍不画，小队 18 / 团队 24 / 首领 16 画；
         -- 姓名板不接（4px 条，Nameplates 不调 Widget:BarTicks）。开关同时管单位 / 小队 / 团队 / 首领框。
-        healthTicks = true,
+        -- 2027-01-01 按当前存档：默认关。
+        healthTicks = false,
         -- 血条配色风格（参考 Andromeda HealthColorStyle）：monet = 沿用下方逐组 fillColor / lostColor；
         -- opaque-dark / opaque-class / opaque-gradient = 不透明三档；
         -- transparent-class / transparent-gradient = 反色透明两档（当前血量半透明暗色，损失部分职业色 / 血量渐变）。
@@ -201,17 +203,15 @@ local DEFAULTS = {
         targetAuraGap   = 22,
         player = { fillColor = "inverse", lostColor = "weave",
                    point = "CENTER", relativeTo = "UIParent", relativePoint = "CENTER", x = 0,    y = -180 },
-        -- **默认全部走反相色逻辑**（与小队 / 团队 / 首领框同一套：反相填充 + 暗织纹空槽）。
-        -- 目标 / 焦点原本是 class（职业 / 阵营色），2026-12-27 按作者口径统一成反相 ——
-        -- 敌我信号改由「血条配色风格 → 职业 / 阵营色」档或逐组下拉提供。
-        -- 颜色规则整体对齐 Andromeda：血条颜色只由「风格档 + 单位类型」决定，低血量不转红。
-        target = { fillColor = "inverse", lostColor = "weave",
+        -- 2026-12-27 曾把目标 / 焦点统一成反相；2027-01-01 按当前存档读回：目标 / 焦点 = class（职业 / 阵营色），
+        -- 其余单位仍走反相填充 + 暗织纹空槽。颜色规则整体对齐 Andromeda：血条颜色只由「风格档 + 单位类型」决定，低血量不转红。
+        target = { fillColor = "class", lostColor = "weave",
                    point = "LEFT",   relativeTo = "player",   relativePoint = "RIGHT",  x = 40,   y = 40 },
         targettarget = { fillColor = "inverse", lostColor = "weave",
                    point = "LEFT",   relativeTo = "target",   relativePoint = "RIGHT",  x = 6,    y = 0 },
         pet    = { fillColor = "inverse", lostColor = "weave",
                    point = "RIGHT",  relativeTo = "player",   relativePoint = "LEFT",   x = -6,   y = 0 },
-        focus  = { fillColor = "inverse", lostColor = "weave",
+        focus  = { fillColor = "class", lostColor = "weave",
                    point = "RIGHT",  relativeTo = "player",   relativePoint = "LEFT",   x = -100, y = -40 },
     },
     -- 小队 / 团队框架（Modules/UnitFrames/Groups.lua）：暴雪安全头 + Monet 皮肤，位置交给 Utils/Mover.lua。
@@ -229,7 +229,7 @@ local DEFAULTS = {
             enabled = true,
             width = 110, health = 18, power = 4, spacing = 2,
             showPlayer = true,
-            healthText = "none",
+            healthText = "percent",
             -- 光环 / 确认 / 标记（Modules/UnitFrames/Groups.lua 的 StyleDebuffs / StyleReadyCheck / StyleRaidMark）：
             -- debuff 一排贴在血条右下、往左排；就绪检查居中用暴雪团队版小号 atlas。
             showDebuffs = true, debuffSize = 12, debuffCount = 3,
@@ -241,9 +241,10 @@ local DEFAULTS = {
         },
         raid = {
             enabled = true,
-            width = 48, health = 24, power = 3, spacing = 2, groupGap = 6,
-            healthText = "none",
-            -- 48 宽只放一颗 10px 图标：两颗就会和"3 个字的名字"在右下那一带抢像素（名字居左、图标贴右下）
+            -- 2027-01-01 按当前存档：宽 60、血量文字百分比。
+            width = 60, health = 24, power = 3, spacing = 2, groupGap = 6,
+            healthText = "percent",
+            -- 窄宽（如 48）只放一颗 10px 图标：两颗就会和"3 个字的名字"在右下那一带抢像素（名字居左、图标贴右下）
             showDebuffs = true, debuffSize = 10, debuffCount = 1,
             showReadyCheck = true,
             tooltipMode = "outOfCombat",
@@ -258,11 +259,12 @@ local DEFAULTS = {
         hideBlizzard = true,
         hideBagBar   = true,
         barCount     = 3,
-        buttonSize   = 34,   -- Andromeda Bar1-3 ButtonSize
+        -- 2027-01-01 按当前存档：按钮 32（Andromeda 默认 34）；显示数量 / 宏名关。
+        buttonSize   = 32,
         spacing      = 3,    -- Andromeda Bar1-3 ButtonMargin
         showHotkey   = true,
-        showCount    = true,
-        showMacro    = true,
+        showCount    = false,
+        showMacro    = false,
         -- petHover / stanceHover：收养来的两条（宠物动作条、姿态条）平时半透明 alpha 0.3，
         -- 鼠标移上去变 1（帧仍是"显示"状态，所以鼠标进得来，也不会和状态驱动的显隐打架）。
         -- 见 Modules/ActionBars 的 SetupHoverOnly。
@@ -280,8 +282,8 @@ local DEFAULTS = {
         showTotems   = true,
         showSelf     = false,
         hideCritters = true,
-        hideDead     = true,    -- 默认过滤死亡单位，可视距离 40 码（nameplateMaxDistance）
-        viewDistance = 40,      -- nameplateMaxDistance
+        hideDead     = true,    -- 默认过滤死亡单位，可视距离 41 码（2027-01-01 读取角色 config-cache: nameplateMaxDistance=41）
+        viewDistance = 41,      -- nameplateMaxDistance
 
         width        = 120,
         height       = 12,
@@ -295,7 +297,7 @@ local DEFAULTS = {
         nameLength   = 16,
 
         showCast     = true,
-        castHeight   = 13,
+        castHeight   = 11,
 
         -- 姓名板减益光环行：引擎 AuraContainer 绑 nameplateN，我们只出容器 + 按钮样式，
         -- 图标/时长由引擎端到端绘制。不占独立版面键，走 Setting() 的 DEFAULTS 兜底。
@@ -305,8 +307,8 @@ local DEFAULTS = {
         showAbsorbs     = true,
         showThreat      = true,
         -- 坦克模式：仇恨色反转成"你稳拉住=绿 / 正在被抢=黄 / 没拉住=红"。
-        -- 只在有真实仇恨数据时上色（脱战 nil 不当作"没拉住"），默认关。
-        tankMode        = false,
+        -- 只在有真实仇恨数据时上色（脱战 nil 不当作"没拉住"）；2027-01-01 按当前存档：默认开。
+        tankMode        = true,
         highlightTarget = true,
         classColor      = true,
         smooth          = true,
@@ -397,7 +399,7 @@ local DEFAULTS = {
         percent   = 100,
         questBlob = true,
         hover     = true,
-        reveal    = false,
+        reveal    = true,   -- 2027-01-01 按当前存档：默认揭示未探索区域
     },
     -- Info bar (信息栏, Modules/InfoBar): 屏幕边缘一条全宽数据带。anchorTop 贴顶（避开底部动作条），
     -- height 带高（14 容 12px 字），mouseover 悬停才显（系统块 position="CENTER" + always=true 常亮），
@@ -426,11 +428,11 @@ local DEFAULTS = {
             guild      = true,   -- 在线/总数（没公会时自动整块留空）
             quest      = true,
             stats      = true,
-            -- 小工具三块（Utility.lua）：炉石冷却 / 专业等级默认开；副本锁定默认关 ——
-            -- 本客户端没有副本列表 API，只有"当前实例的锁定剩余"一个数，实测确认语义前不占位。
+            -- 小工具三块（Utility.lua）：炉石冷却 / 专业等级 / 副本锁定剩余（2027-01-01 按当前存档：默认都开；
+            -- 本客户端副本锁只有"当前实例的锁定剩余"一个数，没有副本列表）。
             hearth     = true,
             prof       = true,
-            lockout    = false,
+            lockout    = true,
         },
     },
     -- 鼠标提示 (Modules/Tooltip)：位置是全局行为，和美化分开开关。三种摆法：
@@ -447,7 +449,8 @@ local DEFAULTS = {
         -- 显示档位（参考 EUI）：always 全开 / outOfCombat 战斗中隐藏 / outOfBossCombat 首领战中隐藏 / never 全隐藏。
         -- 抑制走「隐藏父框 park」（SetParent 到常隐 host）而不是 Hide / alpha：幂等、不怕 FadeOut 顶回、
         -- 战斗中暴雪重建不读 secret。老存档没有 showMode 时按 hideInCombat 迁移。
-        showMode     = "outOfCombat",
+        -- 2027-01-01 按当前存档：默认 outOfBossCombat（仅首领战隐藏）。
+        showMode     = "outOfBossCombat",
         -- 偷看修饰键：按住时临时解除 always 之外的抑制（shift / ctrl / alt / none）。
         peekModifier = "none",
         -- 光标方位：classic = 本仓现行（右下 + 边缘翻边）；其余 9 档对齐 EUI 的 POINT_FOR_POS。
@@ -467,7 +470,7 @@ local DEFAULTS = {
     toast = {
         mail    = true,
         bagFull = true,
-        duration = 8,         -- 每条停留秒数
+        duration = 5,         -- 每条停留秒数（2027-01-01 按当前存档：5）
         combatAlert = true,   -- 进入 / 离开战斗提醒（原 CombatText 的 alert）
         themeColor  = true,   -- 主色真的变了就弹一条（新色值 + 区域 / 原因）
     },

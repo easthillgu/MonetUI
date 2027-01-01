@@ -108,26 +108,27 @@ end
 -- ⚠ Config.wtf 是落盘值，可能比游戏内当前值旧 → 这只是 seed，进游戏敲 /mui tweaks snapshot 用实机值覆盖。
 -- 快照只裁决「插件不管」的 CVar；**被 TWEAKS 开关管住的一律不进这张表** —— 否则两套默认各说各话，
 -- 玩家关掉开关时又会被快照写回 0（等于插件替他关）。没证据的条目（ResampleQuality）留空，不瞎填一个数。
--- 2026-12-30：contrast 75 → 55、gamma 1 → 1.2 —— 75 的对比度把暗部压得发黑，白天/副本都看不清；
--- 55 保留层次并让暗部透气，gamma 1.2 把夜间与室内暗部提起来，brightness 55 不动。
+-- 2027-01-01：按本机当前 Config.wtf 实盘读数刷新 —— Gamma 1 / Brightness 55 / Contrast 65；
+-- ffxGlow 未落盘（客户端默认 1）。旧的 12-30 手调签名（1.2 / 55 / 55）由 VisionStore 迁移。
 local FACTORY_VISION = {
-    gamma                 = "1.2",
+    gamma                 = "1",
     brightness            = "55",
-    contrast              = "55",
+    contrast              = "65",
     -- 原快照写 0 会让亮部不再溢光、整屏发闷发灰；回到客户端默认 1。
     ffxGlow               = "1",
 }
 
--- 出厂默认开关组合（8 条默认开）：只用于**新存档**，老存档按 SEED_ADDITIONS 只补新增的键。
+-- 出厂默认开关组合（9 条默认开）：只用于**新存档**，老存档按 SEED_ADDITIONS 只补新增的键。
 -- 改这里的默认值不影响已在用的存档（SEED_VERSION 不因默认值变了而上调，否则会把玩家亲手关掉的开关重开）。
+-- 2027-01-01 按当前存档回读：fewParticles / noWeather 开，noDeathGray / noFog 关，其余 7 条开。
 -- 稀疏存：关着的键不写，IsOn 判 nil 就是关；注：lootRange（autoLootRange）已移除，该 CVar 在 1.60 不存在。
 local DEFAULT_SWITCHES = {
     cameraZoom = true, combatText = true, questGlow = true,
-    noDeathGray = true, sharpen = true,
+    noDeathGray = false, sharpen = true,
     damageTextOnly = true,
     spellDensity = true, raidSpellDensity = true,
-    noWeather = false,
-    -- noWeather / fewParticles / noFog 已从默认关掉：三条会把天气、空气粒子和体积雾全灭（"灰蒙蒙、发平"）；开关保留。
+    fewParticles = true, noWeather = true,
+    noFog = false,
 }
 
 -- 出厂默认的「增量」版本号。新存档铺一遍 DEFAULT_SWITCHES 就记成当前版本，老存档只补 SEED_ADDITIONS[版本]。
@@ -391,9 +392,8 @@ function M:Settings()
             if v then db.tweaks[k] = true end
         end
         db.tweakSeed = SEED_VERSION
-        if not db.tweakClaritySeeded then
-            if MigrateClarityDefaults(db.tweaks) == #CLARITY_SWITCHES then db.tweakClaritySeeded = true end
-        end
+        -- 全新存档直接按当前 DEFAULT_SWITCHES 生效，不跑「关掉 clarity 三条」的旧默认迁移。
+        db.tweakClaritySeeded = true
         return db.tweaks
     end
     -- 老存档：只补「这个机制出现之后新增」的默认开条目，玩家自己拨过的一个键都不动。
@@ -627,7 +627,7 @@ end
 local VISION = {
     { cvar = "gamma",                 key = nil,            note = "伽马：>1 = 整体提亮发白，暗部被拉起来 → 「灰蒙蒙」的头号嫌疑" },
     { cvar = "brightness",            key = nil,            note = "亮度：调太高会让整屏发白、黑变灰" },
-    { cvar = "contrast",              key = nil,            note = "对比度：偏高会把暗部压黑（默认 50，建议 55 左右）" },
+    { cvar = "contrast",              key = nil,            note = "对比度：偏高会把暗部压黑（客户端默认 50；当前默认快照 65）" },
     { cvar = "ResampleAlwaysSharpen", key = "sharpen",      note = "强制锐化重采样：只在渲染比例 <100%（发生重采样）时起作用；100% 下开关无差异" },
     { cvar = "particleDensity",       key = "fewParticles", note = "粒子密度：0 = 光效/尘埃/萤火全灭，且火雨/毒圈/暴风雪这类地面范围效果一起消失（2026-12-20 判例）；画面发平" },
     { cvar = "particleMTDensity",     key = "fewParticles", note = "多线程粒子密度：与粒子密度通常被同一批「优化脚本」一起写成 0，只看 particleDensity 会漏" },
@@ -667,11 +667,14 @@ local function VisionStore()
             store.vision.ffxGlow = FACTORY_VISION.ffxGlow
         end
     end
-    -- 2026-12-30：旧出厂快照三件套（brightness=55 / contrast=75 / gamma=1）会把暗部压黑。
-    -- 只有三件仍是旧出厂签名才迁移；玩家用 /mui tweaks snapshot 采过的自定义值不碰。
-    if SameValue(store.vision.brightness or "", "55")
-        and SameValue(store.vision.contrast or "", "75")
-        and SameValue(store.vision.gamma or "", "1") then
+    -- 旧出厂快照签名迁移（只认整套旧签名，玩家用 /mui tweaks snapshot 采过的自定义值不碰）：
+    --   · 2026-12-30 手调版：brightness=55 / contrast=55 / gamma=1.2
+    --   · 更早出厂版：     brightness=55 / contrast=75 / gamma=1
+    -- 两者都归位到 2027-01-01 按 Config.wtf 读出的 FACTORY_VISION。
+    if SameValue(store.vision.brightness or "", "55") and (
+        (SameValue(store.vision.contrast or "", "75") and SameValue(store.vision.gamma or "", "1")) or
+        (SameValue(store.vision.contrast or "", "55") and SameValue(store.vision.gamma or "", "1.2"))
+    ) then
         store.vision.contrast = FACTORY_VISION.contrast
         store.vision.gamma = FACTORY_VISION.gamma
     end

@@ -83,7 +83,7 @@ local HOTKEY_SIZE = 12
 local COUNT_SIZE  = 12
 local MACRO_SIZE  = 12
 
-local DEFAULT_SIZE    = 34   -- matches Core DEFAULTS.actionBars.buttonSize (Andromeda Bar1-3)
+local DEFAULT_SIZE    = 32   -- matches Core DEFAULTS.actionBars.buttonSize (2027-01-01 当前存档)
 local DEFAULT_SPACING = 3    -- matches Core DEFAULTS.actionBars.spacing (Andromeda ButtonMargin)
 local DEFAULT_BARS    = 5
 
@@ -99,9 +99,13 @@ local function Config()
     return ns:DB().actionBars or {}
 end
 
---- 面板上的显示开关（默认开：DEFAULTS 里同为 true，读到 false 才关）。
+--- 面板上的显示开关：显式值优先，缺省回 Core DEFAULTS.actionBars（showCount / showMacro 默认关）。
 local function Toggle(key)
-    return Config()[key] ~= false
+    local value = Config()[key]
+    if value ~= nil then return value ~= false end
+    local defaults = ns.DEFAULTS and ns.DEFAULTS.actionBars
+    if type(defaults) == "table" then return defaults[key] ~= false end
+    return true
 end
 
 local function ButtonSize()

@@ -52,7 +52,7 @@ local function DB()
     if m.percent > MAX_PCT then m.percent = MAX_PCT end
     if m.questBlob == nil then m.questBlob = true end
     if m.hover == nil then m.hover = true end
-    if m.reveal == nil then m.reveal = false end
+    if m.reveal == nil then m.reveal = true end   -- 默认值随 Core DEFAULTS.map.reveal（2027-01-01 为 true）
     return m
 end
 

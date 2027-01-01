@@ -65,14 +65,14 @@ SimpleConfig:AddPage({ key = "groups", title = "小队与团队", build = functi
             depends = ctx.Requires("groupFrames.party", "enabled") }))
 
     local RAID_WIDTHS = {
-        { value = 48, text = "48 px（默认）" },
-        { value = 60, text = "60 px" },
+        { value = 48, text = "48 px" },
+        { value = 60, text = "60 px（默认）" },
         { value = 72, text = "72 px" },
         { value = 84, text = "84 px" },
         { value = 96, text = "96 px" },
     }
-    -- 面板兜底统一读 DEFAULTS（48），所以 48 必须在选项里 —— 否则新号的下拉会落在第一项
-    -- （旧版是 60），显示的宽度和模块真正建的框对不上。旧面板写死的 72 是作者自己调过的值，不是设计口径。
+    -- 面板兜底统一读 DEFAULTS（60），所以 60 必须在选项里 —— 否则新号的下拉会落在第一项
+    -- （旧版默认 48），显示的宽度和模块真正建的框对不上。旧面板写死的 72 是作者自己调过的值，不是设计口径。
     MakeDropdown(content, row(T.dropH), "团队框宽度", RAID_WIDTHS,
         Bind("groupFrames.raid.width", { apply = RefreshGroups,
             depends = ctx.Requires("groupFrames.raid", "enabled") }))

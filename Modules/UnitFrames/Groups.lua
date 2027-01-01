@@ -352,7 +352,7 @@ local function StyleTexts(button, cfg, small, inner)
     -- 上面那记 SetFont 把字号打回基准档，FitName 的缩档失效：清掉排版判据，否则下一次 FitName 整段跳过、长名字以基准字号溢出。
     button.fitNameText, button.fitNameLimit, button.fitNameSize, button.fitNameBox = nil, nil, nil, nil
     -- 窄版（48px）放不下"3 字名 + 百分比"：血量文字让位、姓名优先；小队框（≥100px）保留右侧血量数字。
-    local textReserve = (not small and (cfg.healthText or "none") ~= "none") and 32 or 0
+    local textReserve = (not small and (cfg.healthText or "percent") ~= "none") and 32 or 0
     local nameBoxW = inner - 6 - (small and 10 or 12) - textReserve
     button.nameBoxW = nameBoxW   -- FitText 的 boxWidth：自动宽度字串不能用 GetWidth 猜（见 Widget:FitText 注）
     button.name:SetSize(nameBoxW, small and 11 or 13)
@@ -369,7 +369,7 @@ local function StyleTexts(button, cfg, small, inner)
     Widget:SetFont(button.healthText, small and 9 or 10, "pixel")
     button.healthText:ClearAllPoints()
     button.healthText:SetPoint("RIGHT", button, "RIGHT", -(BORDER + 3), 0)
-    button.healthTextMode = small and "none" or (cfg.healthText or "none")
+    button.healthTextMode = small and "none" or (cfg.healthText or "percent")
 end
 
 --- 职责图标。

@@ -2,8 +2,8 @@
 -- 控制台优化的「默认只给一套，之后绝不强制写回」状态机闸门。
 --
 -- 契约（2026-12-31 作者拍板：把画面设置还给玩家）：
---   1) 全新存档（db.tweaks 尚不存在）首次 Initialize：铺一次默认开关 + 画面快照（gamma 1.2 / brightness 55 /
---      contrast 55 / ffxGlow 1），记 tweakDefaultsSeeded，快照 auto 一律 false；
+--   1) 全新存档（db.tweaks 尚不存在）首次 Initialize：铺一次默认开关 + 画面快照（gamma 1 / brightness 55 /
+--      contrast 65 / ffxGlow 1），记 tweakDefaultsSeeded，快照 auto 一律 false；
 --   2) 老存档 Initialize、模拟 PLAYER_ENTERING_WORLD：不写任何开关 CVar，也不写 gamma/brightness/contrast/ffxGlow，
 --      即使对应开关还开着，只要玩家在游戏里改了值就原样保留；
 --   3) 面板 / 命令拨某条开关（Apply(key) / set <key>）：只写或还原这一条，绝不顺手覆盖其它开关下的玩家自改值；
@@ -167,7 +167,7 @@ for _, key in ipairs(SEEDED) do
     if s1[key] then on = on + 1 end
 end
 for _ in pairs(s1) do total = total + 1 end
-check("新存档 8 条默认开关打开", on == 8 and total == 8, on .. "/" .. total)
+check("新存档 9 条默认开关打开", on == 9 and total == 9, on .. "/" .. total)
 check("种子版本 4", DB.tweakSeed == 4, tostring(DB.tweakSeed))
 
 DB = { tweaks = { sharpen = true, combatText = false } }
@@ -207,13 +207,15 @@ DB = {}
 SET_CALLS = 0
 local MF = Load()
 MF:Initialize()
-check("全新存档首次 Initialize 写入默认快照 55/55/1.2 与 ffxGlow 1",
-    CVARS.brightness.value == "55" and CVARS.contrast.value == "55"
-    and CVARS.gamma.value == "1.2" and CVARS.ffxGlow.value == "1")
-check("默认开开关联带 CVar 生效（法术密度 2、伤害数字 0.5）",
-    CVARS.graphicsSpellDensity.value == "2" and tonumber(CVARS.WorldTextScale_v2.value) == 0.5)
-check("默认关的开关不碰当前值（weatherDensity 保持 3、volumefog 保持 1）",
-    CVARS.weatherDensity.value == "3" and CVARS.volumefog.value == "1")
+check("全新存档首次 Initialize 写入默认快照 1/55/65 与 ffxGlow 1",
+    CVARS.brightness.value == "55" and CVARS.contrast.value == "65"
+    and CVARS.gamma.value == "1" and CVARS.ffxGlow.value == "1")
+check("默认开开关联带 CVar 生效（法术密度 2、伤害数字 0.5、天气 0、粒子 60）",
+    CVARS.graphicsSpellDensity.value == "2" and tonumber(CVARS.WorldTextScale_v2.value) == 0.5
+    and CVARS.weatherDensity.value == "0" and CVARS.RAIDweatherDensity.value == "0"
+    and CVARS.particleDensity.value == "60" and CVARS.particleMTDensity.value == "60")
+check("默认关的开关不碰当前值（ffxDeath 保持 1、volumefog 保持 1）",
+    CVARS.ffxDeath.value == "1" and CVARS.volumefog.value == "1")
 check("damageTextOnly 整批写 0（缺名不拖累其余），保留项不动",
     CVARS.floatingCombatTextCombatHealing_v2.value == "0"
     and CVARS.floatingCombatTextLowManaHealth_v2.value == "0"
@@ -250,7 +252,7 @@ print("== 5) 快照：显式 apply 才写一次，defaults on / snapshot 不开�
 out = {}
 MF2:HandleCommand("defaults apply")
 check("手动 defaults apply 写回快照值（brightness 48→55），不动开关接管项",
-    CVARS.brightness.value == "55" and CVARS.weatherDensity.value == "3")
+    CVARS.brightness.value == "55" and CVARS.weatherDensity.value == "0")
 check("手动 apply 记录了套用归属 applied", DB.tweakDefaults.applied.brightness == "55")
 MF2:HandleCommand("defaults on")
 check("defaults on 不再开启自动写回（auto 仍 false）", DB.tweakDefaults.auto == false)

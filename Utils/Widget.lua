@@ -1939,7 +1939,7 @@ end
 -- 机密数（BarWeave 的判例），而且三个建条点本来就有这些数（BuildUnitBars / StyleHealthBars 的参数）。
 -- 幂等 + 零每帧写入：只在建条 / 样式重排 / 配置刷新 / 主题重涂四条路径上跑，从不挂 OnUpdate。
 -- opts.width / opts.height 缺省时沿用旁表存的上次几何（"只改开关"的刷新路径不用重算几何）；
--- opts.enabled 缺省时读配置总开关（unitFrames.healthTicks，默认开）。刻度**建好即建**（建条期建，
+-- opts.enabled 缺省时读配置总开关（unitFrames.healthTicks，2027-01-01 按当前存档默认关）。刻度**建好即建**（建条期建，
 -- 免得开关后第一次打开要 CreateTexture 撞上受限窗口），开关只管 Show / Hide。
 local TICK_POS = { 0.25, 0.5, 0.75 }
 
@@ -1973,7 +1973,12 @@ function Widget:BarTicks(bar, opts)
     local on = opts.enabled
     if on == nil then
         local db = ns.DB and ns:DB()
-        on = not db or not db.unitFrames or db.unitFrames.healthTicks ~= false
+        on = true
+        if db and db.unitFrames and db.unitFrames.healthTicks ~= nil then
+            on = db.unitFrames.healthTicks ~= false
+        elseif ns.DEFAULTS and ns.DEFAULTS.unitFrames and ns.DEFAULTS.unitFrames.healthTicks ~= nil then
+            on = ns.DEFAULTS.unitFrames.healthTicks ~= false
+        end
     end
     if not on then
         for i = 1, #ticks do ticks[i]:Hide() end
