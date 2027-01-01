@@ -59,7 +59,7 @@ local function BuildButtonIcon(button)
     -- 图标区域平均像素差 ~11（明显发白），隐藏 weave 则几乎无变化（~0.2）。把 sheen 压到
     -- 图标之下后：空槽仍有"顶亮底沉"的体积感，有图标时图标保持原色不被洗白。
     -- sheen 暂时去掉（alpha=0）；weave 织纹降到 0.25，参考 NDui 的通透感。
-    Widget:ButtonMaterial(button, { alpha = 0, weaveAlpha = 0.25, layer = "BACKGROUND", sublevel = 3 })
+    Widget:ButtonMaterial(button, { alpha = 0.06, weaveAlpha = 0.10, layer = "BACKGROUND", sublevel = 3 })
 end
 
 -- 热键 / 堆叠数 / 宏名三个文本。

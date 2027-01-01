@@ -34,6 +34,19 @@ jobs:
             exit 1
           fi
 
+      # Self-check: Blizzard UI coverage must be 100% before a release goes out.
+      # tools/skin-coverage-gate.js compares the client build (Wow.exe PE FileVersion,
+      # when a Windows client is present) against the local wow-ui-source checkout
+      # (framexml-source/version.txt, Gethe/wow-ui-source @ forever), updates the
+      # checkout once when the client is newer, then checks that every camelot
+      # top-level Blizzard window is either skinned, handled by another module, or
+      # listed with a reason in tools/skin-coverage-ledger.js. Any gap prints the
+      # missing-window list and exits 1, so strip/packager never run.
+      # CI has no client checkout: the gate shallow-clones framexml-source once and
+      # validates against upstream HEAD of the forever branch.
+      - name: Self-check - Blizzard UI coverage 100% (sync framexml-source)
+        run: node tools/skin-coverage-gate.js
+
       # Dev surface stays in the repo and in the local WOWFOREVER install. Before packaging,
       # flip the TOC dev flag and drop the three DEV-ONLY Script lines (DevTools / Report /
       # DevCommands); .pkgmeta excludes those files themselves. Core.lua keeps

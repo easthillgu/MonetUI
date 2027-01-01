@@ -1148,10 +1148,16 @@ function Skin:StyleAtlasBackdrop(frame, fadePatterns, swapPatterns, tintPatterns
 end
 
 -- Named background pieces Blizzard keeps on its panels.
+-- 2027-01-01 深度对齐：把 Aurora `blizzTextures`（api.lua）里对得上、我们原先缺的那批装饰件补齐 ——
+-- 左右凹槽 / 底部凹槽 / 卷轴边框三兄弟 / 花纹与肖像覆盖层 / ArtOverlayFrame / 小写 inset·border。
+-- （`Portrait` / `portrait` 不入表：那是内容，由 Skin:HidePortraits 按三种取法单独压，混进来会被当成底衬剥掉。）
 local BACKDROP_PIECES = {
-    "NineSlice", "Bg", "Background", "Border", "BorderFrame", "Inset", "InsetFrame",
+    "NineSlice", "Bg", "Background", "Border", "BorderFrame", "Inset", "InsetFrame", "inset", "border",
+    "LeftInset", "RightInset", "bottomInset", "BottomInset",
     "TopBorder", "BottomBorder", "LeftBorder", "RightBorder", "TitleBg", "TitleBG",
-    "BgTop", "BgBottom", "BgLeft", "BgRight", "BG", "Backdrop",
+    "BgTop", "BgBottom", "BgLeft", "BgRight", "bgLeft", "bgRight", "BG", "Backdrop",
+    "FilligreeOverlay", "PortraitOverlay", "ArtOverlayFrame",
+    "ScrollFrameBorder", "ScrollUpBorder", "ScrollDownBorder",
 }
 
 --- Fade the original art of a frame. @param opts { regions=false, backdrops=false, keep=fn, keepTexture=tex, art=true }
@@ -1163,9 +1169,18 @@ function Skin:Strip(frame, opts)
     -- 读不到就别读，保持暴雪原样 —— 少剥一层美术，比整面板 Apply 失败好得多。
     if opts.backdrops ~= false then
         pcall(function()
+            -- 2027-01-01 深度对齐（Aurora StripBlizzardTextures 同款兜底）：一批老窗口的底衬件是
+            -- `name="$parentXxx"` 生成的**全局名**（不是 parentKey 字段），只查 frame[key] 会漏。
+            -- 字段没有就按 `<帧名>..<key>` 去 _G 找一次（取不到不记：那是常见形状，不是缺件）。
+            local frameName
+            if type(frame.GetName) == "function" then
+                local okN, nm = pcall(frame.GetName, frame)
+                if okN and type(nm) == "string" and nm ~= "" then frameName = nm end
+            end
             for i = 1, #BACKDROP_PIECES do
                 local key = BACKDROP_PIECES[i]
                 local piece = frame[key]
+                if piece == nil and frameName then piece = _G[frameName .. key] end
                 if piece and type(piece.SetAlpha) == "function" then
                     -- 容器型 BorderFrame **绝不整层 Fade**：WorldMapFrame.BorderFrame 是 1035x534 全窗 Frame，α0 会连 11 个子控件（含关闭 X）一起吞掉；只压它自己的 Texture regions。
                     if key == "BorderFrame" and type(piece.GetRegions) == "function" then
@@ -1354,7 +1369,7 @@ function Skin:Panel(frame, opts)
     -- 织纹走 ADD 而非血条的 BLEND —— BLEND 在亮地图上增益塌到 3/255，ADD 的增益与底色无关（0.10 ≈ Δ10）。
     if opts.weave and Widget and Widget.BarWeave then
         pcall(Widget.BarWeave, Widget, bg, {
-            alpha = type(opts.weave) == "number" and opts.weave or 0.12,
+            alpha = type(opts.weave) == "number" and opts.weave or 0.05,
             blend = "ADD",
         })
     end
@@ -1422,11 +1437,13 @@ end
 local sheens = setmetatable({}, { __mode = "k" })
 
 local function PaintSheen(bg, top, bot)
+    -- 2027-01-01 简洁化精修：顶沿亮线 0.05→0.10、底沿暗线 0.11→0.20 —— 平板本身不提亮，
+    -- 只把「内沿 1px 玻璃边」画实一点，让纯平涂读得出厚度（Aurora 式安静面 + Andromeda 式利落收口）。
     local r, g, b = Color:GetEdge()
-    pcall(top.SetVertexColor, top, r, g, b, 0.05)
+    pcall(top.SetVertexColor, top, r, g, b, 0.10)
     if bot then
         r, g, b = Color:GetSurface("panel")
-        pcall(bot.SetVertexColor, bot, r, g, b, 0.11)
+        pcall(bot.SetVertexColor, bot, r, g, b, 0.20)
     end
     sheens[bg] = { top, bot }
 end
@@ -1444,7 +1461,7 @@ function Skin:PanelSheen(bg)
     local px = Media and Media.SnapUnit and Media:SnapUnit(1) or 1
     local top = bg:CreateTexture(nil, "BORDER")
     if not top then return end
-    top:SetColorTexture(1, 1, 1, 0.05)
+    top:SetColorTexture(1, 1, 1, 0.10)
     top:SetPoint("TOPLEFT", bg, "TOPLEFT", px, -px)
     top:SetPoint("TOPRIGHT", bg, "TOPRIGHT", -px, -px)
     top:SetHeight(px)
@@ -1453,7 +1470,7 @@ function Skin:PanelSheen(bg)
     Mark(top, "art", true)
     local bot = bg:CreateTexture(nil, "BORDER")
     if bot then
-        bot:SetColorTexture(0, 0, 0, 0.11)
+        bot:SetColorTexture(0, 0, 0, 0.20)
         bot:SetPoint("BOTTOMLEFT", bg, "BOTTOMLEFT", px, px)
         bot:SetPoint("BOTTOMRIGHT", bg, "BOTTOMRIGHT", -px, px)
         bot:SetHeight(px)
@@ -1464,8 +1481,9 @@ function Skin:PanelSheen(bg)
     PaintSheen(bg, top, bot)
 end
 
---- 内容区织纹默认档：ADD 混合后增益与底色无关，0.14 ≈ 14/255 读得出布纹又不脏（0.18 是 BLEND 时代的补偿值，切 ADD 后必须收回）。已有显式 weave 的调用点原样保留；要关掉某处传 weave = false，绝不在 Well 内部改参数表。
-local WELL_WEAVE_ALPHA = 0.14
+--- 内容区织纹默认档：2027-01-01 简洁化精修，0.14→0.06 —— 织纹只留一点布面底噪，不再抢内容。
+--- ADD 混合后增益与底色无关；0.06 ≈ 6/255，近看有纹、远看是纯平面。已有显式 weave 的调用点原样保留；要关掉某处传 weave = false，绝不在 Well 内部改参数表。
+local WELL_WEAVE_ALPHA = 0.06
 
 --- 凹槽内沿发丝线：凹槽的 Skin:Panel 已有一圈主题边框（edge，0.65），这里在**内侧**再压一圈更淡的同色细线（0.28），构成「外沿强 / 内沿弱」的双线层次。零新增材质、零新增层（背板自己的 ARTWORK）。
 --- **四边全部两点锚定，绝不读 frame 尺寸** —— 拿保护框的机密尺寸做算术会污染执行环境。
@@ -1476,7 +1494,7 @@ local function PaintWellRule(bg)
     if not lines then return end
     local r, g, b = Color:GetEdge()
     for i = 1, #lines do
-        pcall(lines[i].SetVertexColor, lines[i], r, g, b, 0.28)
+        pcall(lines[i].SetVertexColor, lines[i], r, g, b, 0.16)
     end
 end
 
@@ -1600,7 +1618,7 @@ function Skin:Well(frame, region, opts)
     if opts.panel == false then
         if opts.weave and Widget and Widget.BarWeave then
             local ok, weave = pcall(Widget.BarWeave, Widget, region, {
-                alpha = type(opts.weave) == "number" and opts.weave or 0.12,
+                alpha = type(opts.weave) == "number" and opts.weave or 0.05,
                 blend = "ADD",   -- 面板装饰织纹与 Skin:Panel 同口径（血条仍 BLEND）
             })
             if ok and weave then Mark(weave, "art", true) end  -- 防后续的 Strip 把它当暴雪美术压掉
@@ -2687,7 +2705,21 @@ Skin.CHROME_ATLAS = {
     "common%-stat%-bar%-bg",
     "gamepad%-uiframemetal",
     "gamepad%-press&hold",
+    -- 2027-01-01 深度对齐：角色信息族（Stat-BG / Stat-StoneBG3 / ScrollLine）。Character.lua 的
+    -- FADE_CHARACTER_ATLAS 早就在压这一族；PVPMatch（战场计分 / 结算）里同一套 atlas 也在用，
+    -- 收进共享名单后凡带它的窗口子帧都被 chrome 趟扫到（Character 那一档集合一致，按幂等无副作用）。
+    "ui%-character%-info",
 }
+
+-- 2027-01-01 性能对齐：chrome 趟每 2 秒扫整棵窗子树，原来每个节点
+-- `pcall(function() return { h:GetRegions() } end)` + `Widget:ChildrenOf(h)` 各造一个闭包 + 一张表。
+-- 改成按深度复用的缓冲（零闭包、零新表）：`n` 记有效条数，多出来的槽由 *Into 清掉，不留框体引用。
+-- 池子每次调用现建（两张小表），所以可重入、也不跨调用持有任何框体。
+local function ScratchAt(pool, d)
+    local t = pool[d]
+    if not t then t = { n = 0 }; pool[d] = t end
+    return t
+end
 
 --- 褪掉一棵子树里的 chrome 美术（每趟写 alpha 0：暴雪换页会把 alpha 抬回来）。
 --- @param opts { depth = 4, alpha = 0 }
@@ -2698,17 +2730,26 @@ function Skin:FadeChrome(frame, opts)
     local maxDepth = opts.depth or 4
     local alpha = opts.alpha or 0
     local list = self.CHROME_ATLAS
+    local nlist = #list
+    local Secrets = ns.Secrets   -- 加载期可能还没赋上 ⇒ 这里每次调用取，不用文件头那个缓存
+    local regPool, kidPool = {}, {}
     local n = 0
     local function walk(h, d)
         if d > maxDepth then return end
-        local okR, regs = pcall(function() return { h:GetRegions() } end)
-        if okR and type(regs) == "table" then
-            for _, reg in ipairs(regs) do
-                local okA, atlas = pcall(reg.GetAtlas, reg)
-                if okA and type(atlas) == "string" then
-                    local low = atlas:lower()
-                    for i = 1, #list do
-                        if low:find(list[i]) then
+        local regs = ScratchAt(regPool, d)
+        local rn = Widget.RegionsInto and Widget:RegionsInto(h, regs) or 0
+        for i = 1, rn do
+            local reg = regs[i]
+            local okA, atlas = pcall(reg.GetAtlas, reg)
+            if okA and type(atlas) == "string" then
+                local low
+                -- 游戏返回值 → CanRead 前置：GetAtlas 在受限环境可能是机密串，type() 判不出来。
+                if not Secrets or not Secrets.CanRead or Secrets.CanRead(atlas) then
+                    low = atlas:lower()
+                end
+                if low then
+                    for j = 1, nlist do
+                        if low:find(list[j]) then
                             pcall(reg.SetAlpha, reg, alpha)
                             n = n + 1
                             break
@@ -2717,10 +2758,9 @@ function Skin:FadeChrome(frame, opts)
                 end
             end
         end
-        local okC, kids = ns.Widget:ChildrenOf(h)
-        if okC and type(kids) == "table" then
-            for _, k in ipairs(kids) do walk(k, d + 1) end
-        end
+        local kids = ScratchAt(kidPool, d)
+        local kn = Widget.ChildrenInto and Widget:ChildrenInto(h, kids) or 0
+        for i = 1, kn do walk(kids[i], d + 1) end
     end
     walk(frame, 0)
     return n
@@ -2736,6 +2776,9 @@ function Skin:WalkFrames(root, opts, fn)
     local maxDepth = opts.depth or 4
     local visibleOnly = opts.visibleOnly
     local visited = 0
+    -- 2027-01-01 性能对齐：节点循环同样改走 Widget 的复用缓冲（原来每节点 `{ h:GetRegions() }` 闭包 + 表
+    -- 和 `ChildrenOf` 的表各一份）。池子每次调用现建，回调里重入 WalkFrames 也不会互相踩。
+    local regPool, kidPool = {}, {}
     local function walk(h, d, carry)
         if d > maxDepth then return end
         if not Widget:Readable(h) then return end
@@ -2750,20 +2793,20 @@ function Skin:WalkFrames(root, opts, fn)
         end
         visited = visited + 1
         local atlases, seen = {}, {}
-        local okR, regs = pcall(function() return { h:GetRegions() } end)
-        if okR and type(regs) == "table" then
-            for _, r in ipairs(regs) do
-                local okA, a = pcall(r.GetAtlas, r)
-                -- 游戏返回值 → CanRead 前置：GetAtlas 在受限环境可能给机密串，type() 判不出来；
-                -- 必须先看可读再 `~= ""`（本文件加载期早于 Secrets.lua，调用时取，不缓存）。
-                local secrets = ns.Secrets
-                if okA and type(a) == "string" and secrets and secrets.CanRead
-                    and secrets.CanRead(a) and a ~= "" then
-                    local low = a:lower()
-                    if not seen[low] then
-                        seen[low] = true
-                        atlases[#atlases + 1] = low
-                    end
+        local regs = ScratchAt(regPool, d)
+        local rn = Widget.RegionsInto and Widget:RegionsInto(h, regs) or 0
+        for i = 1, rn do
+            local r = regs[i]
+            local okA, a = pcall(r.GetAtlas, r)
+            -- 游戏返回值 → CanRead 前置：GetAtlas 在受限环境可能给机密串，type() 判不出来；
+            -- 必须先看可读再 `~= ""`（本文件加载期早于 Secrets.lua，调用时取，不缓存）。
+            local secrets = ns.Secrets
+            if okA and type(a) == "string" and secrets and secrets.CanRead
+                and secrets.CanRead(a) and a ~= "" then
+                local low = a:lower()
+                if not seen[low] then
+                    seen[low] = true
+                    atlases[#atlases + 1] = low
                 end
             end
         end
@@ -2775,9 +2818,9 @@ function Skin:WalkFrames(root, opts, fn)
         local nextCarry = fn and fn(h, atlases, name, carry)
         if nextCarry == "stop" then return end
         if nextCarry == nil then nextCarry = carry end
-        local okC, kids = ns.Widget:ChildrenOf(h)
-        if not okC or type(kids) ~= "table" then return end
-        for _, k in ipairs(kids) do walk(k, d + 1, nextCarry) end
+        local kids = ScratchAt(kidPool, d)
+        local kn = Widget.ChildrenInto and Widget:ChildrenInto(h, kids) or 0
+        for i = 1, kn do walk(kids[i], d + 1, nextCarry) end
     end
     walk(root, 0, nil)
     return visited

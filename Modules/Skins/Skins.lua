@@ -317,9 +317,10 @@ function M:SweepChrome(frame)
     end
 end
 
---- 窗口大板织纹默认档：面板织纹走 ADD 后 0.12，比内容凹槽（0.14）淡一档，只在标题/边框一圈露出。
+--- 窗口大板织纹默认档：2027-01-01 简洁化精修（参考 Aurora 的安静平面 + Andromeda 的克制质感）——
+--- 织纹从「能读出的布面」退成「若有若无的微纹理」：0.05（原 0.12，实测斜纹压在有色彩底上显脏）。
 --- 复用 monet_stripe_weave + Skin:Panel 自己的背板，主题切换随 themed 表重涂；`panel = { weave = false }` 关闭。
-local WINDOW_WEAVE_ALPHA = 0.12
+local WINDOW_WEAVE_ALPHA = 0.05
 
 --- The common window treatment: fade the frame's *own* chrome (not its children, so icons stay intact), hang a Monet backplate under it, restyle title and close button.
 -- @param opts { layer, inset, panel = Widget:Theme opts, titleSize, noTitle = true, noClose = true, inset = true|{opts} }

@@ -307,7 +307,7 @@ local function CreateButton(parent)
     -- Monet 视觉层：边框主题/材质压纹走壳（子层不吃鼠标，点击照旧落到按钮）；任务标
     -- '!' 与冷却框挂按钮。图标与计数交给模板本体（SetItemButtonTexture / SetItemButtonCount）。
     Widget:Theme(shell, { thickness = 1, bgAlpha = 0.8 })
-    Widget:ButtonMaterial(shell, { alpha = 0, weaveAlpha = 0.25 })
+    Widget:ButtonMaterial(shell, { alpha = 0.06, weaveAlpha = 0.10 })
 
     -- 模板自有美术层压平（建钮时第一遍；每次重绘还会再跑，见 UpdateButton）。
     FlattenSlotArt(btn)

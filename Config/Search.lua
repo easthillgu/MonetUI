@@ -166,7 +166,7 @@ local function EnsureUI()
         local row = CreateFrame("Button", nil, f)
         row:SetPoint("TOPLEFT", f, "TOPLEFT", T.padX - 4, -(40 + (i - 1) * ROW_H))
         row:SetSize(width - T.padX * 2 + 8, ROW_H)
-        Widget:ButtonMaterial(row, { alpha = 0, weaveAlpha = 0.15 })
+        Widget:ButtonMaterial(row, { alpha = 0.05, weaveAlpha = 0.07 })
 
         local hl = row:CreateTexture(nil, "HIGHLIGHT")
         hl:SetAllPoints()

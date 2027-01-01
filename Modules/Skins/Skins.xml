@@ -15,6 +15,9 @@
     <Script file="Social.lua"/>
     <Script file="Trade.lua"/>
     <Script file="System.lua"/>
+    <!-- 覆盖率对齐（2027-01-01）：camelot 真加载、以前没铺的几扇窗 —— 战场计分/结算、剧情选择框、
+         物品交互窗、新手提示框。PVP 的 ScrollBox 是机密值 TableBuilder 路径，只压壳不进池化行（见文件头）。 -->
+    <Script file="Coverage.lua"/>
     <Script file="Deep.lua"/>
     <Script file="Forever.lua"/>
     <!-- 冷却管理器（Blizzard_CooldownViewer）：只改 item 已有 region 的颜色与字体，

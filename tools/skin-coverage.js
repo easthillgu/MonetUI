@@ -6,7 +6,9 @@
 // 只能告诉我们"名单里的名字 XML 有没有"，答不了"暴雪有但我们没做的窗"。
 // 这个脚本补那一面：以暴雪窗口为全集，看我们的覆盖缺口。
 //
-// 判据（启发式，给线索不当闸门）：
+// 判据（启发式，给线索不当闸门）—— 发布闸门已换成 tools/skin-coverage-gate.js
+// （客户端版本 → framexml-source 自动更新一次 → 顶层窗口覆盖度必须 100% 否则拒绝发布；
+//  豁免台账在 tools/skin-coverage-ledger.js）。本脚本留作快速的缺口线索/对照用。
 //   顶层窗口 = `<Frame/Button/...>` 且 name 是 PascalCase、不含 Template、不是成员路径（无点）、
 //              parent 是 UIParent 类、且有 frameStrata 或 (hidden+enableMouse)。
 //   再剔掉明显不是"面板"的：strata 是 TOOLTIP，或名字以 Tooltip/Button/Underlay/Overlay/

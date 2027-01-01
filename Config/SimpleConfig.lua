@@ -340,6 +340,14 @@ local function Group(parent, cursor, caption)
     SkinOwn(function() if ns.Skin then ns.Skin:TextTier(fs, "section") end end) -- section 档（12/edge）：组名 = 分区头
     fs:SetPoint("TOPLEFT", parent, "TOPLEFT", T.padX, y - 4)
     fs:SetText(caption)
+    -- 2027-01-01 简洁化精修：分区头左侧补 2px 强调竖条（edge 色，随主题 Tint 重涂）。
+    -- 只加这一笔：标题 / 分区 / 正文三层在灰平板上立刻分出视觉锚点，不引入新材质新层。
+    local tick = parent:CreateTexture(nil, "ARTWORK")
+    tick:SetColorTexture(1, 1, 1, 1)
+    tick:SetPoint("TOPLEFT", parent, "TOPLEFT", T.padX - 8, y - 5)
+    tick:SetSize(Media:SnapUnit(2), Media:SnapUnit(11))
+    if tick.SetSnapToPixelGrid then pcall(tick.SetSnapToPixelGrid, tick, true) end
+    Tint(tick, "edge", 0.95)
     HLine(parent, { y = y - T.capH + 5, alpha = 0.45 })
     return y
 end
@@ -403,7 +411,7 @@ local function MakeDropdown(parent, y, caption, items, getter, setter, swatch)
     local button = Widget:CreateFrame(nil, parent, T.ctrlW, T.ctrlH)
     Widget:Theme(button, { thickness = 1, bgAlpha = 0.9 })
     -- 织纹底（ADD 混合，和动作条按钮一致）：垫在 Theme 的深色底板之上、文字之下。
-    Widget:ButtonMaterial(button, { alpha = 0, weaveAlpha = 0.25 })
+    Widget:ButtonMaterial(button, { alpha = 0.06, weaveAlpha = 0.10 })
     button:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -T.padX, y)
     button:EnableMouse(true)
 
@@ -463,7 +471,7 @@ local function MakeDropdown(parent, y, caption, items, getter, setter, swatch)
         row:SetPoint("TOPLEFT", list, "TOPLEFT", 2, -2 - (index - 1) * T.listRowH)
         row:SetSize(T.ctrlW - 4, T.listRowH)
         -- 行的底色比按钮更淡（列表本身已有深色底），只留一层织纹。
-        Widget:ButtonMaterial(row, { alpha = 0, weaveAlpha = 0.15 })
+        Widget:ButtonMaterial(row, { alpha = 0.05, weaveAlpha = 0.07 })
 
         local hover = row:CreateTexture(nil, "HIGHLIGHT")
         hover:SetAllPoints()
@@ -522,7 +530,7 @@ end
 local function MakeButton(parent, x, y, width, label, onClick)
     local btn = Widget:CreateFrame(nil, parent, width, T.ctrlH, "BackdropTemplate", "Button")
     Widget:Theme(btn, { thickness = 1, bgAlpha = 0.9 })
-    Widget:ButtonMaterial(btn, { alpha = 0, weaveAlpha = 0.25 })
+    Widget:ButtonMaterial(btn, { alpha = 0.06, weaveAlpha = 0.10 })
     btn:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
     btn:EnableMouse(true)
     local fs = Widget:Font(btn, 12, "pixel", "edge", "CENTER")
@@ -1236,7 +1244,7 @@ function SimpleConfig:Build()
     -- 重载按钮与下拉按钮共用主题材质。
     local reload = Widget:CreateFrame("MonetUIConfigReload", panel, 120, T.ctrlH, "BackdropTemplate", "Button")
     Widget:Theme(reload, { thickness = 1, bgAlpha = 0.9 })
-    Widget:ButtonMaterial(reload, { alpha = 0, weaveAlpha = 0.25 })
+    Widget:ButtonMaterial(reload, { alpha = 0.06, weaveAlpha = 0.10 })
     reload:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -T.padX, 12)
     reload:EnableMouse(true)
     local reloadText = Widget:Font(reload, 12, "pixel", "edge", "CENTER")
@@ -1249,7 +1257,7 @@ function SimpleConfig:Build()
     -- C2 搜索入口：与 `/mui find` 打开同一个浮层。放在底部操作区，不挤标题行。
     local find = Widget:CreateFrame("MonetUIConfigFind", panel, 76, T.ctrlH, "BackdropTemplate", "Button")
     Widget:Theme(find, { thickness = 1, bgAlpha = 0.9 })
-    Widget:ButtonMaterial(find, { alpha = 0, weaveAlpha = 0.25 })
+    Widget:ButtonMaterial(find, { alpha = 0.06, weaveAlpha = 0.10 })
     find:SetPoint("RIGHT", reload, "LEFT", -8, 0)
     find:EnableMouse(true)
     local findText = Widget:Font(find, 12, "pixel", "edge", "CENTER")

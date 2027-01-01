@@ -192,12 +192,21 @@ local packagerAt = wf:find("BigWigsMods/packager@v2", 1, true)
 check("workflow 顺序：Guard → self-test → strip → packager",
     guardAt and selfTestAt and stripAt and packagerAt
     and guardAt < selfTestAt and selfTestAt < stripAt and stripAt < packagerAt)
+local covAt = wf:find("node tools/skin%-coverage%-gate%.js", 1, false)
+check("workflow 在 Guard 之后、strip 之前跑覆盖度自校验（覆盖度不足拒绝发布）",
+    guardAt and covAt and stripAt and guardAt < covAt and covAt < stripAt)
 check("strip 脚本有幂等防呆 / check / self-test",
     has(strip, "function verifyDevState") and has(strip, "function selfTest")
     and has(strip, "--check") and has(strip, "--self-test")
     and has(strip, "X-Dev-Build: release"))
 check("本地部署仍递归复制 Modules（dev 文件留在本地）",
     has(deploy, "'Assets', 'Libs', 'Utils', 'Config', 'Modules'"))
+check("deploy 脚本：本地 TOC 版号必须 >= 最新发布 tag（低于则拒绝部署）",
+    has(deploy, "Get-TocValue") and has(deploy, "Compare-VersionParts")
+    and has(deploy, "tag --list") and has(deploy, "lower than the latest release tag"))
+check("deploy 脚本：本地部署强制 dev 标记（拒绝 release，部署副本钉死 dev）",
+    has(deploy, "X-Dev-Build") and has(deploy, "expected 'dev'")
+    and has(deploy, "'## X-Dev-Build: dev'"))
 check("sync-check 仍覆盖 Modules 目录", has(sync, "const DIRS = ['Assets', 'Libs', 'Utils', 'Config', 'Modules']"))
 check("耐久度格不注册点击（与 infobar-durability-probe 交叉验证）",
     not has(blocks, 'onClick  = BlockClick("character")'))
@@ -212,6 +221,29 @@ check("strip-dev --self-test 通过（dev→release 变换全过）",
     okSelf == true and has(outSelf, "SELF TEST OK"), outSelf:sub(1, 160))
 check("两个只读模式没把 TOC 改成 release",
     has(read("MonetUI.toc"), "## X-Dev-Build: dev"))
+
+-- ---------------------------------------------------------------------------
+-- 6. 自校验·覆盖度闸门：客户端版本 → 本地暴雪数据库（高则更新一次）→ 覆盖度必须 100%
+--    实现：tools/skin-coverage-gate.js（读 Wow.exe PE FileVersion、比对 framexml-source/
+--    version.txt、落后时 pull 一次、camelot 顶层窗口分档）+ tools/skin-coverage-ledger.js。
+-- ---------------------------------------------------------------------------
+local covGate = read("tools/skin-coverage-gate.js")
+local covLedger = read("tools/skin-coverage-ledger.js")
+check("覆盖度闸门：客户端版本读 PE FileVersion + 本地库 version.txt 比对",
+    has(covGate, "readPeFileVersion") and has(covGate, "version.txt")
+    and has(covGate, "cmpVersion"))
+check("覆盖度闸门：客户端更高时只触发一次数据库更新（ff-only，最多一次）",
+    has(covGate, "updateDbOnce") and has(covGate, "--ff-only")
+    and has(covGate, "'--depth', '1'"))
+check("覆盖度闸门：遗漏即失败（coverage-below-100 拒绝发布）",
+    has(covGate, "coverage-below-100") and has(covGate, "COVERAGE OK 100%")
+    and has(covGate, "COVERAGE FAIL"))
+check("覆盖度闸门：豁免台账每条都要 category + 理由，非法条目直接拦截",
+    has(covLedger, "CATEGORIES") and has(covLedger, "EXEMPT")
+    and has(covGate, "invalidLedger"))
+local okCov, outCov = run("node tools/skin-coverage-gate.js --offline")
+check("覆盖度闸门离线实跑：覆盖度 100%（无遗漏）",
+    okCov == true and has(outCov, "COVERAGE OK 100%"), outCov:sub(-200))
 
 print(failed == 0 and "ALL PASS" or (failed .. " FAILED"))
 os.exit(failed == 0 and 0 or 1)

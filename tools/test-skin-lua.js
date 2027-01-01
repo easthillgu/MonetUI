@@ -766,16 +766,16 @@ check('边框对比判在合成后的窗底上，不再拿不透明 panel 糊弄
       && /s\.cr\.edgePanel\s+= windowPlate and/.test(color));
 
 // 12-01：窗体织纹默认档（零新增材质，挂在自己的背板上）。
-console.log('\n[22] 窗体织纹：大板 0.12 / 内容区 0.14 / 显式值优先');
+console.log('\n[22] 窗体织纹：大板 0.05 / 内容区 0.06 / 显式值优先');
 check('窗口大板走默认织纹档且不写回共享参数表',
-      /local WINDOW_WEAVE_ALPHA = 0\.12/.test(skins)
+      /local WINDOW_WEAVE_ALPHA = 0\.05/.test(skins)
       && /function M:SkinWindow\(frame, opts\)/.test(skins)
       && /local panelOpts = opts\.panel/.test(skins)
       && /elseif panelOpts\.weave == nil then/.test(skins)
       && /for k, v in pairs\(panelOpts\) do copy\[k\] = v end/.test(skins)
       && /Skin:Panel\(frame, panelOpts\)/.test(skins));
 check('内容区织纹默认档只作用于 Well，不碰小控件',
-      /local WELL_WEAVE_ALPHA = 0\.14/.test(skin)
+      /local WELL_WEAVE_ALPHA = 0\.06/.test(skin)
       && /function Skin:Well\(frame, region, opts\)/.test(skin)
       && /weave\s+= opts\.weave == nil and WELL_WEAVE_ALPHA or opts\.weave/.test(skin));
 check('复用既有斜纹贴图，没有新增材质文件',
@@ -826,8 +826,9 @@ check('hover 层级靠 L* 而非拉齐 alpha（12-01 实测：拉齐反而更糊
       && /Color\.SURFACE_FILL = \{ panel = 0\.60, lost = 0\.42, hover = 0\.55 \}/.test(color));
 check('lost 档从 28 收窄到 23，与 hover 断层 15→10 L*',
       /lost  = 23,/.test(color) && !/lost  = 28,/.test(color));
-check('玻璃边下沿收到 0.11，上下沿从 3:1 收到约 2:1',
-      (skin.match(/0\.11/g) || []).length >= 2
+check('玻璃边 2027-01-01 简洁化精修：上沿 0.10 / 下沿 0.20，仍不写死 0.16 旧档',
+      (skin.match(/0\.20/g) || []).length >= 2
+      && /top\.SetVertexColor, top, r, g, b, 0\.10/.test(skin)
       && !/SetColorTexture\(0, 0, 0, 0\.16\)/.test(skin)
       && !/bot, r, g, b, 0\.16/.test(skin));
 

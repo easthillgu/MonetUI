@@ -315,15 +315,20 @@ local TRANSPARENT_FILL = { 0.10, 0.10, 0.10, 0.45 }
 local OPAQUE_DARK_FILL = { 0.10, 0.10, 0.10, 1 }
 local OPAQUE_DARK_LOST = { 0.60, 0.60, 0.60, 1 }
 
---- 血量百分比渐变：红 → 黄 → 绿（Andromeda 的三段色标）。pct 为 nil 时按满血处理。
+--- 血量百分比渐变：红 → 琥珀 → 绿（三段色标，语义沿用 Andromeda 的 red→yellow→green）。
+--- 2027-01-01 简洁化精修：端点从 (1,0,0)→(1,0.7,0)→(0.7,1,0) 收到 (0.86,0.22,0.20)→(0.90,0.66,0.22)→(0.28,0.72,0.38) ——
+--- 满血不再是刺眼的荧光黄绿，三段都是低饱和印刷色，压在深色底板上更耐看；语义（低红高绿）不变。
+--- pct 为 nil 时按满血处理。
+local GRAD_LOW, GRAD_MID, GRAD_HIGH = { 0.86, 0.22, 0.20 }, { 0.90, 0.66, 0.22 }, { 0.28, 0.72, 0.38 }
 local function GradientColor(pct)
     pct = pct or 1
+    local a, b, t
     if pct <= 0.5 then
-        local t = pct * 2
-        return 1, 0.7 * t, 0, 1
+        a, b, t = GRAD_LOW, GRAD_MID, pct * 2
+    else
+        a, b, t = GRAD_MID, GRAD_HIGH, (pct - 0.5) * 2
     end
-    local t = (pct - 0.5) * 2
-    return 1 - 0.3 * t, 0.7 + 0.3 * t, 0, 1
+    return a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t, 1
 end
 
 --- 把 ReactionColor / GradientColor / LostColorFor 的 (r,g,b,a) 多返回值收成一张表。
@@ -442,8 +447,16 @@ local function ApplyStyleGradient(bar, unit, low)
     -- 幂等键挂在**条**上（ns:Mark 弱旁表，跨文件通用）：单位框 / 小队 / 团队 / 首领框共用这一段。
     if Marked(bar, "styleGradient") == key then return active end
     Mark(bar, "styleGradient", key)
-    local bottom = top and CreateColor(0, 0, 0, OVERLAY_END_ALPHA) or CreateColor(1, 1, 1, 1)
-    tex:SetGradient("VERTICAL", top or CreateColor(1, 1, 1, 1), bottom)
+    local bottom
+    if top then
+        bottom = CreateColor(0, 0, 0, OVERLAY_END_ALPHA)
+    else
+        -- 2027-01-01 简洁化精修：非透明档也铺一层很轻的纵向柔光（顶白 → 底 74% 灰）。
+        -- 贴图本身是平涂，这一笔等价于 Andromeda 血条上的 VERTICAL gloss，但只有 26% 的幅度 —— 条体有体积，颜色不吃偏。
+        top = CreateColor(1, 1, 1, 1)
+        bottom = CreateColor(0.74, 0.74, 0.74, 1)
+    end
+    tex:SetGradient("VERTICAL", top, bottom)
     return active
 end
 

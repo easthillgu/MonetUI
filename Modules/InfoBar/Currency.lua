@@ -556,7 +556,7 @@ local function BuildPanel()
 
     local modeButton = Widget:CreateFrame(nil, panel, 132, 20)
     Widget:Theme(modeButton, { thickness = 1, bgAlpha = 0.9 })
-    Widget:ButtonMaterial(modeButton, { alpha = 0, weaveAlpha = 0.25 })
+    Widget:ButtonMaterial(modeButton, { alpha = 0.06, weaveAlpha = 0.10 })
     modeButton:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -32, -4)
     modeButton:EnableMouse(true)
     local modeText = Widget:Font(modeButton, 12, "pixel", "edge", "CENTER")

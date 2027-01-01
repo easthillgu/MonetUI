@@ -240,6 +240,49 @@ function Widget:RegionsOf(frame)
     return true, regions
 end
 
+-- 2027-01-01 性能对齐（复用缓冲版）：`{ frame:GetRegions() }` / `ChildrenOf` 每调一次就是一张新表
+-- （外加捕获用的闭包）。FadeChrome / WalkFrames 这类"每 2 秒扫整棵窗子树"的路径上，单窗就是几百次
+-- 分配 —— 全部落进 GC 账。这里把结果写进调用方给的 `out`（按深度复用的 scratch），返回有效条数。
+-- 约定：`out.n` 记有效长度，**超出的旧槽位在这里清掉**，别让 scratch 表替我们常驻框体引用。
+-- 语义与 RegionsOf/ChildrenOf 一致：方法缺失 / pcall 抛 ⇒ 返回 0（调用方不需要 ok 分支）。
+local grabTarget, grabCount
+local function StashResults(...)
+    local out = grabTarget
+    local n = select("#", ...)
+    for i = 1, n do out[i] = select(i, ...) end
+    grabCount = n
+end
+local function GrabRegions(frame)
+    StashResults(frame:GetRegions())
+end
+local function GrabChildren(frame)
+    StashResults(frame:GetChildren())
+end
+local function CollectInto(frame, out, grabber)
+    if type(out) ~= "table" then return 0 end
+    local oldN = out.n or 0
+    local prevTarget, prevCount = grabTarget, grabCount
+    grabTarget, grabCount = out, 0
+    local ok = pcall(grabber, frame)
+    local n = ok and grabCount or 0
+    grabTarget, grabCount = prevTarget, prevCount
+    for i = n + 1, oldN do out[i] = nil end
+    out.n = n
+    return n
+end
+
+--- 把 `frame:GetChildren()` 写进 `out[1..n]`，返回 n（0 = 读不出 / 方法缺失）。不新分配表。
+function Widget:ChildrenInto(frame, out)
+    if not frame or type(frame.GetChildren) ~= "function" then return 0 end
+    return CollectInto(frame, out, GrabChildren)
+end
+
+--- 把 `frame:GetRegions()` 写进 `out[1..n]`，返回 n（0 = 读不出 / 方法缺失）。不新分配表。
+function Widget:RegionsInto(frame, out)
+    if not frame or type(frame.GetRegions) ~= "function" then return 0 end
+    return CollectInto(frame, out, GrabRegions)
+end
+
 -- ---------------------------------------------------------------------------
 -- 子树豁免 + 帧归属（EllesmereUI BlizzardSkin 的 `ExemptWalk` / `IsForeignFrame` 同款机制）
 --
@@ -2898,8 +2941,9 @@ end
 --- The Monet button/slot "material": a seamless weave tile UNDER the content plus an ADD-blended top-lit sheen OVER it.
 -- Both layers are tintable (one theme colour drives the material) and purely additive, so the frame itself is untouched —
 -- safe on Blizzard secure buttons.  Weave uses ADD so a low vertex alpha reads as cloth grain, not a grey wash.
---   opts.weaveAlpha / opts.alpha 强度 (0.25 / 0 -- 通透风格：不上白纱，只有淡布纹);  opts.r,g,b 显式色;
---   opts.weaveLayer,Sublevel / layer,Sublevel 绘制层 (BACKGROUND/2, OVERLAY/1)
+--   opts.weaveAlpha / opts.alpha 强度;  2027-01-01 简洁化精修默认档 0.25→0.10：
+--   斜纹从「布面主角」退成「微纹理」，控件靠 sheen（顶部柔光，调用点给 0.06）读出 Andromeda 式弱体积感；
+--   opts.r,g,b 显式色; opts.weaveLayer,Sublevel / layer,Sublevel 绘制层 (BACKGROUND/2, OVERLAY/1)
 -- 织纹颜色取 `Color:GetSurface("weave")`，与窗口大板 / 凹槽同色系；画笔挂独立弱表 slotPaints，RefreshThemes 末尾
 -- 只重写顶点色、不碰几何与脚本。主题色每次重涂都重新取、**不缓存进闭包**（缓存会让换地图后按钮停在旧色）。
 function Widget:ButtonMaterial(frame, opts)
@@ -2944,7 +2988,7 @@ function Widget:ButtonMaterial(frame, opts)
             end
         end, 0.5)
     end
-    local weaveAlpha = opts.weaveAlpha or 0.25
+    local weaveAlpha = opts.weaveAlpha or 0.10
     local function PaintWeave()
         -- 主题色**每次重取**，绝不缓存进闭包：MONETUI_THEME_CHANGED 回来重涂时存成 upvalue 就永久停在旧主题。
         local cr, cg, cb

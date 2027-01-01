@@ -126,7 +126,7 @@ SimpleConfig:AddPage({ key = "infoBar", title = "信息栏", build = function()
             local picker = Widget:CreateFrame("MonetUIConfigCurrencyPicker", content, 150, T.ctrlH,
                 "BackdropTemplate", "Button")
             Widget:Theme(picker, { thickness = 1, bgAlpha = 0.9 })
-            Widget:ButtonMaterial(picker, { alpha = 0, weaveAlpha = 0.25 })
+            Widget:ButtonMaterial(picker, { alpha = 0.06, weaveAlpha = 0.10 })
             picker:SetPoint("TOPLEFT", content, "TOPLEFT", T.padX, row(T.dropH) - 3)
             picker:EnableMouse(true)
             local pickerText = Widget:Font(picker, 12, "pixel", "edge", "CENTER")
