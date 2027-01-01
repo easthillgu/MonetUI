@@ -53,7 +53,7 @@ SimpleConfig:AddPage({ key = "nameplates", title = "姓名板", build = function
     local BeginPage, EndPage = ctx.BeginPage, ctx.EndPage
     local RefreshNameplates = ctx.RefreshNameplates
 
-    local content, row, sec = BeginPage("nameplates", "姓名板")
+    local sec, content, row = BeginPage("nameplates", "姓名板")
 
     local tabs = ctx.SubTabs(content, row, {
         { label = "显示单位" }, { label = "外观与颜色" }, { label = "尺寸与位置" }, { label = "点击与区域" },
