@@ -1335,7 +1335,83 @@ local FONT_OBJECTS = {
     "ObjectiveTrackerFont16", "ObjectiveTrackerFont17", "ObjectiveTrackerFont18", "ObjectiveTrackerFont19",
     "ObjectiveTrackerFont20", "ObjectiveTrackerFont21", "ObjectiveTrackerFont22",
     "ObjectiveTrackerLineFont", "ObjectiveTrackerHeaderFont",
+    -- ── 2027-01-01 覆盖补齐：Blizzard_Fonts_Shared 真加载共享字体的其余成员 ──────────────
+    -- 口径：TOC 实际加载的 Shared/Mainline Fonts · FontStyles · GameFonts · GameFontStyles 的
+    -- 全部非 Glue 全局字体对象；Glue 专用（GlueFont* / UserScaledFontGlue* / CharacterCreateTooltipFont）
+    -- 在 tools/skin-coverage-ledger.js 的 FONT_EXEMPT 登记，游戏内不渲染。
+    -- ── GameFont 左对齐 / 变体族（角色 / 选项 / 世界地图等左对齐标签走这些）──────
+    "GameFontNormalLeft", "GameFontNormalSmallLeft", "GameFontNormalLargeLeft", "GameFontNormalLargeLeftTop",
+    "GameFontNormalLeftBottom", "GameFontNormalLeftGreen", "GameFontNormalLeftGrey",
+    "GameFontNormalLeftLightBlue", "GameFontNormalLeftLightGreen", "GameFontNormalLeftLightGrey",
+    "GameFontNormalLeftOrange", "GameFontNormalLeftRed", "GameFontNormalLeftYellow",
+    "GameFontNormalSmallBattleNetBlueLeft", "GameFontNormal_NoShadow", "GameFontNormalHugeBlack",
+    "GameFontNormalShadowHuge2", "GameFontNormalWTF2", "GameFontNormalWTF2Outline",
+    "GameFontHighlightLeft", "GameFontHighlightSmallLeft", "GameFontHighlightSmallLeftTop",
+    "GameFontHighlightSmallRight", "GameFontHighlightRight", "GameFontHighlightExtraSmallLeft",
+    "GameFontHighlightExtraSmallLeftTop", "GameFontHighlightCenter", "GameFontHighlight_NoShadow",
+    "GameFontDisableLeft", "GameFontDisableSmallLeft",
+    -- ── 选项 / 对话框 / 角色 / 界面文本族 ──────────────────────────────
+    "OptionsFontSmall", "OptionsFontLarge", "OptionsFontLeft", "OptionsFontHighlight", "OptionsFontHighlightSmall",
+    "DialogButtonNormalText", "DialogButtonHighlightText",
+    "ArtifactAppearanceSetNormalFont", "ArtifactAppearanceSetHighlightFont",
+    "OrderHallTalentRowFont", "LFGActivityEntry", "LFGActivityEntryDifficult", "LFGActivityEntryTrivial",
+    "LFGActivityHeader", "ItemTextFontNormal", "PVPInfoTextFont", "WorldMapTextFont", "ZoneTextFont",
+    "SubZoneTextFont", "MovieSubtitleFont",
+    -- ── 字幕 / 战斗文字 / 特殊玩法 UI 族 ───────────────────────────────
+    "CommentatorCCFont", "CommentatorDampeningFont", "CommentatorFontMedium", "CommentatorFontSmall",
+    "CommentatorTeamNameFont", "CommentatorTeamScoreFont", "CommentatorVictoryFanfare",
+    "CommentatorVictoryFanfareTeam", "ConsoleFontNormal", "ConsoleFontSmall",
+    "CoreAbilityFont", "DestinyFontMed", "DestinyFontLarge", "DestinyFontHuge", "SplashHeaderFont",
+    "SubSpellFont", "NewSubSpellFont", "MissionCombatTextFontOutline",
+    -- ── 数值 / 状态条 / 输入法族 ───────────────────────────────────────
+    "Game36Font_Shadow2", "Game40Font_Shadow2", "Game46Font_Shadow2", "GameNormalNumberFont",
+    "NumberFontSmallBattleNetBlueLeft", "NumberFontSmallWhiteLeft", "NumberFontSmallYellowLeft",
+    "WhiteLargeNumberFont", "WhiteNormalNumberFont", "TextStatusBarText", "TextStatusBarTextLarge",
+    "VehicleMenuBarStatusBarText", "SystemFont_Huge1_Outline_Slug",
+    "IMEHighlight", "IMENormal", "System_IME",
+    -- ── UserScaled 族（客户端"用户缩放字体"开关启用时的同源副本）─────────
+    "UserScaledChatFontNormal", "UserScaledFontBody", "UserScaledFontHeader",
+    "UserScaledFontSystem_Body", "UserScaledFontSystem_Header", "UserScaledFontSystem15Shadow",
+    "UserScaledFontGame15Shadow", "UserScaledFontGameDisable", "UserScaledFontGameDisableSmall",
+    "UserScaledFontGameHighlight", "UserScaledFontGameHighlightLarge", "UserScaledFontGameHighlightRight",
+    "UserScaledFontGameHighlightSmall", "UserScaledFontGameNormal", "UserScaledFontGameNormalLarge",
+    "UserScaledFontGameNormalMed2", "UserScaledFontGameNormalSmall",
+    "UserScaledFontNumberNormalRight", "UserScaledFontNumberNormalRightGray",
+    "UserScaledFontNumberNormalRightGreen", "UserScaledFontNumberNormalRightRed",
+    "UserScaledFontNumberNormalRightYellow",
 }
+
+-- 深墨字体：暴雪写在浅色羊皮纸上的黑 / 深棕字（Blizzard_Fonts_Shared/FontStyles + GameFontStyles）：
+--   QuestTitleFont / QuestFont / QuestFontNormalSmall（纯黑 / 深棕任务字）
+--   GameFontBlackMedium（黑体标签）/ MailTextFontNormal / InvoiceTextFontNormal / InvoiceTextFontSmall（深棕 0.18,0.12,0.06）
+-- 皮肤把底板换成深色后这些字直接看不见。参考 Aurora 的 Blizzard_Fonts_Shared（SharedFontStyles/FontStyles）：
+-- 随统一字体一并改写成主题文字色，旧色记入回滚（关闭 Skins 后还原）。
+local DARK_INK_FONTS = {
+    { "QuestTitleFont", "edge" },
+    { "GameFontBlackMedium", "neutral" },
+    { "QuestFont", "neutral" },
+    { "QuestFontNormalSmall", "neutral" },
+    { "MailTextFontNormal", "neutral" },
+    { "InvoiceTextFontNormal", "neutral" },
+    { "InvoiceTextFontSmall", "neutral" },
+}
+
+--- 改一个深墨 Font 对象的文字色；只在第一次见到时记旧色（Mark("darkInk") 幂等）。
+local function RecolorInkFont(fs, colorKey)
+    if not fs or type(fs.SetTextColor) ~= "function" or Marked(fs, "darkInk") then return end
+    local nr, ng, nb, na = Widget:PaletteColor(colorKey or "neutral")
+    if not nr then nr, ng, nb, na = 0.88, 0.86, 0.82, 1 end
+    local ok, r, g, b, a = false, nil, nil, nil, nil
+    if type(fs.GetTextColor) == "function" then ok, r, g, b, a = pcall(fs.GetTextColor, fs) end
+    if ok and type(r) == "number" then
+        Mark(fs, "darkInk", true)
+        Skin:Record(function()
+            if fs.SetTextColor then pcall(fs.SetTextColor, fs, r, g, b, a) end
+            Mark(fs, "darkInk", nil)
+        end)
+    end
+    pcall(fs.SetTextColor, fs, nr, ng, nb, na or 1)
+end
 
 function M:GetFontKey()
     local key = self:Settings().font
@@ -1388,6 +1464,13 @@ function M:ApplyFont()
                 local ok = pcall(fs.SetFont, fs, Media:FontFor(key, size), size, flags)
                 if ok then Widget:ApplyFontShadow(fs, flags) end
             end
+        end
+
+        -- 第二趟：深墨字改写为主题文字色（与第一趟同作用域，诊断账本一并记在「统一字体」）。
+        for i = 1, #DARK_INK_FONTS do
+            local item = DARK_INK_FONTS[i]
+            local fs = Skin:Need(item[1])
+            if fs then RecolorInkFont(fs, item[2]) end
         end
     end)
 end

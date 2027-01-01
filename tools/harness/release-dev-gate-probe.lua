@@ -244,6 +244,23 @@ check("覆盖度闸门：豁免台账每条都要 category + 理由，非法条�
 local okCov, outCov = run("node tools/skin-coverage-gate.js --offline")
 check("覆盖度闸门离线实跑：覆盖度 100%（无遗漏）",
     okCov == true and has(outCov, "COVERAGE OK 100%"), outCov:sub(-200))
+-- 6b. 字体美化覆盖（参考 Aurora 的 Blizzard_Fonts_Shared）：共享字体对象全进 FONT_OBJECTS（或 Glue 台账），
+--     深墨字（QuestTitleFont / QuestFont / MailTextFontNormal 等）随统一字体改写为主题文字色并记回滚。
+local skinsLua = read("Modules/Skins/Skins.lua")
+check("字体覆盖：FONT_OBJECTS 补齐共享字体（左对齐 / 选项 / 状态条 / UserScaled 族）",
+    has(skinsLua, '"GameFontNormalLeft"') and has(skinsLua, '"OptionsFontSmall"')
+    and has(skinsLua, '"TextStatusBarText"') and has(skinsLua, '"UserScaledFontGameNormal"'))
+check("字体覆盖：深墨字体改色走主题色 + 可回滚（Aurora 参照）",
+    has(skinsLua, "DARK_INK_FONTS") and has(skinsLua, '"QuestTitleFont"')
+    and has(skinsLua, '"MailTextFontNormal"') and has(skinsLua, "RecolorInkFont")
+    and has(skinsLua, "Skin:Record(function()"))
+check("字体覆盖闸门：解析 Blizzard_Fonts_Shared.toc（排 Glue）→ FONT_OBJECTS + FONT_EXEMPT，遗漏即 font-coverage-below-100",
+    has(covGate, "collectSharedFonts") and has(covGate, "FONT_EXEMPT")
+    and has(covGate, "font-coverage-below-100") and has(covGate, "[AllowLoad Glue]")
+    and has(covLedger, "FONT_EXEMPT") and has(covLedger, "GlueFontNormal"))
+check("字体覆盖闸门离线实跑：字体覆盖率 100%（无遗漏）",
+    okCov == true and has(outCov, "字体覆盖率") and not has(outCov, "font-coverage-below-100"),
+    outCov:sub(-200))
 
 print(failed == 0 and "ALL PASS" or (failed .. " FAILED"))
 os.exit(failed == 0 and 0 or 1)

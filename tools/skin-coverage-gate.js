@@ -12,7 +12,10 @@
 //      注意：一次运行最多触发一次更新，不做重试死循环。
 //   4. 用 camelot 口径枚举 framexml-source 里的顶层暴雪窗口（真加载 TOC + 非注释 + 非 virtual），
 //      分档：皮肤层引用 / 其它模块接管 / 台账豁免（tools/skin-coverage-ledger.js）/ 遗漏。
-//   5. 覆盖度必须 100%（遗漏 0 个），否则打印遗漏清单（按插件分组）并 exit 1 —— 拒绝发布。
+//   4b. 字体覆盖：按 Blizzard_Fonts_Shared.toc 真加载项（排除 [AllowLoad Glue] 登录界面专属）
+//      枚举全部全局字体对象（<FontFamily> / <Font>），逐个核对是否在 Modules/Skins/Skins.lua 的
+//      FONT_OBJECTS 或台账 FONT_EXEMPT 里。
+//   5. 窗口覆盖度与字体覆盖度都必须 100%（遗漏 0 个），否则打印遗漏清单并 exit 1 —— 拒绝发布。
 //
 // 用法：
 //   node tools/skin-coverage-gate.js                 本地默认：用 WOWFOREVER 客户端 + 本仓 framexml-source
@@ -28,7 +31,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { CATEGORIES, EXEMPT } = require('./skin-coverage-ledger.js');
+const { CATEGORIES, EXEMPT, FONT_EXEMPT } = require('./skin-coverage-ledger.js');
 
 const REPO = path.resolve(__dirname, '..');
 const UPSTREAM_URL = 'https://github.com/Gethe/wow-ui-source.git';
@@ -343,6 +346,50 @@ function collectRefs(files) {
 }
 
 // ---------------------------------------------------------------------------
+// 字体覆盖：Blizzard_Fonts_Shared 真加载共享字体对象
+// ---------------------------------------------------------------------------
+// 口径：按 Blizzard_Fonts_Shared.toc 实际加载行（跳过 [AllowLoad Glue] 登录界面专属；
+// [Family] 解析为 Mainline），解析 <FontFamily name> / <Font name> 定义的全局字体对象。
+// 每个都必须落在 Modules/Skins/Skins.lua 的 FONT_OBJECTS 或 FONT_EXEMPT 台账里。
+function collectSharedFonts(addOnsDir) {
+  const dir = path.join(addOnsDir, 'Blizzard_Fonts_Shared');
+  const tocPath = path.join(dir, 'Blizzard_Fonts_Shared.toc');
+  const fonts = new Map();
+  const sources = [];
+  if (!fs.existsSync(tocPath)) return { fonts, sources };
+  const toc = fs.readFileSync(tocPath, 'utf8');
+  for (let line of toc.split(/\r?\n/)) {
+    line = line.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (/\[AllowLoad Glue\]/.test(line)) continue; // 登录 / 选角界面专属，游戏内不加载
+    let rel = line.replace(/\[AllowLoad[^\]]*\]/gi, '').trim(); // 只去加载条件，保留 [Family] 目录占位
+    if (!rel || !/\.xml$/i.test(rel)) continue;
+    rel = rel.replace(/\[Family\]/g, 'Mainline').replace(/\\/g, '/');
+    const full = path.join(dir, rel);
+    if (!fs.existsSync(full)) continue;
+    sources.push(rel);
+    const txt = stripXmlComments(fs.readFileSync(full, 'utf8'));
+    for (const m of txt.matchAll(/<(?:FontFamily|Font)\s+name="([^"]+)"/g)) {
+      const name = m[1];
+      if (!fonts.has(name)) fonts.set(name, rel);
+    }
+  }
+  return { fonts, sources };
+}
+
+function collectFontObjects() {
+  const file = path.join(REPO, 'Modules', 'Skins', 'Skins.lua');
+  const txt = fs.readFileSync(file, 'utf8');
+  const m = txt.match(/local FONT_OBJECTS\s*=\s*\{([\s\S]*?)\n\}/);
+  const names = new Set();
+  if (m) {
+    const body = m[1].replace(/--[^\n]*/g, '');
+    for (const s of body.matchAll(/"([^"]+)"/g)) names.add(s[1]);
+  }
+  return names;
+}
+
+// ---------------------------------------------------------------------------
 // 主流程
 // ---------------------------------------------------------------------------
 function main() {
@@ -352,6 +399,8 @@ function main() {
     clientVersion: null, clientSource: null, clientExe: null,
     dbDir: null, dbVersionBefore: null, dbUpdated: false, dbUpdate: null, dbVersion: null,
     totals: null, coveragePct: null, skinPct: null,
+    fontTotals: null, fontCoveragePct: null, fontMissing: [],
+    fontStaleLedger: [], fontRedundantLedger: [], invalidFontLedger: [],
     missing: [], staleLedger: [], redundantLedger: [], invalidLedger: [],
     pass: false, reasons: [],
   };
@@ -545,16 +594,82 @@ function main() {
     out('确实不该单独换肤的，写进 tools/skin-coverage-ledger.js 并注明 category 与理由。');
   }
 
+  // ---- 4b. 字体对象覆盖度（Blizzard_Fonts_Shared 真加载共享字体）----
+  const { fonts: sharedFonts, sources: fontSources } = collectSharedFonts(addOnsDir);
+  const fontObjects = collectFontObjects();
+  const fontLedger = new Map();
+  for (const [name, entry] of Object.entries(FONT_EXEMPT)) {
+    if (!Array.isArray(entry) || entry.length < 2 || !CATEGORIES[entry[0]] || !String(entry[1] || '').trim()) {
+      report.invalidFontLedger.push(name);
+      continue;
+    }
+    fontLedger.set(name, { category: entry[0], reason: entry[1] });
+  }
+  const fontTiers = { covered: [], exempt: [], missing: [] };
+  for (const name of [...sharedFonts.keys()].sort()) {
+    if (fontObjects.has(name)) fontTiers.covered.push(name);
+    else if (fontLedger.has(name)) fontTiers.exempt.push({ name, ...fontLedger.get(name) });
+    else fontTiers.missing.push({ name, source: sharedFonts.get(name) });
+  }
+  for (const name of sharedFonts.keys()) {
+    if (fontLedger.has(name) && fontObjects.has(name)) report.fontRedundantLedger.push(name);
+  }
+  for (const name of Object.keys(FONT_EXEMPT)) {
+    if (!sharedFonts.has(name) && !report.fontRedundantLedger.includes(name)) report.fontStaleLedger.push(name);
+  }
+  const fontTotal = sharedFonts.size;
+  const fontAccounted = fontTiers.covered.length + fontTiers.exempt.length;
+  const fontPct = fontTotal ? (fontAccounted / fontTotal * 100) : 0;
+  report.fontTotals = {
+    sources: fontSources.length, fonts: fontTotal,
+    covered: fontTiers.covered.length, exempt: fontTiers.exempt.length,
+    missing: fontTiers.missing.length,
+  };
+  report.fontCoveragePct = Number(fontPct.toFixed(2));
+  report.fontMissing = fontTiers.missing;
+
+  out('');
+  out('== 字体覆盖核对（Blizzard_Fonts_Shared 真加载共享字体对象）==');
+  out(`共享字体来源 ${fontSources.length} 个 XML（已排除 [AllowLoad Glue] 登录界面专属）/ 全局字体对象 ${fontTotal} 个`);
+  out(`  · FONT_OBJECTS 覆盖（Modules/Skins/Skins.lua） ：${fontTiers.covered.length}`);
+  out(`  · 登记豁免（skin-coverage-ledger FONT_EXEMPT） ：${fontTiers.exempt.length}` +
+    (fontTiers.exempt.length ? ` —— ` + Object.entries(fontTiers.exempt.reduce((acc, e) => {
+      acc[e.category] = (acc[e.category] || 0) + 1; return acc;
+    }, {})).map(([k, v]) => `${CATEGORIES[k]}×${v}`).join('；') : ''));
+  out(`  · 遗漏（既不在 FONT_OBJECTS 也无豁免）         ：${fontTiers.missing.length}`);
+  out(`字体覆盖率（已覆盖 + 已登记豁免）：${fontAccounted}/${fontTotal} = ${fontPct.toFixed(1)}%`);
+
+  if (report.fontRedundantLedger.length) {
+    out(`⚠ 字体台账冗余（已进 FONT_OBJECTS 或已从共享字体消失，建议移出 FONT_EXEMPT）：${report.fontRedundantLedger.join(', ')}`);
+  }
+  if (report.fontStaleLedger.length) {
+    out(`⚠ 字体台账过期（共享字体库里已无此名，可删除）：${report.fontStaleLedger.join(', ')}`);
+  }
+  if (report.invalidFontLedger.length) {
+    out(`✗ 字体台账条目格式非法（缺 category 或理由）：${report.invalidFontLedger.join(', ')}`);
+  }
+  if (fontTiers.missing.length) {
+    out('');
+    out(`✗ 字体覆盖度不足 100%：有 ${fontTiers.missing.length} 个共享字体对象未换肤也未登记豁免 —— 遗漏清单：`);
+    out('  ' + fontTiers.missing.map(f => `${f.name}（${f.source}）`).join(', '));
+    out('处理方式：把名字加进 Modules/Skins/Skins.lua 的 FONT_OBJECTS；确实不该在游戏内换肤的写进 tools/skin-coverage-ledger.js 的 FONT_EXEMPT。');
+  }
+
   // ---- 5. 结论 ----
-  const pass = versionOk && !tiers.missing.length && !report.invalidLedger.length && total > 0;
+  const pass = versionOk && !tiers.missing.length && !fontTiers.missing.length
+    && !report.invalidLedger.length && !report.invalidFontLedger.length
+    && total > 0 && fontTotal > 0;
   report.pass = pass;
   if (!versionOk) report.reasons.push('version-not-ok');
   if (tiers.missing.length) report.reasons.push('coverage-below-100');
+  if (fontTiers.missing.length) report.reasons.push('font-coverage-below-100');
   if (total === 0) report.reasons.push('no-windows');
+  if (fontTotal === 0) report.reasons.push('no-fonts');
 
   out('');
   if (pass) {
-    out(`COVERAGE OK 100%（${accounted}/${total}，皮肤层 ${tiers.skin.length} + 其它模块 ${tiers.other.length} + 豁免 ${tiers.exempt.length}，无遗漏）`);
+    out(`COVERAGE OK 100%（窗口 ${accounted}/${total}：皮肤层 ${tiers.skin.length} + 其它模块 ${tiers.other.length} + 豁免 ${tiers.exempt.length}；` +
+      `字体 ${fontAccounted}/${fontTotal}：FONT_OBJECTS ${fontTiers.covered.length} + 豁免 ${fontTiers.exempt.length}，无遗漏）`);
   } else {
     out(`COVERAGE FAIL —— ${report.reasons.join(' / ')} → 拒绝发布。`);
   }

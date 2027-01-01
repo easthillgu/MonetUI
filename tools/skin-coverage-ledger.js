@@ -21,6 +21,7 @@ const CATEGORIES = {
   mobile: '移动端 / 手柄 / 观战等非 PC 界面',
   debug: '调试 / 本地化辅助窗口',
   expac: '旧资料片或现代功能残留（1.60 客户端不触发）',
+  glue: '登录 / 选角界面字体（游戏内不渲染）',
 };
 
 // name -> [category, reason]
@@ -73,4 +74,25 @@ const EXEMPT = {
   WeeklyRewardsFrame: ['expac', '每周宝库（8.x+）界面'],
 };
 
-module.exports = { CATEGORIES, EXEMPT };
+// 字体对象豁免台账：Blizzard_Fonts_Shared 真加载共享字体里，登记为"确实不必在游戏内换肤"的条目。
+// name -> [category, reason]
+const FONT_EXEMPT = {
+  // ---- 登录 / 选角界面字体（glue）----
+  GlueFontNormal: ['glue', '登录界面正文，游戏内不渲染'],
+  GlueFontNormalExtraSmall: ['glue', '登录界面小字，游戏内不渲染'],
+  GlueFontNormalLarge: ['glue', '登录界面大字，游戏内不渲染'],
+  GlueFontHighlight: ['glue', '登录界面高亮字，游戏内不渲染'],
+  GlueFontHighlightExtraSmall: ['glue', '登录界面高亮小字，游戏内不渲染'],
+  GlueFontHighlightLarge: ['glue', '登录界面高亮大字，游戏内不渲染'],
+  GlueFontDisable: ['glue', '登录界面禁用字，游戏内不渲染'],
+  GlueFontDisableExtraSmall: ['glue', '登录界面禁用小字，游戏内不渲染'],
+  GlueFontDisableLarge: ['glue', '登录界面禁用大字，游戏内不渲染'],
+  UserScaledFontGlueNormal: ['glue', '用户缩放开关注释：登录界面正文，游戏内不渲染'],
+  UserScaledFontGlueNormalExtraSmall: ['glue', '用户缩放开关注释：登录界面小字，游戏内不渲染'],
+  UserScaledFontGlueNormalLarge: ['glue', '用户缩放开关注释：登录界面大字，游戏内不渲染'],
+  UserScaledFontGlueHighlight: ['glue', '用户缩放开关注释：登录界面高亮字，游戏内不渲染'],
+  UserScaledFontGlueDisable: ['glue', '用户缩放开关注释：登录界面禁用字，游戏内不渲染'],
+  CharacterCreateTooltipFont: ['glue', '选角界面提示字，游戏内不渲染'],
+};
+
+module.exports = { CATEGORIES, EXEMPT, FONT_EXEMPT };
