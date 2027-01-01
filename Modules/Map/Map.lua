@@ -2,17 +2,16 @@
 -- 世界地图增强（1.60 实机基线）：
 --   ① 窗口缩放：拖右下角小把手把地图整体缩放 50%–150%（步进 5%），右键把手复位 100%；
 --   ② 任务区域强化：把任务目标区域（QuestBlobPin）的填充 / 描边透明度与描边粗细调亮加粗；
---   ③ 区域等级悬停：鼠标停在地图上任何一处，提示条给出「所属区域名 + 等级范围 + 是否已探索」。
+--   ③ 区域等级悬停：鼠标停在地图上任何一处，提示条给出「所属区域名 + 等级范围 + 是否已探索」；
+--   ④ 未探索区域揭示：隐藏 FogOfWarPin + 用 RevealData.lua 的全量区域贴图在独立 ARTWORK 图层绘制
+--      未探索细节（只改本地显示，不写探索状态 / 不给成就）。
 --
--- 明确**不做**的两件，理由写在这里免得下一个人重开：
+-- 明确**不做**的一件，理由写在这里免得下一个人重开：
 --   · 任务区域**换色**：`QuestPOIFrame`（QuestBlobPinTemplate）只有
 --     `SetFillTexture / SetBorderTexture / SetBorderAlpha / SetBorderScalar`（见
 --     framexml-source/.../FrameAPIBlobDocumentation.lua），**没有颜色 API** ——
 --     颜色完全由贴图决定。换色必须自带彩色贴图（Naowh 就是这么做的，`Media/QuestArea/*_fill.blp`），
 --     而本仓"资源全部自绘"不搬外部贴图 ⇒ 只做透明度 / 描边强度，不改色。
---   · 未探索区域**变暗**：客户端只给"已探索"那套 `C_MapExplorationInfo.GetExploredMapTextures`
---     的**正向**贴图（暴雪 MapExplorationPin 把它们当美术层画出来），拿不到反向遮罩；
---     用 MOD 混合硬凑会把地图美术一起压黑 ⇒ 只在悬停提示里标「未探索」，不动画面。
 --   · 区域等级的原生实现：`AreaLabelDataProviderMixin` 会调 `C_Map.GetMapLevels` 把
 --     "区域名 (10-20)" 按难度染色印在**区域名标签**上；③ 补的是"鼠标指着哪儿就说哪儿"。
 --
@@ -74,28 +73,249 @@ local function MapFrame()
     return _G.WorldMapFrame
 end
 
--- 战争迷雾是 MapExplorationPin 的覆盖层；这里只改变本地画面，
--- 不写角色探索状态，也不会伪造探索成就。
-local revealAlpha = setmetatable({}, { __mode = "k" })
-local function ApplyReveal(on)
+-- ---------------------------------------------------------------- ④ 未探索区域揭示
+-- 1.60 的世界地图把「走到过哪儿」画成 MapExplorationPin 上的 overlay 贴图：
+--   C_MapExplorationInfo.GetExploredMapTextures(mapID) 只返回已探索的块，没探索的块压根不会返回，
+--   所以只把战争迷雾 FogOfWarPin 压透明（上一版做法）不会多出任何地图细节。
+-- 现在分两层一起做：
+--   a) 隐藏 FogOfWarPin：1.60 的战争迷雾画在 FogOfWarDataProvider 的常驻 FogOfWarPinTemplate 上
+--      （FogOfWarFrame：backgroundAtlas + maskAtlas），换图 / FOG_OF_WAR_UPDATED 会在 UpdateFogOfWar
+--      末尾 self:Show() 把它顶回来；这里包一层该 pin 实例的 UpdateFogOfWar 压回 alpha 0，关闭时恢复
+--      alpha 规则并让暴雪自己重画。
+--   b) 自己挂一个 MapCanvasDataProvider：按 mapArtID 查 RevealData.lua 里这张图的**全量**可探索块，
+--      过滤掉 GetExploredMapTextures 已返回的块，剩下的画到 WorldMapFrame.ScrollContainer.Child 下
+--      独立 ARTWORK 图层的贴图池里（位置与分块算法同暴雪 MapExplorationPinMixin:RefreshOverlays；
+--      不碰暴雪 pin、不传 AddMaskableTexture、不写安全表）。
+-- 数据覆盖 1.60 永久服 45 张世界地图的 572 块可探索区域；只改本地显示，不写探索进度，也不伪造成就。
+local fogPins = setmetatable({}, { __mode = "k" })
+
+local function PatchFogPin(pin)
+    local st = fogPins[pin]
+    if not st then
+        st = {}
+        fogPins[pin] = st
+    end
+    if st.patched then return end
+    local orig = pin.UpdateFogOfWar
+    if type(orig) ~= "function" then return end
+    st.patched = true
+    pin.UpdateFogOfWar = function(self, ...)
+        orig(self, ...)
+        local state = fogPins[self]
+        if state and state.on then
+            pcall(self.SetAlphaLimits, self, nil, nil, nil)
+            pcall(self.SetAlpha, self, 0)
+        end
+    end
+end
+
+local function ApplyFogHidden(on)
     local wm = MapFrame()
     if not wm or type(wm.EnumeratePinsByTemplate) ~= "function" then return 0 end
     local n = 0
     pcall(function()
-        for pin in wm:EnumeratePinsByTemplate("MapExplorationPinTemplate") do
+        for pin in wm:EnumeratePinsByTemplate("FogOfWarPinTemplate") do
             n = n + 1
+            PatchFogPin(pin)
+            local st = fogPins[pin]
             if on then
-                if revealAlpha[pin] == nil and type(pin.GetAlpha) == "function" then
-                    local ok, alpha = pcall(pin.GetAlpha, pin)
-                    if ok and type(alpha) == "number" then revealAlpha[pin] = alpha end
-                end
+                st.on = true
+                pcall(pin.SetAlphaLimits, pin, nil, nil, nil)
                 pcall(pin.SetAlpha, pin, 0)
-            elseif revealAlpha[pin] ~= nil then
-                pcall(pin.SetAlpha, pin, revealAlpha[pin])
-                revealAlpha[pin] = nil
+            else
+                st.on = false
+                pcall(pin.SetAlphaLimits, pin, 1.0, 1.0, 1.0)
+                pcall(pin.SetAlpha, pin, 1)
+                if type(pin.UpdateFogOfWar) == "function" then pcall(pin.UpdateFogOfWar, pin) end
             end
         end
     end)
+    return n
+end
+
+local revealLayer, revealProvider, revealAdded
+local revealTextures, revealUsed = {}, 0
+local revealExplored = {}
+
+local function ClearRevealTextures()
+    for i = 1, revealUsed do
+        local tex = revealTextures[i]
+        if tex then tex:Hide() end
+    end
+    revealUsed = 0
+end
+
+--- 部分块文件边长：不小于像素边长的最小 2 的幂（至少 16），与暴雪 tile 取整口径一致。
+local function RevealTileFileSize(px)
+    local s = 16
+    while s < px do s = s * 2 end
+    return s
+end
+
+local function RevealMapArtID(mapID)
+    if type(mapID) ~= "number" then return nil end
+    local get = _G.C_Map and _G.C_Map.GetMapArtID
+    if type(get) ~= "function" then return nil end
+    local ok, id = pcall(get, mapID)
+    if ok and type(id) == "number" then return id end
+    return nil
+end
+
+local function RevealTileSize(mapID)
+    local get = _G.C_Map and _G.C_Map.GetMapArtLayers
+    if type(get) ~= "function" then return nil end
+    local ok, layers = pcall(get, mapID)
+    local art = ok and type(layers) == "table" and layers[1] or nil
+    if type(art) ~= "table" then return nil end
+    local tw, th = tonumber(art.tileWidth), tonumber(art.tileHeight)
+    if not tw or not th or tw <= 0 or th <= 0 then return nil end
+    return tw, th
+end
+
+--- 按当前地图重画未探索区域；返回本次画出的贴图片数（诊断 / 探针用）。
+local function RefreshRevealTextures()
+    ClearRevealTextures()
+    if not revealLayer or not M.active or not DB().reveal then return 0 end
+    local wm = MapFrame()
+    if not wm or type(wm.GetMapID) ~= "function" then return 0 end
+    local okID, mapID = pcall(wm.GetMapID, wm)
+    if not okID or type(mapID) ~= "number" then return 0 end
+    local data = ns.MapRevealData and ns.MapRevealData[RevealMapArtID(mapID)]
+    if not data then return 0 end
+    local tw, th = RevealTileSize(mapID)
+    if not tw then return 0 end
+
+    wipe(revealExplored)
+    local getExplored = _G.C_MapExplorationInfo and _G.C_MapExplorationInfo.GetExploredMapTextures
+    if type(getExplored) == "function" then
+        local okE, known = pcall(getExplored, mapID)
+        if okE and type(known) == "table" then
+            for i = 1, #known do
+                local ids = known[i].fileDataIDs
+                local first = type(ids) == "table" and ids[1] or nil
+                if first then revealExplored[first] = true end
+            end
+        end
+    end
+
+    local drawn = 0
+    for i = 1, #data do
+        local area = data[i]
+        local first = area[5]
+        if first and not revealExplored[first] then
+            local w, h, x, y = area[1], area[2], area[3], area[4]
+            local cols = math.ceil(w / tw)
+            local rows = math.ceil(h / th)
+            for r = 1, rows do
+                local ph = (r < rows) and th or (h - th * (rows - 1))
+                local fh = (r < rows) and th or RevealTileFileSize(ph)
+                for c = 1, cols do
+                    local pw = (c < cols) and tw or (w - tw * (cols - 1))
+                    local fw = (c < cols) and tw or RevealTileFileSize(pw)
+                    local id = area[4 + (r - 1) * cols + c]
+                    if id then
+                        revealUsed = revealUsed + 1
+                        local tex = revealTextures[revealUsed]
+                        if not tex then
+                            tex = revealLayer:CreateTexture(nil, "ARTWORK")
+                            revealTextures[revealUsed] = tex
+                        end
+                        tex:SetSize(pw, ph)
+                        tex:SetTexCoord(0, pw / fw, 0, ph / fh)
+                        tex:ClearAllPoints()
+                        tex:SetPoint("TOPLEFT", revealLayer, "TOPLEFT", x + tw * (c - 1), -(y + th * (r - 1)))
+                        tex:SetTexture(id, nil, nil, "TRILINEAR")
+                        tex:SetVertexColor(1, 1, 1, 1)
+                        tex:Show()
+                        drawn = drawn + 1
+                    end
+                end
+            end
+        end
+    end
+    return drawn
+end
+
+--- 建自己的图层 + data provider（只建一次；等 Blizzard_WorldMap 加载后才拿得到 WorldMapFrame）。
+local function BuildRevealProvider(wm)
+    if revealProvider then return true end
+    if type(MapCanvasDataProviderMixin) ~= "table" then return false end
+    local scroll = wm and wm.ScrollContainer
+    local parent = scroll and scroll.Child
+    if not parent then return false end
+
+    local layer = CreateFrame("Frame", nil, parent)
+    layer:SetAllPoints()
+    local level
+    pcall(function()
+        local mgr = wm:GetPinFrameLevelsManager()
+        if mgr then level = mgr:GetValidFrameLevel("PIN_FRAME_LEVEL_MAP_EXPLORATION") end
+    end)
+    if type(level) ~= "number" then level = (wm:GetFrameLevel() or 1) + 5 end
+    layer:SetFrameLevel(level)
+    layer:SetScript("OnEvent", function() RefreshRevealTextures() end)
+
+    local provider = CreateFromMixins(MapCanvasDataProviderMixin)
+    provider.OnMapChanged = RefreshRevealTextures
+    provider.RefreshAllData = RefreshRevealTextures
+    provider.RemoveAllData = ClearRevealTextures
+    provider.OnShow = function()
+        layer:RegisterEvent("MAP_EXPLORATION_UPDATED")
+    end
+    provider.OnHide = function()
+        layer:UnregisterEvent("MAP_EXPLORATION_UPDATED")
+    end
+    provider.OnGlobalAlphaChanged = function(self)
+        local map = self:GetMap()
+        local getAlpha = map and map.GetGlobalAlpha
+        local alpha = type(getAlpha) == "function" and getAlpha(map) or 1
+        layer:SetAlpha(type(alpha) == "number" and alpha or 1)
+    end
+    revealLayer, revealProvider = layer, provider
+    return true
+end
+
+local function SetRevealProvider(on)
+    local wm = MapFrame()
+    if not wm then
+        if revealLayer then revealLayer:Hide() end
+        ClearRevealTextures()
+        return
+    end
+    if on then
+        if not revealProvider and not BuildRevealProvider(wm) then return end
+        if revealAdded then return end
+        revealLayer:Show()
+        if type(wm.AddDataProvider) ~= "function" then return end
+        local ok = pcall(wm.AddDataProvider, wm, revealProvider)
+        if not ok then return end
+        revealAdded = true
+        pcall(revealProvider.OnGlobalAlphaChanged, revealProvider)
+        local shown = false
+        if type(wm.IsShown) == "function" then
+            local okS, v = pcall(wm.IsShown, wm)
+            shown = okS and v and true or false
+        end
+        if shown then
+            pcall(revealProvider.OnShow, revealProvider)
+            RefreshRevealTextures()
+        end
+    else
+        if revealAdded and revealProvider and type(wm.RemoveDataProvider) == "function" then
+            pcall(wm.RemoveDataProvider, wm, revealProvider)
+            revealAdded = false
+        end
+        ClearRevealTextures()
+        if revealLayer then
+            revealLayer:UnregisterEvent("MAP_EXPLORATION_UPDATED")
+            revealLayer:Hide()
+        end
+    end
+end
+
+local function ApplyReveal(on)
+    local n = ApplyFogHidden(on)
+    SetRevealProvider(on)
     return n
 end
 
@@ -471,10 +691,12 @@ local function Ensure()
 end
 
 function M:Initialize()
+    self.active = true
     Ensure()
+    ApplyAll()
     if not EventBus then return end
     EventBus:Register("ADDON_LOADED", function(_, addonName)
-        if addonName == "Blizzard_WorldMap" then Ensure() end
+        if addonName == "Blizzard_WorldMap" then Ensure(); ApplyAll() end
     end)
     EventBus:Register("WORLD_MAP_OPEN", function() Ensure(); ApplyAll() end)
     EventBus:Register("PLAYER_ENTERING_WORLD", function() Ensure(); ApplyAll() end)
@@ -496,7 +718,8 @@ function M:SetReveal(enabled)
 end
 
 function M:SetEnabled(value)
-    if not value then
+    self.active = value and true or false
+    if not self.active then
         -- 关掉时把缩放与区域强化都还原，别把玩家留在一个 120% 的地图上
         SetMapScale(MapScale(100))
         if blobApplied then ApplyQuestBlobs(false) end
@@ -554,6 +777,15 @@ function M:HandleCommand(rest)
     if type(levels) == "function" and cur then okL, lo, hi = pcall(levels, cur) end
     ns:Print(("区域等级（原生 C_Map.GetMapLevels）：可用=%s | 当前地图=%s | 等级=%s-%s")
         :format(tostring(type(levels) == "function"), Safe(cur), Safe(lo), Safe(hi)))
+    local artID = cur and RevealMapArtID(cur) or nil
+    local entries = artID and ns.MapRevealData and ns.MapRevealData[artID] or nil
+    ns:Print(("未探索揭示：%s | mapArtID=%s | 数据=%s | provider=%s | 图层=%s | 当前贴图=%d 片")
+        :format(DB().reveal and "开" or "关",
+            Safe(artID),
+            entries and (tostring(#entries) .. " 块") or "无",
+            revealAdded and "已挂" or "未挂",
+            revealLayer and (revealLayer:IsShown() and "显示" or "隐藏") or "未建",
+            revealUsed))
     return true
 end
 

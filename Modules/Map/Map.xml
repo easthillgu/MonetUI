@@ -1,8 +1,10 @@
 <!-- Modules/Map/Map.xml -->
 <!-- 世界地图增强加载清单 -->
 <!-- 
-    1. Map.lua - 地图窗口缩放（右下角把手 50%–150%）+ 任务区域描边强化 + /mui map 自查
+    1. RevealData.lua - 1.60 世界地图全量可探索区域贴图索引（45 张地图 / 572 块）
+    2. Map.lua - 地图窗口缩放（右下角把手 50%–150%）+ 任务区域描边强化 + 未探索区域细节揭示 + /mui map 自查
 -->
 <Ui xmlns="http://www.blizzard.com/wow/ui/">
+    <Script file="RevealData.lua"/>
     <Script file="Map.lua"/>
 </Ui>
